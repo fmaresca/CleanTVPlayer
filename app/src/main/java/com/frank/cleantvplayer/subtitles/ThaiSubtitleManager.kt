@@ -70,11 +70,27 @@ object ThaiSubtitleManager {
             return
         }
 
-        val names = subtitleFiles.map { it.name }.toTypedArray()
+        // Prioritize Thai subtitles first (e.g. .th.srt, _th., thai, tis-620)
+        val sortedFiles = subtitleFiles.sortedWith(
+            compareByDescending<File> { file ->
+                val lower = file.name.lowercase()
+                lower.contains(".th.") || lower.contains("_th.") || lower.contains("thai") || lower.contains("th-")
+            }.thenBy { it.name.lowercase() }
+        )
+
+        val names = sortedFiles.map { file ->
+            val lower = file.name.lowercase()
+            if (lower.contains(".th.") || lower.contains("_th.") || lower.contains("thai")) {
+                "★ [Thai] ${file.name}"
+            } else {
+                file.name
+            }
+        }.toTypedArray()
+
         AlertDialog.Builder(context)
-            .setTitle("Select Subtitle File")
+            .setTitle("Select Subtitle File (Thai First)")
             .setItems(names) { _, index ->
-                val selectedFile = subtitleFiles[index]
+                val selectedFile = sortedFiles[index]
                 val utf8File = ensureThaiUtf8Encoding(context, selectedFile)
                 val config = buildSubtitleConfiguration(utf8File, selectedFile.name, "th")
                 callback.onSubtitleReady(Uri.fromFile(utf8File), selectedFile.name, "th", config)
@@ -118,11 +134,18 @@ object ThaiSubtitleManager {
                     if (subtitleOptions.isEmpty()) {
                         Toast.makeText(context, "No online Thai subtitles found for '$videoTitle'", Toast.LENGTH_LONG).show()
                     } else {
-                        val displayNames = subtitleOptions.map { it.first }.toTypedArray()
+                        // Prioritize subtitles explicitly indicating Thai
+                        val sortedOptions = subtitleOptions.sortedWith(
+                            compareByDescending<Pair<String, String>> {
+                                it.first.lowercase().contains("thai") || it.first.lowercase().contains("th")
+                            }.thenBy { it.first.lowercase() }
+                        )
+
+                        val displayNames = sortedOptions.map { "★ [Thai] ${it.first}" }.toTypedArray()
                         AlertDialog.Builder(context)
                             .setTitle("Select Thai Subtitle Result")
                             .setItems(displayNames) { _, index ->
-                                val selected = subtitleOptions[index]
+                                val selected = sortedOptions[index]
                                 downloadSubtitle(context, scope, selected.second, selected.first, callback)
                             }
                             .show()

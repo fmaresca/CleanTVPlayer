@@ -78,6 +78,14 @@ class EpgActivity : AppCompatActivity() {
                 channelList.clear()
                 channelList.addAll(channels)
                 adapter.notifyDataSetChanged()
+
+                if (channels.isEmpty()) {
+                    binding.tvEmptyState.visibility = android.view.View.VISIBLE
+                    binding.rvEpgChannels.visibility = android.view.View.GONE
+                } else {
+                    binding.tvEmptyState.visibility = android.view.View.GONE
+                    binding.rvEpgChannels.visibility = android.view.View.VISIBLE
+                }
             }
         }
     }

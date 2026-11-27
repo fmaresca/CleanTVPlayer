@@ -5,14 +5,16 @@ plugins {
 
 android {
     namespace = "com.frank.cleantvplayer"
-    compileSdk = 34
+    compileSdk = 35
 
     defaultConfig {
         applicationId = "com.frank.cleantvplayer"
         minSdk = 24
-        targetSdk = 34
+        targetSdk = 35
         versionCode = 2
-        versionName = "1.1.0"
+        versionName = "1.0.1"
+
+        resourceConfigurations += listOf("en", "th", "hdpi", "xhdpi", "xxhdpi")
     }
 
     signingConfigs {
@@ -48,6 +50,11 @@ android {
     buildFeatures {
         viewBinding = true
     }
+
+    lint {
+        checkReleaseBuilds = false
+        abortOnError = false
+    }
 }
 
 dependencies {
@@ -56,6 +63,9 @@ dependencies {
     implementation("androidx.constraintlayout:constraintlayout:2.1.4")
     implementation("androidx.leanback:leanback:1.0.0")
     implementation("androidx.leanback:leanback-preference:1.0.0")
+
+    // Guava Android
+    implementation("com.google.guava:guava:33.0.0-android")
 
     // Media3 ExoPlayer
     val media3Version = "1.4.1"

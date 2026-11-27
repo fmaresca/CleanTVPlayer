@@ -60,8 +60,20 @@ class CardPresenter : Presenter() {
             }
             is DvrRecording -> {
                 cardView.titleText = item.title
-                val dateStr = SimpleDateFormat("MMM dd, HH:mm", Locale.getDefault()).format(Date(item.timestamp))
-                cardView.contentText = "Recorded ($dateStr)"
+                val dateStr = SimpleDateFormat("MMM dd, yyyy HH:mm", Locale.getDefault()).format(Date(item.timestamp))
+                val file = java.io.File(item.filePath)
+                val sizeStr = if (file.exists()) {
+                    val bytes = file.length()
+                    when {
+                        bytes >= 1024 * 1024 * 1024 -> String.format(Locale.US, "%.1f GB", bytes.toDouble() / (1024 * 1024 * 1024))
+                        bytes >= 1024 * 1024 -> String.format(Locale.US, "%.1f MB", bytes.toDouble() / (1024 * 1024))
+                        bytes >= 1024 -> "${bytes / 1024} KB"
+                        else -> "$bytes B"
+                    }
+                } else {
+                    "File pending"
+                }
+                cardView.contentText = "$dateStr • $sizeStr"
             }
         }
     }
