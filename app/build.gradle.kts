@@ -14,7 +14,7 @@ android {
         versionCode = 2
         versionName = "1.0.1"
 
-        resourceConfigurations += listOf("en", "th", "hdpi", "xhdpi", "xxhdpi")
+        resourceConfigurations += listOf("en", "th")
     }
 
     signingConfigs {
