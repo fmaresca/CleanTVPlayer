@@ -1,61 +1,35 @@
 ﻿package com.frank.cleantvplayer.data
 
 import android.content.Context
-import com.google.gson.Gson
+import com.google.gson.annotations.SerializedName
+import java.io.Serializable
 
 data class ProviderConfig(
-    val baseUrl: String,
-    val userAgent: String,
-    val loginPath: String,
-    val logoutPath: String,
-    val homePath: String,
-    val moviesListPath: String,
-    val seriesListPath: String,
-    val movieDetailPath: String,
-    val movieLinksPath: String,
-    val seriesSeasonsPath: String,
-    val seriesEpisodesPath: String,
-    val seriesLinksPath: String,
-    val liveLinksPath: String,
-    val searchPath: String,
-    val epgUrl: String,
-    val epgTagsUrl: String
-) {
+    @SerializedName("baseUrl") val baseUrl: String = "https://api.example.com/api",
+    @SerializedName("userAgent") val userAgent: String = "CleanTVPlayer/1.0",
+    @SerializedName("loginPath") val loginPath: String = "/v1/authenticate",
+    @SerializedName("logoutPath") val logoutPath: String = "/v1/logout/",
+    @SerializedName("homePath") val homePath: String = "/v1/home/",
+    @SerializedName("moviesListPath") val moviesListPath: String = "/v1/list/movies/",
+    @SerializedName("seriesListPath") val seriesListPath: String = "/v1/list/series/",
+    @SerializedName("movieDetailPath") val movieDetailPath: String = "/v1/movie/detail/",
+    @SerializedName("movieLinksPath") val movieLinksPath: String = "/v1/movie/links/",
+    @SerializedName("seriesSeasonsPath") val seriesSeasonsPath: String = "/v1/seasons/",
+    @SerializedName("seriesEpisodesPath") val seriesEpisodesPath: String = "/v1/episodes/",
+    @SerializedName("seriesLinksPath") val seriesLinksPath: String = "/v1/series/links/",
+    @SerializedName("liveLinksPath") val liveLinksPath: String = "/v1/live-tv/links/",
+    @SerializedName("searchPath") val searchPath: String = "/v1/search/",
+    @SerializedName("epgUrl") val epgUrl: String = "https://api.example.com/epg.php",
+    @SerializedName("epgTagsUrl") val epgTagsUrl: String = "https://api.example.com/epg_tags.php"
+) : Serializable {
+
     companion object {
-        @Volatile
-        private var cached: ProviderConfig? = null
+        fun load(context: Context): ProviderConfig = ProviderConfigLoader.load(context)
 
-        fun load(context: Context): ProviderConfig {
-            cached?.let { return it }
-            val json = context.assets.open("provider_config.json").bufferedReader().use { it.readText() }
-            val parsed = Gson().fromJson(json, ProviderConfig::class.java)
-            val prefs = context.getSharedPreferences("cleantv_prefs", Context.MODE_PRIVATE)
-            val effective = parsed.copy(
-                baseUrl = prefs.getString("override_base_url", null)?.takeIf { it.isNotBlank() } ?: parsed.baseUrl,
-                userAgent = prefs.getString("override_user_agent", null)?.takeIf { it.isNotBlank() } ?: parsed.userAgent
-            )
-            cached = effective
-            return effective
-        }
+        fun saveOverrides(context: Context, baseUrl: String?, userAgent: String?) =
+            ProviderConfigLoader.saveOverrides(context, baseUrl, userAgent)
 
-        fun saveOverrides(context: Context, baseUrl: String?, userAgent: String?) {
-            val prefs = context.getSharedPreferences("cleantv_prefs", Context.MODE_PRIVATE)
-            prefs.edit().apply {
-                if (!baseUrl.isNullOrBlank()) putString("override_base_url", baseUrl.trim()) else remove("override_base_url")
-                if (!userAgent.isNullOrBlank()) putString("override_user_agent", userAgent.trim()) else remove("override_user_agent")
-                apply()
-            }
-            cached = null
-        }
-
-        fun clearOverrides(context: Context) {
-            val prefs = context.getSharedPreferences("cleantv_prefs", Context.MODE_PRIVATE)
-            prefs.edit().apply {
-                remove("override_base_url")
-                remove("override_user_agent")
-                apply()
-            }
-            cached = null
-        }
+        fun clearOverrides(context: Context) =
+            ProviderConfigLoader.clearOverrides(context)
     }
 }
