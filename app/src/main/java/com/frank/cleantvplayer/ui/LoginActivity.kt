@@ -76,7 +76,7 @@ class LoginActivity : AppCompatActivity() {
         }
 
         val etBaseUrl = EditText(this).apply {
-            hint = "Base API URL (e.g. https://my-iptv-server.com)"
+            hint = "Base API URL (e.g. https://api.viu.rs/api)"
             setText(config.baseUrl)
         }
         val etUserAgent = EditText(this).apply {
