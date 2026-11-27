@@ -9,9 +9,9 @@ data class LoginRequest(
 )
 
 data class LoginResponse(
-    @SerializedName("token") val token: String?,
-    @SerializedName("error") val error: Int,
-    @SerializedName("message") val message: String?
+    @SerializedName("token") val token: String? = null,
+    @SerializedName("error") val error: Int = 0,
+    @SerializedName("message") val message: String? = null
 )
 
 data class MediaItem(
