@@ -1,0 +1,443 @@
+1<?xml version="1.0" encoding="utf-8"?>
+2<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+3    package="com.frank.cleantvplayer"
+4    android:versionCode="1"
+5    android:versionName="1.0.0" >
+6
+7    <uses-sdk
+8        android:minSdkVersion="24"
+9        android:targetSdkVersion="34" />
+10
+11    <uses-permission android:name="android.permission.INTERNET" />
+11-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:5:5-67
+11-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:5:22-64
+12    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+12-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:6:5-79
+12-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:6:22-76
+13    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+13-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:7:5-71
+13-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:7:22-68
+14    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+14-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:8:5-77
+14-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:8:22-74
+15    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+15-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:9:5-92
+15-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:9:22-89
+16    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+16-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:10:5-79
+16-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:10:22-76
+17    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+17-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:11:5-77
+17-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:11:22-74
+18    <uses-permission android:name="android.permission.WAKE_LOCK" />
+18-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:12:5-68
+18-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:12:22-65
+19    <uses-permission
+19-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:13:5-107
+20        android:name="android.permission.READ_EXTERNAL_STORAGE"
+20-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:13:22-77
+21        android:maxSdkVersion="32" />
+21-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:13:78-104
+22    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+22-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:14:5-75
+22-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:14:22-72
+23    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+23-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:15:5-75
+23-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:15:22-72
+24
+25    <uses-feature
+25-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:17:5-19:36
+26        android:name="android.software.leanback"
+26-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:18:9-49
+27        android:required="false" />
+27-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:19:9-33
+28    <uses-feature
+28-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:20:5-22:36
+29        android:name="android.hardware.touchscreen"
+29-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:21:9-52
+30        android:required="false" />
+30-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:22:9-33
+31    <uses-feature
+31-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:23:5-25:36
+32        android:name="android.hardware.microphone"
+32-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:24:9-51
+33        android:required="false" />
+33-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:25:9-33
+34
+35    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+35-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:25:5-81
+35-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:25:22-78
+36
+37    <permission
+37-->[androidx.core:core:1.13.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\979825552f85dfa945147902c8e95e94\workspace\transformed\core-1.13.1\AndroidManifest.xml:22:5-24:47
+38        android:name="com.frank.cleantvplayer.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+38-->[androidx.core:core:1.13.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\979825552f85dfa945147902c8e95e94\workspace\transformed\core-1.13.1\AndroidManifest.xml:23:9-81
+39        android:protectionLevel="signature" />
+39-->[androidx.core:core:1.13.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\979825552f85dfa945147902c8e95e94\workspace\transformed\core-1.13.1\AndroidManifest.xml:24:9-44
+40
+41    <uses-permission android:name="com.frank.cleantvplayer.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" />
+41-->[androidx.core:core:1.13.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\979825552f85dfa945147902c8e95e94\workspace\transformed\core-1.13.1\AndroidManifest.xml:26:5-97
+41-->[androidx.core:core:1.13.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\979825552f85dfa945147902c8e95e94\workspace\transformed\core-1.13.1\AndroidManifest.xml:26:22-94
+42
+43    <application
+43-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:27:5-83:19
+44        android:allowBackup="true"
+44-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:28:9-35
+45        android:appComponentFactory="androidx.core.app.CoreComponentFactory"
+45-->[androidx.core:core:1.13.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\979825552f85dfa945147902c8e95e94\workspace\transformed\core-1.13.1\AndroidManifest.xml:28:18-86
+46        android:banner="@drawable/ic_launcher"
+46-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:30:9-47
+47        android:debuggable="true"
+48        android:extractNativeLibs="false"
+49        android:icon="@drawable/ic_launcher"
+49-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:29:9-45
+50        android:label="@string/app_name"
+50-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:31:9-41
+51        android:supportsRtl="true"
+51-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:32:9-35
+52        android:theme="@style/Theme.CleanTVPlayer"
+52-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:33:9-51
+53        android:usesCleartextTraffic="true" >
+53-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:34:9-44
+54        <activity
+54-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:37:9-45:20
+55            android:name="com.frank.cleantvplayer.ui.MainActivity"
+55-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:38:13-44
+56            android:exported="true" >
+56-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:39:13-36
+57            <intent-filter>
+57-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:40:13-44:29
+58                <action android:name="android.intent.action.MAIN" />
+58-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:41:17-69
+58-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:41:25-66
+59
+60                <category android:name="android.intent.category.LAUNCHER" />
+60-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:42:17-77
+60-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:42:27-74
+61                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+61-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:43:17-86
+61-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:43:27-83
+62            </intent-filter>
+63        </activity>
+64        <activity
+64-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:47:9-50:58
+65            android:name="com.frank.cleantvplayer.ui.LoginActivity"
+65-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:48:13-45
+66            android:exported="false"
+66-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:49:13-37
+67            android:windowSoftInputMode="adjustResize" />
+67-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:50:13-55
+68        <activity
+68-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:52:9-54:40
+69            android:name="com.frank.cleantvplayer.ui.MainBrowseActivity"
+69-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:53:13-50
+70            android:exported="false" />
+70-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:54:13-37
+71        <activity
+71-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:56:9-58:40
+72            android:name="com.frank.cleantvplayer.ui.VideoDetailsActivity"
+72-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:57:13-52
+73            android:exported="false" />
+73-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:58:13-37
+74        <activity
+74-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:60:9-62:40
+75            android:name="com.frank.cleantvplayer.ui.EpgActivity"
+75-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:61:13-43
+76            android:exported="false" />
+76-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:62:13-37
+77        <activity
+77-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:64:9-68:66
+78            android:name="com.frank.cleantvplayer.ui.PlaybackActivity"
+78-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:65:13-48
+79            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout"
+79-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:66:13-91
+80            android:exported="false"
+80-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:67:13-37
+81            android:theme="@style/Theme.CleanTVPlayer.NoTitle" />
+81-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:68:13-63
+82        <activity
+82-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:70:9-72:40
+83            android:name="com.frank.cleantvplayer.ui.TvSearchActivity"
+83-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:71:13-48
+84            android:exported="false" />
+84-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:72:13-37
+85
+86        <service
+86-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:74:9-77:61
+87            android:name="com.frank.cleantvplayer.dvr.DvrRecorderService"
+87-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:75:13-51
+88            android:exported="false"
+88-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:76:13-37
+89            android:foregroundServiceType="mediaPlayback" />
+89-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:77:13-58
+90
+91        <receiver
+91-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:79:9-81:40
+92            android:name="com.frank.cleantvplayer.dvr.DvrAlarmReceiver"
+92-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:80:13-49
+93            android:exported="false" />
+93-->C:\Frank\IPTV\CleanTVPlayer\app\src\main\AndroidManifest.xml:81:13-37
+94
+95        <provider
+95-->[androidx.emoji2:emoji2:1.3.0] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\e664b3dd09030b1a46ed29290a3b7104\workspace\transformed\emoji2-1.3.0\AndroidManifest.xml:24:9-32:20
+96            android:name="androidx.startup.InitializationProvider"
+96-->[androidx.emoji2:emoji2:1.3.0] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\e664b3dd09030b1a46ed29290a3b7104\workspace\transformed\emoji2-1.3.0\AndroidManifest.xml:25:13-67
+97            android:authorities="com.frank.cleantvplayer.androidx-startup"
+97-->[androidx.emoji2:emoji2:1.3.0] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\e664b3dd09030b1a46ed29290a3b7104\workspace\transformed\emoji2-1.3.0\AndroidManifest.xml:26:13-68
+98            android:exported="false" >
+98-->[androidx.emoji2:emoji2:1.3.0] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\e664b3dd09030b1a46ed29290a3b7104\workspace\transformed\emoji2-1.3.0\AndroidManifest.xml:27:13-37
+99            <meta-data
+99-->[androidx.emoji2:emoji2:1.3.0] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\e664b3dd09030b1a46ed29290a3b7104\workspace\transformed\emoji2-1.3.0\AndroidManifest.xml:29:13-31:52
+100                android:name="androidx.emoji2.text.EmojiCompatInitializer"
+100-->[androidx.emoji2:emoji2:1.3.0] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\e664b3dd09030b1a46ed29290a3b7104\workspace\transformed\emoji2-1.3.0\AndroidManifest.xml:30:17-75
+101                android:value="androidx.startup" />
+101-->[androidx.emoji2:emoji2:1.3.0] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\e664b3dd09030b1a46ed29290a3b7104\workspace\transformed\emoji2-1.3.0\AndroidManifest.xml:31:17-49
+102            <meta-data
+102-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:34:13-36:52
+103                android:name="androidx.work.WorkManagerInitializer"
+103-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:35:17-68
+104                android:value="androidx.startup" />
+104-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:36:17-49
+105            <meta-data
+105-->[androidx.lifecycle:lifecycle-process:2.8.7] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\3b1c0114d598aed51dabe1ac5dfe41e1\workspace\transformed\lifecycle-process-2.8.7\AndroidManifest.xml:29:13-31:52
+106                android:name="androidx.lifecycle.ProcessLifecycleInitializer"
+106-->[androidx.lifecycle:lifecycle-process:2.8.7] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\3b1c0114d598aed51dabe1ac5dfe41e1\workspace\transformed\lifecycle-process-2.8.7\AndroidManifest.xml:30:17-78
+107                android:value="androidx.startup" />
+107-->[androidx.lifecycle:lifecycle-process:2.8.7] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\3b1c0114d598aed51dabe1ac5dfe41e1\workspace\transformed\lifecycle-process-2.8.7\AndroidManifest.xml:31:17-49
+108            <meta-data
+108-->[androidx.profileinstaller:profileinstaller:1.3.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\90544730232d314793e442316bb1eb73\workspace\transformed\profileinstaller-1.3.1\AndroidManifest.xml:29:13-31:52
+109                android:name="androidx.profileinstaller.ProfileInstallerInitializer"
+109-->[androidx.profileinstaller:profileinstaller:1.3.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\90544730232d314793e442316bb1eb73\workspace\transformed\profileinstaller-1.3.1\AndroidManifest.xml:30:17-85
+110                android:value="androidx.startup" />
+110-->[androidx.profileinstaller:profileinstaller:1.3.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\90544730232d314793e442316bb1eb73\workspace\transformed\profileinstaller-1.3.1\AndroidManifest.xml:31:17-49
+111        </provider>
+112
+113        <service
+113-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:39:9-45:35
+114            android:name="androidx.work.impl.background.systemalarm.SystemAlarmService"
+114-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:40:13-88
+115            android:directBootAware="false"
+115-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:41:13-44
+116            android:enabled="@bool/enable_system_alarm_service_default"
+116-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:42:13-72
+117            android:exported="false" />
+117-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:43:13-37
+118        <service
+118-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:46:9-52:35
+119            android:name="androidx.work.impl.background.systemjob.SystemJobService"
+119-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:47:13-84
+120            android:directBootAware="false"
+120-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:48:13-44
+121            android:enabled="@bool/enable_system_job_service_default"
+121-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:49:13-70
+122            android:exported="true"
+122-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:50:13-36
+123            android:permission="android.permission.BIND_JOB_SERVICE" />
+123-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:51:13-69
+124        <service
+124-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:53:9-59:35
+125            android:name="androidx.work.impl.foreground.SystemForegroundService"
+125-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:54:13-81
+126            android:directBootAware="false"
+126-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:55:13-44
+127            android:enabled="@bool/enable_system_foreground_service_default"
+127-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:56:13-77
+128            android:exported="false" />
+128-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:57:13-37
+129
+130        <receiver
+130-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:61:9-66:35
+131            android:name="androidx.work.impl.utils.ForceStopRunnable$BroadcastReceiver"
+131-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:62:13-88
+132            android:directBootAware="false"
+132-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:63:13-44
+133            android:enabled="true"
+133-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:64:13-35
+134            android:exported="false" />
+134-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:65:13-37
+135        <receiver
+135-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:67:9-77:20
+136            android:name="androidx.work.impl.background.systemalarm.ConstraintProxy$BatteryChargingProxy"
+136-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:68:13-106
+137            android:directBootAware="false"
+137-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:69:13-44
+138            android:enabled="false"
+138-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:70:13-36
+139            android:exported="false" >
+139-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:71:13-37
+140            <intent-filter>
+140-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:73:13-76:29
+141                <action android:name="android.intent.action.ACTION_POWER_CONNECTED" />
+141-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:74:17-87
+141-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:74:25-84
+142                <action android:name="android.intent.action.ACTION_POWER_DISCONNECTED" />
+142-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:75:17-90
+142-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:75:25-87
+143            </intent-filter>
+144        </receiver>
+145        <receiver
+145-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:78:9-88:20
+146            android:name="androidx.work.impl.background.systemalarm.ConstraintProxy$BatteryNotLowProxy"
+146-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:79:13-104
+147            android:directBootAware="false"
+147-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:80:13-44
+148            android:enabled="false"
+148-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:81:13-36
+149            android:exported="false" >
+149-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:82:13-37
+150            <intent-filter>
+150-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:84:13-87:29
+151                <action android:name="android.intent.action.BATTERY_OKAY" />
+151-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:85:17-77
+151-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:85:25-74
+152                <action android:name="android.intent.action.BATTERY_LOW" />
+152-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:86:17-76
+152-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:86:25-73
+153            </intent-filter>
+154        </receiver>
+155        <receiver
+155-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:89:9-99:20
+156            android:name="androidx.work.impl.background.systemalarm.ConstraintProxy$StorageNotLowProxy"
+156-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:90:13-104
+157            android:directBootAware="false"
+157-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:91:13-44
+158            android:enabled="false"
+158-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:92:13-36
+159            android:exported="false" >
+159-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:93:13-37
+160            <intent-filter>
+160-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:95:13-98:29
+161                <action android:name="android.intent.action.DEVICE_STORAGE_LOW" />
+161-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:96:17-83
+161-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:96:25-80
+162                <action android:name="android.intent.action.DEVICE_STORAGE_OK" />
+162-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:97:17-82
+162-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:97:25-79
+163            </intent-filter>
+164        </receiver>
+165        <receiver
+165-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:100:9-109:20
+166            android:name="androidx.work.impl.background.systemalarm.ConstraintProxy$NetworkStateProxy"
+166-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:101:13-103
+167            android:directBootAware="false"
+167-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:102:13-44
+168            android:enabled="false"
+168-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:103:13-36
+169            android:exported="false" >
+169-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:104:13-37
+170            <intent-filter>
+170-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:106:13-108:29
+171                <action android:name="android.net.conn.CONNECTIVITY_CHANGE" />
+171-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:107:17-79
+171-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:107:25-76
+172            </intent-filter>
+173        </receiver>
+174        <receiver
+174-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:110:9-121:20
+175            android:name="androidx.work.impl.background.systemalarm.RescheduleReceiver"
+175-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:111:13-88
+176            android:directBootAware="false"
+176-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:112:13-44
+177            android:enabled="false"
+177-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:113:13-36
+178            android:exported="false" >
+178-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:114:13-37
+179            <intent-filter>
+179-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:116:13-120:29
+180                <action android:name="android.intent.action.BOOT_COMPLETED" />
+180-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:117:17-79
+180-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:117:25-76
+181                <action android:name="android.intent.action.TIME_SET" />
+181-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:118:17-73
+181-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:118:25-70
+182                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+182-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:119:17-81
+182-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:119:25-78
+183            </intent-filter>
+184        </receiver>
+185        <receiver
+185-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:122:9-131:20
+186            android:name="androidx.work.impl.background.systemalarm.ConstraintProxyUpdateReceiver"
+186-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:123:13-99
+187            android:directBootAware="false"
+187-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:124:13-44
+188            android:enabled="@bool/enable_system_alarm_service_default"
+188-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:125:13-72
+189            android:exported="false" >
+189-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:126:13-37
+190            <intent-filter>
+190-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:128:13-130:29
+191                <action android:name="androidx.work.impl.background.systemalarm.UpdateProxies" />
+191-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:129:17-98
+191-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:129:25-95
+192            </intent-filter>
+193        </receiver>
+194        <receiver
+194-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:132:9-142:20
+195            android:name="androidx.work.impl.diagnostics.DiagnosticsReceiver"
+195-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:133:13-78
+196            android:directBootAware="false"
+196-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:134:13-44
+197            android:enabled="true"
+197-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:135:13-35
+198            android:exported="true"
+198-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:136:13-36
+199            android:permission="android.permission.DUMP" >
+199-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:137:13-57
+200            <intent-filter>
+200-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:139:13-141:29
+201                <action android:name="androidx.work.diagnostics.REQUEST_DIAGNOSTICS" />
+201-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:140:17-88
+201-->[androidx.work:work-runtime:2.9.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\afcc11ac9b9ecd84903268400ed018c7\workspace\transformed\work-runtime-2.9.1\AndroidManifest.xml:140:25-85
+202            </intent-filter>
+203        </receiver>
+204
+205        <service
+205-->[androidx.room:room-runtime:2.5.0] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\f5178f982f4109fed3fb02d8e7497a5c\workspace\transformed\room-runtime-2.5.0\AndroidManifest.xml:24:9-28:63
+206            android:name="androidx.room.MultiInstanceInvalidationService"
+206-->[androidx.room:room-runtime:2.5.0] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\f5178f982f4109fed3fb02d8e7497a5c\workspace\transformed\room-runtime-2.5.0\AndroidManifest.xml:25:13-74
+207            android:directBootAware="true"
+207-->[androidx.room:room-runtime:2.5.0] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\f5178f982f4109fed3fb02d8e7497a5c\workspace\transformed\room-runtime-2.5.0\AndroidManifest.xml:26:13-43
+208            android:exported="false" />
+208-->[androidx.room:room-runtime:2.5.0] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\f5178f982f4109fed3fb02d8e7497a5c\workspace\transformed\room-runtime-2.5.0\AndroidManifest.xml:27:13-37
+209
+210        <receiver
+210-->[androidx.profileinstaller:profileinstaller:1.3.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\90544730232d314793e442316bb1eb73\workspace\transformed\profileinstaller-1.3.1\AndroidManifest.xml:34:9-52:20
+211            android:name="androidx.profileinstaller.ProfileInstallReceiver"
+211-->[androidx.profileinstaller:profileinstaller:1.3.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\90544730232d314793e442316bb1eb73\workspace\transformed\profileinstaller-1.3.1\AndroidManifest.xml:35:13-76
+212            android:directBootAware="false"
+212-->[androidx.profileinstaller:profileinstaller:1.3.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\90544730232d314793e442316bb1eb73\workspace\transformed\profileinstaller-1.3.1\AndroidManifest.xml:36:13-44
+213            android:enabled="true"
+213-->[androidx.profileinstaller:profileinstaller:1.3.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\90544730232d314793e442316bb1eb73\workspace\transformed\profileinstaller-1.3.1\AndroidManifest.xml:37:13-35
+214            android:exported="true"
+214-->[androidx.profileinstaller:profileinstaller:1.3.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\90544730232d314793e442316bb1eb73\workspace\transformed\profileinstaller-1.3.1\AndroidManifest.xml:38:13-36
+215            android:permission="android.permission.DUMP" >
+215-->[androidx.profileinstaller:profileinstaller:1.3.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\90544730232d314793e442316bb1eb73\workspace\transformed\profileinstaller-1.3.1\AndroidManifest.xml:39:13-57
+216            <intent-filter>
+216-->[androidx.profileinstaller:profileinstaller:1.3.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\90544730232d314793e442316bb1eb73\workspace\transformed\profileinstaller-1.3.1\AndroidManifest.xml:40:13-42:29
+217                <action android:name="androidx.profileinstaller.action.INSTALL_PROFILE" />
+217-->[androidx.profileinstaller:profileinstaller:1.3.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\90544730232d314793e442316bb1eb73\workspace\transformed\profileinstaller-1.3.1\AndroidManifest.xml:41:17-91
+217-->[androidx.profileinstaller:profileinstaller:1.3.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\90544730232d314793e442316bb1eb73\workspace\transformed\profileinstaller-1.3.1\AndroidManifest.xml:41:25-88
+218            </intent-filter>
+219            <intent-filter>
+219-->[androidx.profileinstaller:profileinstaller:1.3.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\90544730232d314793e442316bb1eb73\workspace\transformed\profileinstaller-1.3.1\AndroidManifest.xml:43:13-45:29
+220                <action android:name="androidx.profileinstaller.action.SKIP_FILE" />
+220-->[androidx.profileinstaller:profileinstaller:1.3.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\90544730232d314793e442316bb1eb73\workspace\transformed\profileinstaller-1.3.1\AndroidManifest.xml:44:17-85
+220-->[androidx.profileinstaller:profileinstaller:1.3.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\90544730232d314793e442316bb1eb73\workspace\transformed\profileinstaller-1.3.1\AndroidManifest.xml:44:25-82
+221            </intent-filter>
+222            <intent-filter>
+222-->[androidx.profileinstaller:profileinstaller:1.3.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\90544730232d314793e442316bb1eb73\workspace\transformed\profileinstaller-1.3.1\AndroidManifest.xml:46:13-48:29
+223                <action android:name="androidx.profileinstaller.action.SAVE_PROFILE" />
+223-->[androidx.profileinstaller:profileinstaller:1.3.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\90544730232d314793e442316bb1eb73\workspace\transformed\profileinstaller-1.3.1\AndroidManifest.xml:47:17-88
+223-->[androidx.profileinstaller:profileinstaller:1.3.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\90544730232d314793e442316bb1eb73\workspace\transformed\profileinstaller-1.3.1\AndroidManifest.xml:47:25-85
+224            </intent-filter>
+225            <intent-filter>
+225-->[androidx.profileinstaller:profileinstaller:1.3.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\90544730232d314793e442316bb1eb73\workspace\transformed\profileinstaller-1.3.1\AndroidManifest.xml:49:13-51:29
+226                <action android:name="androidx.profileinstaller.action.BENCHMARK_OPERATION" />
+226-->[androidx.profileinstaller:profileinstaller:1.3.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\90544730232d314793e442316bb1eb73\workspace\transformed\profileinstaller-1.3.1\AndroidManifest.xml:50:17-95
+226-->[androidx.profileinstaller:profileinstaller:1.3.1] C:\Users\fmaresca\.gradle\caches\9.1.0\transforms\90544730232d314793e442316bb1eb73\workspace\transformed\profileinstaller-1.3.1\AndroidManifest.xml:50:25-92
+227            </intent-filter>
+228        </receiver>
+229    </application>
+230
+231</manifest>

@@ -1,0 +1,19 @@
+{
+    "logs": [
+        {
+            "outputFile": "com.frank.cleantvplayer.app-mergeDebugResources-2:/values-h720dp-v13/values-h720dp-v13.xml",
+            "map": [
+                {
+                    "source": "C:\\Users\\fmaresca\\.gradle\\caches\\9.1.0\\transforms\\21a16de121dc5c315a48fd7ec96d8e7f\\workspace\\transformed\\appcompat-1.7.0\\res\\values-h720dp-v13\\values-h720dp-v13.xml",
+                    "from": {
+                        "startLines": "2",
+                        "startColumns": "4",
+                        "startOffsets": "55",
+                        "endColumns": "66",
+                        "endOffsets": "117"
+                    }
+                }
+            ]
+        }
+    ]
+}

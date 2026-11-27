@@ -1,0 +1,200 @@
+package com.frank.cleantvplayer.ui
+
+import android.app.AlertDialog
+import android.content.Intent
+import android.os.Bundle
+import android.view.View
+import android.widget.Toast
+import androidx.core.content.ContextCompat
+import androidx.leanback.app.BrowseSupportFragment
+import androidx.leanback.widget.ArrayObjectAdapter
+import androidx.leanback.widget.HeaderItem
+import androidx.leanback.widget.ListRow
+import androidx.leanback.widget.ListRowPresenter
+import androidx.lifecycle.lifecycleScope
+import com.frank.cleantvplayer.R
+import com.frank.cleantvplayer.data.AuthRepository
+import com.frank.cleantvplayer.data.Channel
+import com.frank.cleantvplayer.data.DvrRecording
+import com.frank.cleantvplayer.data.MediaApiClient
+import com.frank.cleantvplayer.data.MediaItem
+import com.frank.cleantvplayer.dvr.DvrManager
+import kotlinx.coroutines.launch
+
+class MainBrowseFragment : BrowseSupportFragment() {
+    private lateinit var authRepository: AuthRepository
+    private lateinit var apiClient: MediaApiClient
+    private lateinit var rowsAdapter: ArrayObjectAdapter
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        authRepository = AuthRepository(requireContext())
+        apiClient = MediaApiClient(requireContext())
+
+        setupUIElements()
+        loadData()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Refresh DVR recordings row if returning from playback or deletion
+        refreshDvrRow()
+    }
+
+    private fun setupUIElements() {
+        title = "CleanTVPlayer"
+        headersState = HEADERS_ENABLED
+        isHeadersTransitionOnBackEnabled = true
+        brandColor = ContextCompat.getColor(requireContext(), R.color.background_dark)
+        searchAffordanceColor = ContextCompat.getColor(requireContext(), R.color.accent_blue)
+
+        setOnSearchClickedListener {
+            startActivity(Intent(requireContext(), TvSearchActivity::class.java))
+        }
+
+        rowsAdapter = ArrayObjectAdapter(ListRowPresenter())
+        adapter = rowsAdapter
+
+        onItemViewClickedListener = androidx.leanback.widget.OnItemViewClickedListener { _, item, _, _ ->
+            when (item) {
+                is MediaItem -> {
+                    val intent = Intent(requireContext(), VideoDetailsActivity::class.java).apply {
+                        putExtra(VideoDetailsActivity.EXTRA_MEDIA_ITEM, item)
+                    }
+                    startActivity(intent)
+                }
+                is Channel -> {
+                    val intent = Intent(requireContext(), EpgActivity::class.java).apply {
+                        putExtra("extra_channel", item)
+                    }
+                    startActivity(intent)
+                }
+                is DvrRecording -> {
+                    showDvrActionDialog(item)
+                }
+                is String -> {
+                    handleSettingsAction(item)
+                }
+            }
+        }
+    }
+
+    private fun loadData() {
+        lifecycleScope.launch {
+            val token = authRepository.token
+            val cardPresenter = CardPresenter()
+
+            // 1. Featured / Home
+            val homeResult = apiClient.getHome(token)
+            homeResult.onSuccess { categories ->
+                categories.forEachIndexed { index, category ->
+                    val rowAdapter = ArrayObjectAdapter(cardPresenter)
+                    category.items.forEach { rowAdapter.add(it) }
+                    rowsAdapter.add(ListRow(HeaderItem(index.toLong(), category.title), rowAdapter))
+                }
+            }
+
+            // 2. Movies
+            val moviesResult = apiClient.getMovies(token)
+            moviesResult.onSuccess { movies ->
+                if (movies.isNotEmpty()) {
+                    val rowAdapter = ArrayObjectAdapter(cardPresenter)
+                    movies.forEach { rowAdapter.add(it) }
+                    rowsAdapter.add(ListRow(HeaderItem(100, "Movies"), rowAdapter))
+                }
+            }
+
+            // 3. Shows / Series
+            val seriesResult = apiClient.getSeries(token)
+            seriesResult.onSuccess { series ->
+                if (series.isNotEmpty()) {
+                    val rowAdapter = ArrayObjectAdapter(cardPresenter)
+                    series.forEach { rowAdapter.add(it) }
+                    rowsAdapter.add(ListRow(HeaderItem(101, "Shows & Series"), rowAdapter))
+                }
+            }
+
+            // 4. Live TV Channels / EPG
+            val liveResult = apiClient.getLiveChannels(token)
+            liveResult.onSuccess { channels ->
+                if (channels.isNotEmpty()) {
+                    val rowAdapter = ArrayObjectAdapter(cardPresenter)
+                    channels.forEach { rowAdapter.add(it) }
+                    rowsAdapter.add(ListRow(HeaderItem(102, "Live TV / EPG Guide"), rowAdapter))
+                }
+            }
+
+            // 5. DVR Recordings
+            refreshDvrRow()
+
+            // 6. Settings & Logout
+            val settingsAdapter = ArrayObjectAdapter(cardPresenter)
+            settingsAdapter.add("Live TV EPG Guide")
+            settingsAdapter.add("Logout")
+            rowsAdapter.add(ListRow(HeaderItem(999, "Options & Settings"), settingsAdapter))
+        }
+    }
+
+    private fun refreshDvrRow() {
+        val recordings = DvrManager.getRecordings(requireContext())
+        val cardPresenter = CardPresenter()
+        val dvrRowAdapter = ArrayObjectAdapter(cardPresenter)
+        recordings.forEach { dvrRowAdapter.add(it) }
+
+        // Find or replace row with ID 500
+        var existingIndex = -1
+        for (i in 0 until rowsAdapter.size()) {
+            val row = rowsAdapter.get(i) as? ListRow
+            if (row?.headerItem?.id == 500L) {
+                existingIndex = i
+                break
+            }
+        }
+
+        val dvrListRow = ListRow(HeaderItem(500, "DVR Recordings (${recordings.size})"), dvrRowAdapter)
+        if (existingIndex >= 0) {
+            rowsAdapter.replace(existingIndex, dvrListRow)
+        } else {
+            rowsAdapter.add(dvrListRow)
+        }
+    }
+
+    private fun showDvrActionDialog(recording: DvrRecording) {
+        val options = arrayOf("Play Recording", "Delete Recording", "Cancel")
+        AlertDialog.Builder(requireContext())
+            .setTitle(recording.title)
+            .setItems(options) { dialog, which ->
+                when (which) {
+                    0 -> {
+                        val intent = Intent(requireContext(), PlaybackActivity::class.java).apply {
+                            putExtra(PlaybackActivity.EXTRA_STREAM_URL, recording.filePath)
+                            putExtra(PlaybackActivity.EXTRA_TITLE, recording.title)
+                            putExtra(PlaybackActivity.EXTRA_IS_LIVE, false)
+                        }
+                        startActivity(intent)
+                    }
+                    1 -> {
+                        if (DvrManager.deleteRecording(recording)) {
+                            Toast.makeText(requireContext(), "Deleted recording", Toast.LENGTH_SHORT).show()
+                            refreshDvrRow()
+                        }
+                    }
+                    else -> dialog.dismiss()
+                }
+            }
+            .show()
+    }
+
+    private fun handleSettingsAction(action: String) {
+        when (action) {
+            "Logout" -> {
+                authRepository.logout()
+                startActivity(Intent(requireContext(), LoginActivity::class.java))
+                requireActivity().finish()
+            }
+            "Live TV EPG Guide" -> {
+                startActivity(Intent(requireContext(), EpgActivity::class.java))
+            }
+        }
+    }
+}

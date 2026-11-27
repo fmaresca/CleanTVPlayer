@@ -1,0 +1,9 @@
+<resources>
+    <color name="primary_dark">#121212</color>
+    <color name="background_dark">#0a0a0c</color>
+    <color name="accent_gold">#E5A93C</color>
+    <color name="accent_blue">#1E88E5</color>
+    <color name="card_background">#1E1E24</color>
+    <color name="text_white">#FFFFFF</color>
+    <color name="text_muted">#B0B0B0</color>
+</resources>

@@ -1,0 +1,12 @@
+<resources>
+    <style name="Theme.CleanTVPlayer" parent="Theme.Leanback">
+        <item name="android:windowBackground">@color/background_dark</item>
+        <item name="defaultBrandColor">@color/accent_gold</item>
+        <item name="defaultSearchColor">@color/accent_blue</item>
+    </style>
+
+    <style name="Theme.CleanTVPlayer.NoTitle" parent="Theme.CleanTVPlayer">
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowFullscreen">true</item>
+    </style>
+</resources>

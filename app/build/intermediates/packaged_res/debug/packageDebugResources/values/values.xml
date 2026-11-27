@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="accent_blue">#1E88E5</color>
+    <color name="accent_gold">#E5A93C</color>
+    <color name="background_dark">#0a0a0c</color>
+    <color name="card_background">#1E1E24</color>
+    <color name="primary_dark">#121212</color>
+    <color name="text_muted">#B0B0B0</color>
+    <color name="text_white">#FFFFFF</color>
+    <string name="app_name">CleanTVPlayer</string>
+    <string name="login_title">Sign in to your IPTV Provider</string>
+    <string name="password_hint">Password</string>
+    <string name="recordings_title">DVR Recordings</string>
+    <string name="search_prompt">Speak or type title to search...</string>
+    <string name="server_settings">Server Settings</string>
+    <string name="sign_in">Sign In</string>
+    <string name="username_hint">Username / Email</string>
+    <style name="Theme.CleanTVPlayer" parent="Theme.Leanback">
+        <item name="android:windowBackground">@color/background_dark</item>
+        <item name="defaultBrandColor">@color/accent_gold</item>
+        <item name="defaultSearchColor">@color/accent_blue</item>
+    </style>
+    <style name="Theme.CleanTVPlayer.NoTitle" parent="Theme.CleanTVPlayer">
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowFullscreen">true</item>
+    </style>
+</resources>

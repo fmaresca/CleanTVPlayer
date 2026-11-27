@@ -1,0 +1,13 @@
+{
+  "baseUrl": "https://api.example.com",
+  "userAgent": "CleanTVPlayer/1.0 (Android TV)",
+  "loginPath": "/api/v1/auth/login",
+  "homePath": "/api/v1/content/home",
+  "moviesPath": "/api/v1/content/movies",
+  "seriesPath": "/api/v1/content/series",
+  "liveLinksPath": "/api/v1/live/links",
+  "movieLinksPath": "/api/v1/movies/links",
+  "seriesLinksPath": "/api/v1/series/links",
+  "searchPath": "/api/v1/content/search",
+  "epgPath": "/api/v1/live/epg"
+}

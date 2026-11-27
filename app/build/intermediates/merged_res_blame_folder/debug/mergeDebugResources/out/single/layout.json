@@ -1,0 +1,30 @@
+[
+    {
+        "merged": "com.frank.cleantvplayer.app-mergeDebugResources-3:/layout/activity_browse.xml",
+        "source": "com.frank.cleantvplayer.app-main-6:/layout/activity_browse.xml"
+    },
+    {
+        "merged": "com.frank.cleantvplayer.app-mergeDebugResources-3:/layout/activity_login.xml",
+        "source": "com.frank.cleantvplayer.app-main-6:/layout/activity_login.xml"
+    },
+    {
+        "merged": "com.frank.cleantvplayer.app-mergeDebugResources-3:/layout/activity_search.xml",
+        "source": "com.frank.cleantvplayer.app-main-6:/layout/activity_search.xml"
+    },
+    {
+        "merged": "com.frank.cleantvplayer.app-mergeDebugResources-3:/layout/activity_details.xml",
+        "source": "com.frank.cleantvplayer.app-main-6:/layout/activity_details.xml"
+    },
+    {
+        "merged": "com.frank.cleantvplayer.app-mergeDebugResources-3:/layout/item_epg_channel.xml",
+        "source": "com.frank.cleantvplayer.app-main-6:/layout/item_epg_channel.xml"
+    },
+    {
+        "merged": "com.frank.cleantvplayer.app-mergeDebugResources-3:/layout/activity_epg.xml",
+        "source": "com.frank.cleantvplayer.app-main-6:/layout/activity_epg.xml"
+    },
+    {
+        "merged": "com.frank.cleantvplayer.app-mergeDebugResources-3:/layout/activity_playback.xml",
+        "source": "com.frank.cleantvplayer.app-main-6:/layout/activity_playback.xml"
+    }
+]

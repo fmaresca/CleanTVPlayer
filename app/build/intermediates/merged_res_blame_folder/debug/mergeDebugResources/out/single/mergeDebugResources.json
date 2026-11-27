@@ -1,0 +1,38 @@
+[
+    {
+        "merged": "C:\\Users\\fmaresca\\.gradle\\daemon\\9.1.0\\com.frank.cleantvplayer.app-debug-4:\\layout_activity_details.xml.flat",
+        "source": "C:\\Users\\fmaresca\\.gradle\\daemon\\9.1.0\\com.frank.cleantvplayer.app-main-6:\\layout\\activity_details.xml"
+    },
+    {
+        "merged": "C:\\Users\\fmaresca\\.gradle\\daemon\\9.1.0\\com.frank.cleantvplayer.app-debug-4:\\layout_activity_epg.xml.flat",
+        "source": "C:\\Users\\fmaresca\\.gradle\\daemon\\9.1.0\\com.frank.cleantvplayer.app-main-6:\\layout\\activity_epg.xml"
+    },
+    {
+        "merged": "C:\\Users\\fmaresca\\.gradle\\daemon\\9.1.0\\com.frank.cleantvplayer.app-debug-4:\\layout_activity_playback.xml.flat",
+        "source": "C:\\Users\\fmaresca\\.gradle\\daemon\\9.1.0\\com.frank.cleantvplayer.app-main-6:\\layout\\activity_playback.xml"
+    },
+    {
+        "merged": "C:\\Users\\fmaresca\\.gradle\\daemon\\9.1.0\\com.frank.cleantvplayer.app-debug-4:\\layout_item_epg_channel.xml.flat",
+        "source": "C:\\Users\\fmaresca\\.gradle\\daemon\\9.1.0\\com.frank.cleantvplayer.app-main-6:\\layout\\item_epg_channel.xml"
+    },
+    {
+        "merged": "C:\\Users\\fmaresca\\.gradle\\daemon\\9.1.0\\com.frank.cleantvplayer.app-debug-4:\\drawable_edittext_bg.xml.flat",
+        "source": "C:\\Users\\fmaresca\\.gradle\\daemon\\9.1.0\\com.frank.cleantvplayer.app-main-6:\\drawable\\edittext_bg.xml"
+    },
+    {
+        "merged": "com.frank.cleantvplayer.app-debug-4:/drawable_ic_launcher.xml.flat",
+        "source": "com.frank.cleantvplayer.app-main-6:/drawable/ic_launcher.xml"
+    },
+    {
+        "merged": "C:\\Users\\fmaresca\\.gradle\\daemon\\9.1.0\\com.frank.cleantvplayer.app-debug-4:\\layout_activity_search.xml.flat",
+        "source": "C:\\Users\\fmaresca\\.gradle\\daemon\\9.1.0\\com.frank.cleantvplayer.app-main-6:\\layout\\activity_search.xml"
+    },
+    {
+        "merged": "C:\\Users\\fmaresca\\.gradle\\daemon\\9.1.0\\com.frank.cleantvplayer.app-debug-4:\\layout_activity_browse.xml.flat",
+        "source": "C:\\Users\\fmaresca\\.gradle\\daemon\\9.1.0\\com.frank.cleantvplayer.app-main-6:\\layout\\activity_browse.xml"
+    },
+    {
+        "merged": "C:\\Users\\fmaresca\\.gradle\\daemon\\9.1.0\\com.frank.cleantvplayer.app-debug-4:\\layout_activity_login.xml.flat",
+        "source": "C:\\Users\\fmaresca\\.gradle\\daemon\\9.1.0\\com.frank.cleantvplayer.app-main-6:\\layout\\activity_login.xml"
+    }
+]

@@ -1,0 +1,19 @@
+{
+    "logs": [
+        {
+            "outputFile": "com.frank.cleantvplayer.app-mergeDebugResources-2:/values-sw360dp-v13/values-sw360dp-v13.xml",
+            "map": [
+                {
+                    "source": "C:\\Users\\fmaresca\\.gradle\\caches\\9.1.0\\transforms\\360f5ed10b69f2f7ea72435ea4ddb393\\workspace\\transformed\\preference-1.0.0\\res\\values-sw360dp-v13\\values-sw360dp-v13.xml",
+                    "from": {
+                        "startLines": "2,3",
+                        "startColumns": "4,4",
+                        "startOffsets": "55,127",
+                        "endColumns": "71,64",
+                        "endOffsets": "122,187"
+                    }
+                }
+            ]
+        }
+    ]
+}
