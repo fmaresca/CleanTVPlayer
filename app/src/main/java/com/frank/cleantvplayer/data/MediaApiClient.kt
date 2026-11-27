@@ -50,15 +50,20 @@ class MediaApiClient(private val context: Context) {
     }
 
     suspend fun getMovies(token: String?): Result<List<MediaItem>> = withContext(Dispatchers.IO) {
-        executeGet("${config.baseUrl}${config.moviesPath}", token, object : TypeToken<List<MediaItem>>() {}.type)
+        executeGet("${config.baseUrl}${config.moviesListPath}", token, object : TypeToken<List<MediaItem>>() {}.type)
     }
 
     suspend fun getSeries(token: String?): Result<List<MediaItem>> = withContext(Dispatchers.IO) {
-        executeGet("${config.baseUrl}${config.seriesPath}", token, object : TypeToken<List<MediaItem>>() {}.type)
+        executeGet("${config.baseUrl}${config.seriesListPath}", token, object : TypeToken<List<MediaItem>>() {}.type)
     }
 
     suspend fun getLiveChannels(token: String?): Result<List<Channel>> = withContext(Dispatchers.IO) {
-        executeGet("${config.baseUrl}${config.epgPath}", token, object : TypeToken<List<Channel>>() {}.type)
+        val url = if (config.epgUrl.startsWith("http://") || config.epgUrl.startsWith("https://")) {
+            config.epgUrl
+        } else {
+            "${config.baseUrl}${config.epgUrl}"
+        }
+        executeGet(url, token, object : TypeToken<List<Channel>>() {}.type)
     }
 
     suspend fun getStreamLinks(type: String, streamId: Int, token: String?): Result<StreamLinksResponse> = withContext(Dispatchers.IO) {

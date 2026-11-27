@@ -6,17 +6,22 @@ import com.google.gson.annotations.SerializedName
 import java.io.InputStreamReader
 
 data class ProviderConfig(
-    @SerializedName("baseUrl") val baseUrl: String = "https://api.example.com",
-    @SerializedName("userAgent") val userAgent: String = "CleanTVPlayer/1.0 (Android TV)",
-    @SerializedName("loginPath") val loginPath: String = "/api/v1/auth/login",
-    @SerializedName("homePath") val homePath: String = "/api/v1/content/home",
-    @SerializedName("moviesPath") val moviesPath: String = "/api/v1/content/movies",
-    @SerializedName("seriesPath") val seriesPath: String = "/api/v1/content/series",
-    @SerializedName("liveLinksPath") val liveLinksPath: String = "/api/v1/live/links",
-    @SerializedName("movieLinksPath") val movieLinksPath: String = "/api/v1/movies/links",
-    @SerializedName("seriesLinksPath") val seriesLinksPath: String = "/api/v1/series/links",
-    @SerializedName("searchPath") val searchPath: String = "/api/v1/content/search",
-    @SerializedName("epgPath") val epgPath: String = "/api/v1/live/epg"
+    @SerializedName("baseUrl") val baseUrl: String = "https://api.example.com/api",
+    @SerializedName("userAgent") val userAgent: String = "CleanTVPlayer/1.0",
+    @SerializedName("loginPath") val loginPath: String = "/v1/authenticate",
+    @SerializedName("logoutPath") val logoutPath: String = "/v1/logout/",
+    @SerializedName("homePath") val homePath: String = "/v1/home/",
+    @SerializedName("moviesListPath") val moviesListPath: String = "/v1/list/movies/",
+    @SerializedName("seriesListPath") val seriesListPath: String = "/v1/list/series/",
+    @SerializedName("movieDetailPath") val movieDetailPath: String = "/v1/movie/detail/",
+    @SerializedName("movieLinksPath") val movieLinksPath: String = "/v1/movie/links/",
+    @SerializedName("seriesSeasonsPath") val seriesSeasonsPath: String = "/v1/seasons/",
+    @SerializedName("seriesEpisodesPath") val seriesEpisodesPath: String = "/v1/episodes/",
+    @SerializedName("seriesLinksPath") val seriesLinksPath: String = "/v1/series/links/",
+    @SerializedName("liveLinksPath") val liveLinksPath: String = "/v1/live-tv/links/",
+    @SerializedName("searchPath") val searchPath: String = "/v1/search/",
+    @SerializedName("epgUrl") val epgUrl: String = "https://api.example.com/epg.php",
+    @SerializedName("epgTagsUrl") val epgTagsUrl: String = "https://api.example.com/epg_tags.php"
 ) {
     companion object {
         private const val PREFS_NAME = "provider_config_prefs"
