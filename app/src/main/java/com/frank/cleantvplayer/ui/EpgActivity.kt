@@ -15,7 +15,9 @@ import com.frank.cleantvplayer.data.MediaApiClient
 import com.frank.cleantvplayer.databinding.ActivityEpgBinding
 import com.frank.cleantvplayer.databinding.ItemEpgChannelBinding
 import com.frank.cleantvplayer.dvr.DvrScheduler
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class EpgActivity : AppCompatActivity() {
     private lateinit var binding: ActivityEpgBinding
@@ -29,7 +31,7 @@ class EpgActivity : AppCompatActivity() {
         binding = ActivityEpgBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
-        apiClient = MediaApiClient(this)
+        apiClient = MediaApiClient.getInstance(this)
         authRepository = AuthRepository(this)
 
         adapter = EpgAdapter(channelList,
@@ -70,9 +72,9 @@ class EpgActivity : AppCompatActivity() {
     }
 
     private fun loadChannels() {
-        lifecycleScope.launch {
-            val result = apiClient.getLiveChannels(authRepository.token)
-            result.onSuccess { channels ->
+        lifecycleScope.launch(Dispatchers.IO) {
+            val channels = apiClient.getLiveChannels(authRepository.token)
+            withContext(Dispatchers.Main) {
                 channelList.clear()
                 channelList.addAll(channels)
                 adapter.notifyDataSetChanged()
@@ -89,7 +91,8 @@ class EpgActivity : AppCompatActivity() {
         class ViewHolder(val binding: ItemEpgChannelBinding) : RecyclerView.ViewHolder(binding.root)
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
-            val binding = ItemEpgChannelBinding.inflate(LayoutInflater.from(parent.context), parent, false)
+            val inflater = LayoutInflater.from(parent.context)
+            val binding = ItemEpgChannelBinding.inflate(inflater, parent, false)
             return ViewHolder(binding)
         }
 
@@ -97,26 +100,41 @@ class EpgActivity : AppCompatActivity() {
             val channel = items[position]
             holder.binding.tvChannelName.text = channel.name
 
-            val currentProg = channel.programs.firstOrNull()
-            holder.binding.tvCurrentProgram.text = currentProg?.let {
-                "Now: ${it.title}"
-            } ?: "Live Broadcast"
+            val currentProgram = channel.programs.firstOrNull()
+            if (currentProgram != null) {
+                val startStr = formatTime(currentProgram.startEpochMs)
+                val endStr = formatTime(currentProgram.endEpochMs)
+                holder.binding.tvProgramTitle.text = currentProgram.title
+                holder.binding.tvProgramTime.text = "$startStr - $endStr"
+            } else {
+                holder.binding.tvProgramTitle.text = "Live Stream"
+                holder.binding.tvProgramTime.text = "Now Airing"
+            }
 
             if (!channel.logoUrl.isNullOrBlank()) {
                 Glide.with(holder.itemView.context)
                     .load(channel.logoUrl)
-                    .fitCenter()
                     .into(holder.binding.ivChannelLogo)
             }
 
-            holder.itemView.setOnClickListener { onChannelClick(channel) }
-            holder.itemView.setOnLongClickListener {
-                onRecordClick(channel)
-                true
+            holder.binding.btnWatch.setOnClickListener {
+                onChannelClick(channel)
             }
-            holder.binding.btnEpgRecord.setOnClickListener { onRecordClick(channel) }
+
+            holder.binding.btnRecord.setOnClickListener {
+                onRecordClick(channel)
+            }
+
+            holder.itemView.setOnClickListener {
+                onChannelClick(channel)
+            }
         }
 
         override fun getItemCount(): Int = items.size
+
+        private fun formatTime(epochMs: Long): String {
+            val sdf = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
+            return sdf.format(java.util.Date(epochMs))
+        }
     }
 }

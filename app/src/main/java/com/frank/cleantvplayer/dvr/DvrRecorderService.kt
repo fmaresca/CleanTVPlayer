@@ -83,9 +83,9 @@ class DvrRecorderService : Service() {
     ) {
         var targetUrl = initialUrl
         if (targetUrl.isNullOrBlank() && streamId > 0) {
-            val apiClient = MediaApiClient(applicationContext)
-            val linkResult = apiClient.getStreamLinks(if (isLive) "LIVE" else "MOVIE", streamId, token)
-            targetUrl = linkResult.getOrNull()?.let {
+            val apiClient = MediaApiClient.getInstance(applicationContext)
+            val linkResult = apiClient.getStreamLinks(if (isLive) "LIVE" else "MOVIE", streamId, token ?: "")
+            targetUrl = linkResult?.let {
                 it.uhdLink ?: it.hdLink ?: it.sdLink ?: it.url
             }
         }

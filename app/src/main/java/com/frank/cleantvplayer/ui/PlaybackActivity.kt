@@ -3,7 +3,6 @@ package com.frank.cleantvplayer.ui
 import android.net.Uri
 import android.os.Bundle
 import android.view.View
-import android.widget.Button
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
@@ -11,12 +10,13 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
-import com.frank.cleantvplayer.R
 import com.frank.cleantvplayer.data.AuthRepository
 import com.frank.cleantvplayer.data.MediaApiClient
 import com.frank.cleantvplayer.databinding.ActivityPlaybackBinding
 import com.frank.cleantvplayer.subtitles.ThaiSubtitleManager
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 class PlaybackActivity : AppCompatActivity() {
@@ -84,47 +84,47 @@ class PlaybackActivity : AppCompatActivity() {
                         language: String,
                         config: MediaItem.SubtitleConfiguration
                     ) {
-                        applySubtitleTrack(config)
+                        applySubtitleConfiguration(config)
                     }
                 }
             )
         }
     }
 
-    private fun applySubtitleTrack(subtitleConfig: MediaItem.SubtitleConfiguration) {
+    private fun applySubtitleConfiguration(subConfig: MediaItem.SubtitleConfiguration) {
         val currentExo = player ?: return
-        val currentPosition = currentExo.currentPosition
         val currentUrl = activeStreamUrl ?: return
+        val currentPos = currentExo.currentPosition
 
-        val mediaUri = if (currentUrl.startsWith("http://") || currentUrl.startsWith("https://")) {
-            Uri.parse(currentUrl)
+        val mediaUri = if (currentUrl.startsWith("/") || currentUrl.startsWith("file://")) {
+            val cleanPath = currentUrl.removePrefix("file://")
+            Uri.fromFile(File(cleanPath))
         } else {
-            Uri.fromFile(File(currentUrl))
+            Uri.parse(currentUrl)
         }
 
-        val newMediaItem = MediaItem.Builder()
+        val updatedMediaItem = MediaItem.Builder()
             .setUri(mediaUri)
-            .setSubtitleConfigurations(listOf(subtitleConfig))
+            .setSubtitleConfigurations(listOf(subConfig))
             .build()
 
-        currentExo.setMediaItem(newMediaItem)
+        currentExo.setMediaItem(updatedMediaItem)
         currentExo.prepare()
-        if (!isLive && currentPosition > 0) {
-            currentExo.seekTo(currentPosition)
-        }
+        currentExo.seekTo(currentPos)
         currentExo.play()
 
-        Toast.makeText(this, "Active Subtitles: ${subtitleConfig.label}", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "Subtitles applied: ${subConfig.label}", Toast.LENGTH_SHORT).show()
     }
 
     private fun playMedia(url: String) {
         val currentExo = player ?: return
         activeStreamUrl = url
 
-        val mediaUri = if (url.startsWith("http://") || url.startsWith("https://")) {
-            Uri.parse(url)
+        val mediaUri = if (url.startsWith("/") || url.startsWith("file://")) {
+            val cleanPath = url.removePrefix("file://")
+            Uri.fromFile(File(cleanPath))
         } else {
-            Uri.fromFile(File(url))
+            Uri.parse(url)
         }
 
         val mediaItem = MediaItem.fromUri(mediaUri)
@@ -135,21 +135,19 @@ class PlaybackActivity : AppCompatActivity() {
 
     private fun resolveStreamUrlAndPlay() {
         binding.playerBuffering.visibility = View.VISIBLE
-        lifecycleScope.launch {
-            val apiClient = MediaApiClient(this@PlaybackActivity)
+        lifecycleScope.launch(Dispatchers.IO) {
+            val apiClient = MediaApiClient.getInstance(this@PlaybackActivity)
             val authRepo = AuthRepository(this@PlaybackActivity)
-            val result = apiClient.getStreamLinks(if (isLive) "LIVE" else "MOVIE", streamId, authRepo.token)
-            binding.playerBuffering.visibility = View.GONE
+            val streamLinks = apiClient.getStreamLinks(if (isLive) "LIVE" else "MOVIE", streamId, authRepo.token)
 
-            result.onSuccess { streamLinks ->
-                val link = streamLinks.uhdLink ?: streamLinks.hdLink ?: streamLinks.sdLink ?: streamLinks.url
+            withContext(Dispatchers.Main) {
+                binding.playerBuffering.visibility = View.GONE
+                val link = streamLinks?.let { it.uhdLink ?: it.hdLink ?: it.sdLink ?: it.url }
                 if (!link.isNullOrBlank()) {
                     playMedia(link)
                 } else {
                     Toast.makeText(this@PlaybackActivity, "No stream URL found", Toast.LENGTH_LONG).show()
                 }
-            }.onFailure {
-                Toast.makeText(this@PlaybackActivity, "Error resolving stream: ${it.message}", Toast.LENGTH_LONG).show()
             }
         }
     }

@@ -19,7 +19,9 @@ import com.frank.cleantvplayer.data.DvrRecording
 import com.frank.cleantvplayer.data.MediaApiClient
 import com.frank.cleantvplayer.data.MediaItem
 import com.frank.cleantvplayer.dvr.DvrManager
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainBrowseFragment : BrowseSupportFragment() {
     private lateinit var authRepository: AuthRepository
@@ -29,7 +31,7 @@ class MainBrowseFragment : BrowseSupportFragment() {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
         authRepository = AuthRepository(requireContext())
-        apiClient = MediaApiClient(requireContext())
+        apiClient = MediaApiClient.getInstance(requireContext())
 
         setupUIElements()
         loadData()
@@ -49,7 +51,7 @@ class MainBrowseFragment : BrowseSupportFragment() {
         searchAffordanceColor = ContextCompat.getColor(requireContext(), R.color.accent_blue)
 
         setOnSearchClickedListener {
-            startActivity(Intent(requireContext(), TvSearchActivity::class.java))
+            startActivity(Intent(requireContext(), SearchActivity::class.java))
         }
 
         rowsAdapter = ArrayObjectAdapter(ListRowPresenter())
@@ -80,13 +82,13 @@ class MainBrowseFragment : BrowseSupportFragment() {
     }
 
     private fun loadData() {
-        lifecycleScope.launch {
+        lifecycleScope.launch(Dispatchers.IO) {
             val token = authRepository.token
             val cardPresenter = CardPresenter()
 
             // 1. Featured / Home
-            val homeResult = apiClient.getHome(token)
-            homeResult.onSuccess { categories ->
+            val categories = apiClient.getHome(token)
+            withContext(Dispatchers.Main) {
                 categories.forEachIndexed { index, category ->
                     val rowAdapter = ArrayObjectAdapter(cardPresenter)
                     category.items.forEach { rowAdapter.add(it) }
@@ -95,8 +97,8 @@ class MainBrowseFragment : BrowseSupportFragment() {
             }
 
             // 2. Movies
-            val moviesResult = apiClient.getMovies(token)
-            moviesResult.onSuccess { movies ->
+            val movies = apiClient.getMovies("", token)
+            withContext(Dispatchers.Main) {
                 if (movies.isNotEmpty()) {
                     val rowAdapter = ArrayObjectAdapter(cardPresenter)
                     movies.forEach { rowAdapter.add(it) }
@@ -105,8 +107,8 @@ class MainBrowseFragment : BrowseSupportFragment() {
             }
 
             // 3. Shows / Series
-            val seriesResult = apiClient.getSeries(token)
-            seriesResult.onSuccess { series ->
+            val series = apiClient.getSeries("", token)
+            withContext(Dispatchers.Main) {
                 if (series.isNotEmpty()) {
                     val rowAdapter = ArrayObjectAdapter(cardPresenter)
                     series.forEach { rowAdapter.add(it) }
@@ -115,8 +117,8 @@ class MainBrowseFragment : BrowseSupportFragment() {
             }
 
             // 4. Live TV Channels / EPG
-            val liveResult = apiClient.getLiveChannels(token)
-            liveResult.onSuccess { channels ->
+            val channels = apiClient.getLiveChannels(token)
+            withContext(Dispatchers.Main) {
                 if (channels.isNotEmpty()) {
                     val rowAdapter = ArrayObjectAdapter(cardPresenter)
                     channels.forEach { rowAdapter.add(it) }
@@ -124,14 +126,16 @@ class MainBrowseFragment : BrowseSupportFragment() {
                 }
             }
 
-            // 5. DVR Recordings
-            refreshDvrRow()
+            withContext(Dispatchers.Main) {
+                // 5. DVR Recordings
+                refreshDvrRow()
 
-            // 6. Settings & Logout
-            val settingsAdapter = ArrayObjectAdapter(cardPresenter)
-            settingsAdapter.add("Live TV EPG Guide")
-            settingsAdapter.add("Logout")
-            rowsAdapter.add(ListRow(HeaderItem(999, "Options & Settings"), settingsAdapter))
+                // 6. Settings & Logout
+                val settingsAdapter = ArrayObjectAdapter(cardPresenter)
+                settingsAdapter.add("Live TV EPG Guide")
+                settingsAdapter.add("Logout")
+                rowsAdapter.add(ListRow(HeaderItem(999, "Options & Settings"), settingsAdapter))
+            }
         }
     }
 

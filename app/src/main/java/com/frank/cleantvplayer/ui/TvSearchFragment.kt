@@ -15,7 +15,9 @@ import androidx.lifecycle.lifecycleScope
 import com.frank.cleantvplayer.data.AuthRepository
 import com.frank.cleantvplayer.data.MediaApiClient
 import com.frank.cleantvplayer.data.MediaItem
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class TvSearchFragment : SearchSupportFragment(), SearchSupportFragment.SearchResultProvider {
     private lateinit var rowsAdapter: ArrayObjectAdapter
@@ -28,7 +30,7 @@ class TvSearchFragment : SearchSupportFragment(), SearchSupportFragment.SearchRe
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        apiClient = MediaApiClient(requireContext())
+        apiClient = MediaApiClient.getInstance(requireContext())
         authRepository = AuthRepository(requireContext())
 
         rowsAdapter = ArrayObjectAdapter(ListRowPresenter())
@@ -56,7 +58,7 @@ class TvSearchFragment : SearchSupportFragment(), SearchSupportFragment.SearchRe
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, "th-TH")
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "th-TH")
                 putExtra(RecognizerIntent.EXTRA_SUPPORTED_LANGUAGES, arrayListOf("th-TH", "en-US"))
-                putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak title in Thai or English...")
+                putExtra(RecognizerIntent.EXTRA_PROMPT, "Search movies, shows, or channels (Thai/English)...")
             }
             startActivityForResult(intent, REQUEST_SPEECH)
         } catch (e: ActivityNotFoundException) {
@@ -90,17 +92,19 @@ class TvSearchFragment : SearchSupportFragment(), SearchSupportFragment.SearchRe
 
     private fun performSearch(query: String) {
         rowsAdapter.clear()
-        lifecycleScope.launch {
-            val result = apiClient.search(query, authRepository.token)
-            result.onSuccess { items ->
+        lifecycleScope.launch(Dispatchers.IO) {
+            val items = apiClient.search(query, authRepository.token)
+            withContext(Dispatchers.Main) {
                 val cardPresenter = CardPresenter()
                 val searchRowAdapter = ArrayObjectAdapter(cardPresenter)
                 items.forEach { searchRowAdapter.add(it) }
 
                 val header = HeaderItem(0, "Search Results for '$query' (${items.size})")
                 rowsAdapter.add(ListRow(header, searchRowAdapter))
-            }.onFailure {
-                Toast.makeText(requireContext(), "Search failed: ${it.message}", Toast.LENGTH_SHORT).show()
+
+                if (items.isEmpty()) {
+                    Toast.makeText(requireContext(), "No results found for '$query'", Toast.LENGTH_SHORT).show()
+                }
             }
         }
     }

@@ -1,87 +1,67 @@
-package com.frank.cleantvplayer.data
+﻿package com.frank.cleantvplayer.data
 
 import android.content.Context
+import com.google.gson.Gson
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-class AuthRepository(
-    private val context: Context,
-    private val apiClient: MediaApiClient = MediaApiClient.getInstance(context)
-) {
-    private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+data class LoginRequest(
+    val user: String,
+    val password: String
+)
 
-    companion object {
-        private const val PREFS_NAME = "auth_session_prefs"
-        private const val KEY_TOKEN = "auth_token"
-        private const val KEY_USER = "auth_user"
-        private const val KEY_IS_LOGGED_IN = "is_logged_in"
+data class LoginResponse(
+    val token: String? = null,
+    val error: Int = -1,
+    val message: String? = null
+)
 
-        const val ERROR_SUCCESS = 0
-        const val ERROR_TOKEN_EXPIRED_3 = 3
-        const val ERROR_TOKEN_EXPIRED_4 = 4
-        const val ERROR_ACCOUNT_LOCKED = 7
+class AuthRepository(private val context: Context) {
+    private val prefs = context.getSharedPreferences("cleantv_prefs", Context.MODE_PRIVATE)
+    private val gson = Gson()
+    private val client = MediaApiClient.getInstance(context)
+
+    fun getToken(): String = prefs.getString("tokenkey", "") ?: ""
+
+    @get:JvmName("getAuthToken")
+    val token: String get() = getToken()
+
+    fun isLoggedIn(): Boolean = prefs.getBoolean("islogged", false) && getToken().isNotEmpty()
+
+    @get:JvmName("checkIsLoggedIn")
+    val isLoggedIn: Boolean get() = isLoggedIn()
+
+    fun saveSession(token: String) {
+        prefs.edit()
+            .putString("tokenkey", token)
+            .putBoolean("islogged", true)
+            .apply()
     }
 
-    var token: String?
-        get() = prefs.getString(KEY_TOKEN, null)
-        private set(value) {
-            prefs.edit().putString(KEY_TOKEN, value).apply()
-        }
-
-    var currentUser: String?
-        get() = prefs.getString(KEY_USER, null)
-        private set(value) {
-            prefs.edit().putString(KEY_USER, value).apply()
-        }
-
-    val isLoggedIn: Boolean
-        get() = prefs.getBoolean(KEY_IS_LOGGED_IN, false) && !token.isNullOrBlank()
-
-    fun getToken(): String? = token
-
-    fun isLoggedIn(): Boolean = isLoggedIn
-
-    fun getCurrentUser(): String? = currentUser
-
-    fun isSuccess(error: Int): Boolean = error == ERROR_SUCCESS
-
-    fun isTokenExpired(error: Int): Boolean =
-        error == ERROR_TOKEN_EXPIRED_3 || error == ERROR_TOKEN_EXPIRED_4
-
-    fun isAccountLocked(error: Int): Boolean = error == ERROR_ACCOUNT_LOCKED
-
-    fun handleAuthError(error: Int): String {
-        return when (error) {
-            ERROR_SUCCESS -> "Success"
-            ERROR_TOKEN_EXPIRED_3, ERROR_TOKEN_EXPIRED_4 -> "Session token has expired or is invalid. Please log in again."
-            ERROR_ACCOUNT_LOCKED -> "Account is locked. Please contact support or administrator."
-            else -> "Authentication failed (code: $error)."
-        }
+    fun clearSession() {
+        prefs.edit()
+            .remove("tokenkey")
+            .putBoolean("islogged", false)
+            .apply()
     }
 
-    fun invalidateSession() {
-        prefs.edit().apply {
-            remove(KEY_TOKEN)
-            putBoolean(KEY_IS_LOGGED_IN, false)
-            apply()
-        }
-    }
+    fun logout() = clearSession()
 
-    fun logout() {
-        prefs.edit().clear().apply()
-    }
+    suspend fun login(email: String, password: String): LoginResponse = withContext(Dispatchers.IO) {
+        val config = ProviderConfig.load(context)
+        val url = MediaApiClient.joinUrl(config.baseUrl, config.loginPath)
+        val payload = gson.toJson(LoginRequest(email.trim(), password))
+        val raw = client.postJson(url, payload)
+            ?: return@withContext LoginResponse(error = -1, message = "Network connection failed")
 
-    suspend fun login(user: String, pass: String): Result<LoginResponse> = withContext(Dispatchers.IO) {
-        val result = apiClient.login(user, pass)
-        result.onSuccess { response ->
-            if (response.error == ERROR_SUCCESS && !response.token.isNullOrBlank()) {
-                token = response.token
-                currentUser = user
-                prefs.edit().putBoolean(KEY_IS_LOGGED_IN, true).apply()
-            } else if (isTokenExpired(response.error)) {
-                invalidateSession()
+        return@withContext try {
+            val res = gson.fromJson(raw, LoginResponse::class.java)
+            if (res.error == 0 && !res.token.isNullOrEmpty()) {
+                saveSession(res.token)
             }
+            res
+        } catch (e: Exception) {
+            LoginResponse(error = -1, message = e.message ?: "Invalid server response")
         }
-        result
     }
 }

@@ -3,17 +3,6 @@ package com.frank.cleantvplayer.data
 import com.google.gson.annotations.SerializedName
 import java.io.Serializable
 
-data class LoginRequest(
-    @SerializedName("user") val user: String,
-    @SerializedName("password") val password: String
-)
-
-data class LoginResponse(
-    @SerializedName("token") val token: String? = null,
-    @SerializedName("error") val error: Int = 0,
-    @SerializedName("message") val message: String? = null
-)
-
 data class MediaItem(
     @SerializedName("id") val id: String,
     @SerializedName("title") val title: String,
@@ -65,7 +54,7 @@ data class StreamLinksResponse(
     @SerializedName("hd_link") val hdLink: String? = null,
     @SerializedName("sd_link") val sdLink: String? = null,
     @SerializedName("subtitles") val subtitles: List<SubtitleTrack> = emptyList()
-)
+) : Serializable
 
 data class SubtitleTrack(
     @SerializedName("label") val label: String,

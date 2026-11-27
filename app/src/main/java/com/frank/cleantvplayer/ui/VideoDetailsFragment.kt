@@ -2,7 +2,6 @@ package com.frank.cleantvplayer.ui
 
 import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.drawable.Drawable
 import android.os.Bundle
 import android.view.View
 import androidx.core.content.ContextCompat
@@ -78,11 +77,10 @@ class VideoDetailsFragment : DetailsSupportFragment() {
                         detailsOverview.setImageBitmap(requireContext(), resource)
                         rowsAdapter.notifyArrayItemRangeChanged(0, rowsAdapter.size())
                     }
-                    override fun onLoadCleared(placeholder: Drawable?) {}
+
+                    override fun onLoadCleared(placeholder: android.graphics.drawable.Drawable?) {}
                 })
         }
-
-        rowsAdapter.add(detailsOverview)
 
         rowPresenter.onActionClickedListener = androidx.leanback.widget.OnActionClickedListener { action ->
             when (action.id) {
@@ -91,7 +89,7 @@ class VideoDetailsFragment : DetailsSupportFragment() {
                         putExtra(PlaybackActivity.EXTRA_STREAM_URL, item.streamUrl)
                         putExtra(PlaybackActivity.EXTRA_TITLE, item.title)
                         putExtra(PlaybackActivity.EXTRA_STREAM_ID, item.streamId ?: -1)
-                        putExtra(PlaybackActivity.EXTRA_IS_LIVE, item.type.equals("LIVE", ignoreCase = true))
+                        putExtra(PlaybackActivity.EXTRA_IS_LIVE, item.type == "LIVE")
                     }
                     startActivity(intent)
                 }
@@ -101,20 +99,20 @@ class VideoDetailsFragment : DetailsSupportFragment() {
                         item.title,
                         item.streamUrl,
                         item.streamId ?: -1,
-                        item.type.equals("LIVE", ignoreCase = true),
-                        System.currentTimeMillis(),
-                        item.durationMs ?: 3600000L
+                        item.type == "LIVE"
                     )
                 }
             }
         }
+
+        rowsAdapter.add(detailsOverview)
     }
 
-    class DetailsDescriptionPresenter : androidx.leanback.widget.AbstractDetailsDescriptionPresenter() {
+    private class DetailsDescriptionPresenter : androidx.leanback.widget.AbstractDetailsDescriptionPresenter() {
         override fun onBindDescription(viewHolder: ViewHolder, item: Any) {
-            val media = item as MediaItem
+            val media = item as? MediaItem ?: return
             viewHolder.title.text = media.title
-            viewHolder.subtitle.text = media.type
+            viewHolder.subtitle.text = "Type: ${media.type}"
             viewHolder.body.text = media.description ?: "No description available."
         }
     }

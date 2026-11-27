@@ -47,20 +47,23 @@ class LoginActivity : AppCompatActivity() {
         binding.btnSignIn.isEnabled = false
 
         lifecycleScope.launch {
-            val result = authRepository.login(user, pass)
-            binding.progressBar.visibility = View.GONE
-            binding.btnSignIn.isEnabled = true
+            try {
+                val response = authRepository.login(user, pass)
+                binding.progressBar.visibility = View.GONE
+                binding.btnSignIn.isEnabled = true
 
-            result.onSuccess { response ->
                 if (response.error == 0) {
                     Toast.makeText(this@LoginActivity, "Login successful", Toast.LENGTH_SHORT).show()
                     startActivity(Intent(this@LoginActivity, MainBrowseActivity::class.java))
                     finish()
                 } else {
-                    Toast.makeText(this@LoginActivity, "Login failed: ${response.message}", Toast.LENGTH_LONG).show()
+                    val msg = response.message ?: "Authentication failed (code: ${response.error})"
+                    Toast.makeText(this@LoginActivity, "Login failed: $msg", Toast.LENGTH_LONG).show()
                 }
-            }.onFailure { error ->
-                Toast.makeText(this@LoginActivity, "Error: ${error.message}", Toast.LENGTH_LONG).show()
+            } catch (e: Exception) {
+                binding.progressBar.visibility = View.GONE
+                binding.btnSignIn.isEnabled = true
+                Toast.makeText(this@LoginActivity, "Error: ${e.message}", Toast.LENGTH_LONG).show()
             }
         }
     }
