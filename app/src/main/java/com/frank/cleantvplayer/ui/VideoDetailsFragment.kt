@@ -13,11 +13,14 @@ import androidx.leanback.widget.FullWidthDetailsOverviewRowPresenter
 import androidx.leanback.widget.ListRow
 import androidx.leanback.widget.ListRowPresenter
 import com.bumptech.glide.Glide
+import com.bumptech.glide.load.model.GlideUrl
+import com.bumptech.glide.load.model.LazyHeaders
 import com.bumptech.glide.request.target.CustomTarget
 import com.bumptech.glide.request.transition.Transition
 import com.frank.cleantvplayer.R
 import com.frank.cleantvplayer.data.MediaItem
 import com.frank.cleantvplayer.data.PlaybackPositionRepository
+import com.frank.cleantvplayer.data.ProviderConfig
 import com.frank.cleantvplayer.dvr.DvrScheduler
 
 class VideoDetailsFragment : DetailsSupportFragment() {
@@ -101,9 +104,15 @@ class VideoDetailsFragment : DetailsSupportFragment() {
 
         val posterUrl = item.posterUrl ?: item.backdropUrl
         if (!posterUrl.isNullOrBlank()) {
+            val userAgent = ProviderConfig.load(requireContext()).userAgent
+            val model: Any = if (posterUrl.startsWith("http://", ignoreCase = true) || posterUrl.startsWith("https://", ignoreCase = true)) {
+                GlideUrl(posterUrl, LazyHeaders.Builder().addHeader("User-Agent", userAgent).build())
+            } else {
+                posterUrl
+            }
             Glide.with(this)
                 .asBitmap()
-                .load(posterUrl)
+                .load(model)
                 .centerCrop()
                 .into(object : CustomTarget<Bitmap>() {
                     override fun onResourceReady(resource: Bitmap, transition: Transition<in Bitmap>?) {

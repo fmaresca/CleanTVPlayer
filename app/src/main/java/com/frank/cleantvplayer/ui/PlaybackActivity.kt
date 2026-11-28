@@ -2,6 +2,7 @@ package com.frank.cleantvplayer.ui
 
 import android.net.Uri
 import android.os.Bundle
+import android.util.Log
 import android.view.KeyEvent
 import android.view.View
 import android.widget.Toast
@@ -123,6 +124,7 @@ class PlaybackActivity : FragmentActivity() {
                 }
 
                 override fun onPlayerError(error: PlaybackException) {
+                    Log.e("PlaybackActivity", "Playback Error: ${error.message}", error)
                     Toast.makeText(this@PlaybackActivity, "Playback Error: ${error.message}", Toast.LENGTH_LONG).show()
                 }
             })
@@ -302,13 +304,16 @@ class PlaybackActivity : FragmentActivity() {
             val apiClient = MediaApiClient.getInstance(this@PlaybackActivity)
             val authRepo = AuthRepository(this@PlaybackActivity)
             val streamLinks = apiClient.getStreamLinks(mediaType, streamId, authRepo.token)
+            Log.d("PlaybackActivity", "Resolved stream links for $mediaType id $streamId: $streamLinks")
 
             withContext(Dispatchers.Main) {
                 binding.playerBuffering.visibility = View.GONE
-                val link = streamLinks?.let { it.uhdLink ?: it.hdLink ?: it.sdLink ?: it.url }
+                val link = streamLinks?.let { it.hdLink ?: it.sdLink ?: it.uhdLink ?: it.url }
                 if (!link.isNullOrBlank()) {
+                    Log.d("PlaybackActivity", "Selected stream url: $link")
                     playMedia(link)
                 } else {
+                    Log.w("PlaybackActivity", "No stream URL found in response for $mediaType id $streamId")
                     Toast.makeText(this@PlaybackActivity, "No stream URL found", Toast.LENGTH_LONG).show()
                 }
             }

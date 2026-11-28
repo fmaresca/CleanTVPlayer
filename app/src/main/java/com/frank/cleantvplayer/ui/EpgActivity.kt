@@ -9,9 +9,13 @@ import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.bumptech.glide.Glide
+import com.bumptech.glide.load.model.GlideUrl
+import com.bumptech.glide.load.model.LazyHeaders
+import com.frank.cleantvplayer.R
 import com.frank.cleantvplayer.data.AuthRepository
 import com.frank.cleantvplayer.data.Channel
 import com.frank.cleantvplayer.data.MediaApiClient
+import com.frank.cleantvplayer.data.ProviderConfig
 import com.frank.cleantvplayer.databinding.ActivityEpgBinding
 import com.frank.cleantvplayer.databinding.ItemEpgChannelBinding
 import com.frank.cleantvplayer.dvr.DvrScheduler
@@ -120,8 +124,16 @@ class EpgActivity : FragmentActivity() {
             }
 
             if (!channel.logoUrl.isNullOrBlank()) {
+                val userAgent = ProviderConfig.load(holder.itemView.context).userAgent
+                val model: Any = if (channel.logoUrl.startsWith("http://", ignoreCase = true) || channel.logoUrl.startsWith("https://", ignoreCase = true)) {
+                    GlideUrl(channel.logoUrl, LazyHeaders.Builder().addHeader("User-Agent", userAgent).build())
+                } else {
+                    channel.logoUrl
+                }
                 Glide.with(holder.itemView.context)
-                    .load(channel.logoUrl)
+                    .load(model)
+                    .placeholder(R.color.card_background)
+                    .error(R.color.card_background)
                     .into(holder.binding.ivChannelLogo)
             }
 
