@@ -1,11 +1,11 @@
 package com.frank.cleantvplayer.ui
 
 import android.os.Bundle
-import androidx.appcompat.app.AppCompatActivity
+import androidx.fragment.app.FragmentActivity
 import com.frank.cleantvplayer.R
 import com.frank.cleantvplayer.data.MediaItem
 
-class VideoDetailsActivity : AppCompatActivity() {
+class VideoDetailsActivity : FragmentActivity() {
     companion object {
         const val EXTRA_MEDIA_ITEM = "extra_media_item"
     }

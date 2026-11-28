@@ -4,7 +4,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.view.View
 import android.widget.Toast
-import androidx.appcompat.app.AppCompatActivity
+import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
@@ -19,7 +19,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
-class PlaybackActivity : AppCompatActivity() {
+class PlaybackActivity : FragmentActivity() {
     private lateinit var binding: ActivityPlaybackBinding
     private var player: ExoPlayer? = null
     private var activeStreamUrl: String? = null

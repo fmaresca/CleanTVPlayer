@@ -2,12 +2,12 @@ package com.frank.cleantvplayer.ui
 
 import android.content.Intent
 import android.os.Bundle
-import androidx.appcompat.app.AppCompatActivity
+import androidx.fragment.app.FragmentActivity
 import com.frank.cleantvplayer.data.AuthRepository
 import com.frank.cleantvplayer.dvr.RetentionCleaner
 import com.frank.cleantvplayer.dvr.RetentionWorker
 
-class MainActivity : AppCompatActivity() {
+class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 

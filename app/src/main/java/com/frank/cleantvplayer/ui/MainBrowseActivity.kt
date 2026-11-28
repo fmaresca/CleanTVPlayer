@@ -1,10 +1,10 @@
 package com.frank.cleantvplayer.ui
 
 import android.os.Bundle
-import androidx.appcompat.app.AppCompatActivity
+import androidx.fragment.app.FragmentActivity
 import com.frank.cleantvplayer.R
 
-class MainBrowseActivity : AppCompatActivity() {
+class MainBrowseActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_browse)

@@ -7,14 +7,14 @@ import android.view.View
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.Toast
-import androidx.appcompat.app.AppCompatActivity
+import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
 import com.frank.cleantvplayer.data.AuthRepository
 import com.frank.cleantvplayer.data.ProviderConfig
 import com.frank.cleantvplayer.databinding.ActivityLoginBinding
 import kotlinx.coroutines.launch
 
-class LoginActivity : AppCompatActivity() {
+class LoginActivity : FragmentActivity() {
     private lateinit var binding: ActivityLoginBinding
     private lateinit var authRepository: AuthRepository
 
