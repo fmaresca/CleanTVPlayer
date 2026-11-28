@@ -10,6 +10,8 @@ import com.frank.cleantvplayer.R
 import com.frank.cleantvplayer.data.Channel
 import com.frank.cleantvplayer.data.DvrRecording
 import com.frank.cleantvplayer.data.MediaItem
+import com.frank.cleantvplayer.data.PlaybackPosition
+import com.frank.cleantvplayer.data.PlaybackPositionRepository
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -73,7 +75,41 @@ class CardPresenter : Presenter() {
                 } else {
                     "File pending"
                 }
-                cardView.contentText = "$dateStr • $sizeStr"
+                val repo = PlaybackPositionRepository.getInstance(viewHolder.view.context)
+                val pos = repo.getPosition(item.id)
+                val statusPrefix = when {
+                    pos?.isWatched == true -> "✓ Watched • "
+                    pos != null && pos.positionMs > 0 && pos.durationMs > 0 -> {
+                        val pct = (pos.positionMs * 100 / pos.durationMs).coerceIn(1, 99)
+                        "$pct% • "
+                    }
+                    else -> ""
+                }
+                cardView.contentText = "$statusPrefix$dateStr • $sizeStr"
+            }
+            is PlaybackPosition -> {
+                cardView.titleText = item.title
+                val remainingMins = if (item.durationMs > item.positionMs) {
+                    ((item.durationMs - item.positionMs) / 60000).coerceAtLeast(1)
+                } else {
+                    1
+                }
+                val pct = if (item.durationMs > 0) {
+                    (item.positionMs * 100 / item.durationMs).coerceIn(1, 99)
+                } else {
+                    0
+                }
+                cardView.contentText = if (pct > 0) {
+                    "$pct% • ${remainingMins}m remaining"
+                } else {
+                    "${item.type} • ${remainingMins}m remaining"
+                }
+                if (!item.posterUrl.isNullOrBlank()) {
+                    Glide.with(viewHolder.view.context)
+                        .load(item.posterUrl)
+                        .centerCrop()
+                        .into(cardView.mainImageView)
+                }
             }
         }
     }
