@@ -31,6 +31,7 @@ class PlaybackActivity : FragmentActivity() {
     private var videoTitle: String = "Video"
     private var streamId: Int = -1
     private var isLive: Boolean = false
+    private var mediaType: String = "MOVIE"
     private var mediaId: String = ""
     private var posterUrl: String? = null
     private var saveJob: Job? = null
@@ -41,6 +42,7 @@ class PlaybackActivity : FragmentActivity() {
         const val EXTRA_TITLE = "extra_title"
         const val EXTRA_STREAM_ID = "extra_stream_id"
         const val EXTRA_IS_LIVE = "extra_is_live"
+        const val EXTRA_MEDIA_TYPE = "extra_media_type"
         const val EXTRA_MEDIA_ID = "extra_media_id"
         const val EXTRA_POSTER_URL = "extra_poster_url"
         const val EXTRA_RESTART = "extra_restart"
@@ -55,6 +57,7 @@ class PlaybackActivity : FragmentActivity() {
         videoTitle = intent.getStringExtra(EXTRA_TITLE) ?: "Video"
         streamId = intent.getIntExtra(EXTRA_STREAM_ID, -1)
         isLive = intent.getBooleanExtra(EXTRA_IS_LIVE, false)
+        mediaType = intent.getStringExtra(EXTRA_MEDIA_TYPE) ?: if (isLive) "LIVE" else "MOVIE"
         posterUrl = intent.getStringExtra(EXTRA_POSTER_URL)
 
         mediaId = intent.getStringExtra(EXTRA_MEDIA_ID) ?: run {
@@ -79,7 +82,17 @@ class PlaybackActivity : FragmentActivity() {
     }
 
     private fun initPlayer() {
-        player = ExoPlayer.Builder(this).build().apply {
+        val userAgent = com.frank.cleantvplayer.data.ProviderConfig.load(this).userAgent
+        val httpDataSourceFactory = androidx.media3.datasource.DefaultHttpDataSource.Factory()
+            .setUserAgent(userAgent)
+            .setAllowCrossProtocolRedirects(true)
+        val dataSourceFactory = androidx.media3.datasource.DefaultDataSource.Factory(this, httpDataSourceFactory)
+        val mediaSourceFactory = androidx.media3.exoplayer.source.DefaultMediaSourceFactory(this)
+            .setDataSourceFactory(dataSourceFactory)
+
+        player = ExoPlayer.Builder(this)
+            .setMediaSourceFactory(mediaSourceFactory)
+            .build().apply {
             playWhenReady = true
             addListener(object : Player.Listener {
                 override fun onPlaybackStateChanged(playbackState: Int) {
@@ -288,7 +301,7 @@ class PlaybackActivity : FragmentActivity() {
         lifecycleScope.launch(Dispatchers.IO) {
             val apiClient = MediaApiClient.getInstance(this@PlaybackActivity)
             val authRepo = AuthRepository(this@PlaybackActivity)
-            val streamLinks = apiClient.getStreamLinks(if (isLive) "LIVE" else "MOVIE", streamId, authRepo.token)
+            val streamLinks = apiClient.getStreamLinks(mediaType, streamId, authRepo.token)
 
             withContext(Dispatchers.Main) {
                 binding.playerBuffering.visibility = View.GONE

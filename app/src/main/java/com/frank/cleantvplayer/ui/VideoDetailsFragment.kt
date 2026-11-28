@@ -126,6 +126,7 @@ class VideoDetailsFragment : DetailsSupportFragment() {
                         putExtra(PlaybackActivity.EXTRA_STREAM_ID, item.streamId ?: -1)
                         putExtra(PlaybackActivity.EXTRA_MEDIA_ID, itemId)
                         putExtra(PlaybackActivity.EXTRA_IS_LIVE, item.type == "LIVE")
+                        putExtra(PlaybackActivity.EXTRA_MEDIA_TYPE, item.type)
                         putExtra(PlaybackActivity.EXTRA_POSTER_URL, item.posterUrl ?: item.backdropUrl)
                     }
                     startActivity(intent)
@@ -138,6 +139,7 @@ class VideoDetailsFragment : DetailsSupportFragment() {
                         putExtra(PlaybackActivity.EXTRA_STREAM_ID, item.streamId ?: -1)
                         putExtra(PlaybackActivity.EXTRA_MEDIA_ID, itemId)
                         putExtra(PlaybackActivity.EXTRA_IS_LIVE, item.type == "LIVE")
+                        putExtra(PlaybackActivity.EXTRA_MEDIA_TYPE, item.type)
                         putExtra(PlaybackActivity.EXTRA_POSTER_URL, item.posterUrl ?: item.backdropUrl)
                         putExtra(PlaybackActivity.EXTRA_RESTART, true)
                     }

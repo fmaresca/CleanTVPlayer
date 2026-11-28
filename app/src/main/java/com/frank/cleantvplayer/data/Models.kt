@@ -4,38 +4,68 @@ import com.google.gson.annotations.SerializedName
 import java.io.Serializable
 
 data class MediaItem(
-    @SerializedName("id") val id: String,
-    @SerializedName("title") val title: String,
+    @SerializedName("code", alternate = ["streamId", "stream_id"]) val code: Int? = null,
+    @SerializedName("id") private val rawId: String? = null,
+    @SerializedName("title", alternate = ["name"]) val title: String = "",
     @SerializedName("description") val description: String? = null,
-    @SerializedName("posterUrl") val posterUrl: String? = null,
-    @SerializedName("backdropUrl") val backdropUrl: String? = null,
-    @SerializedName("type") val type: String = "MOVIE", // MOVIE, SERIES, LIVE, RECORDING
-    @SerializedName("streamUrl") val streamUrl: String? = null,
+    @SerializedName("cover", alternate = ["posterUrl", "poster", "logo", "thumb"]) val cover: String? = null,
+    @SerializedName("background", alternate = ["backdropUrl", "backdrop"]) val background: String? = null,
+    @SerializedName("is_series", alternate = ["isSeries"]) val isSeriesRaw: Int? = null,
+    @SerializedName("is_live", alternate = ["isLive"]) val isLiveRaw: Int? = null,
+    @SerializedName("live_url", alternate = ["streamUrl", "url"]) val streamUrl: String? = null,
     @SerializedName("durationMs") val durationMs: Long? = null,
-    @SerializedName("streamId") val streamId: Int? = null
-) : Serializable
+    @SerializedName("type") private val explicitType: String? = null
+) : Serializable {
+    val id: String
+        get() = rawId ?: code?.toString() ?: title.hashCode().toString()
+
+    val streamId: Int?
+        get() = code
+
+    val posterUrl: String?
+        get() = cover ?: background
+
+    val backdropUrl: String?
+        get() = background ?: cover
+
+    val type: String
+        get() = explicitType ?: when {
+            isLiveRaw != null && isLiveRaw > 0 -> "LIVE"
+            isSeriesRaw != null && isSeriesRaw > 0 -> "SERIES"
+            else -> "MOVIE"
+        }
+}
 
 data class MediaCategory(
-    @SerializedName("id") val id: String,
-    @SerializedName("title") val title: String,
-    @SerializedName("items") val items: List<MediaItem>
-) : Serializable
+    @SerializedName("id") private val rawId: String? = null,
+    @SerializedName("header", alternate = ["title", "name"]) val header: String = "",
+    @SerializedName("items") val items: List<MediaItem> = emptyList()
+) : Serializable {
+    val id: String
+        get() = rawId ?: header.hashCode().toString()
+
+    val title: String
+        get() = header
+}
 
 data class Channel(
-    @SerializedName("id") val id: String,
-    @SerializedName("streamId") val streamId: Int,
-    @SerializedName("name") val name: String,
-    @SerializedName("logoUrl") val logoUrl: String? = null,
-    @SerializedName("streamUrl") val streamUrl: String? = null,
-    @SerializedName("programs") val programs: List<EpgProgram> = emptyList()
-) : Serializable
+    @SerializedName("stream_id", alternate = ["streamId", "code", "id"]) val streamId: Int = 0,
+    @SerializedName("name", alternate = ["title"]) val name: String = "",
+    @SerializedName("stream_icon", alternate = ["logoUrl", "logo", "icon"]) val logoUrl: String? = null,
+    @SerializedName("stream_type", alternate = ["type"]) val streamType: String? = null,
+    @SerializedName("live_url", alternate = ["streamUrl", "url"]) val streamUrl: String? = null,
+    @SerializedName("schedule", alternate = ["programs"]) val programs: List<EpgProgram> = emptyList()
+) : Serializable {
+    val id: String
+        get() = streamId.toString()
+}
 
 data class EpgProgram(
-    @SerializedName("id") val id: String,
-    @SerializedName("title") val title: String,
+    @SerializedName("id") val id: String = "",
+    @SerializedName("title") val title: String = "",
     @SerializedName("description") val description: String? = null,
-    @SerializedName("startEpochMs") val startEpochMs: Long,
-    @SerializedName("endEpochMs") val endEpochMs: Long
+    @SerializedName("startEpochMs", alternate = ["start", "start_epoch"]) val startEpochMs: Long = 0L,
+    @SerializedName("endEpochMs", alternate = ["end", "end_epoch"]) val endEpochMs: Long = 0L
 ) : Serializable
 
 data class DvrRecording(
@@ -49,7 +79,7 @@ data class DvrRecording(
 ) : Serializable
 
 data class StreamLinksResponse(
-    @SerializedName("url") val url: String?,
+    @SerializedName("url", alternate = ["live_link", "link", "stream_url", "streamUrl"]) val url: String? = null,
     @SerializedName("uhd_link") val uhdLink: String? = null,
     @SerializedName("hd_link") val hdLink: String? = null,
     @SerializedName("sd_link") val sdLink: String? = null,

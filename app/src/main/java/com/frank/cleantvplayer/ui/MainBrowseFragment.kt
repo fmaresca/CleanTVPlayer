@@ -68,6 +68,7 @@ class MainBrowseFragment : BrowseSupportFragment() {
                         putExtra(PlaybackActivity.EXTRA_STREAM_ID, item.streamId)
                         putExtra(PlaybackActivity.EXTRA_MEDIA_ID, item.id)
                         putExtra(PlaybackActivity.EXTRA_IS_LIVE, false)
+                        putExtra(PlaybackActivity.EXTRA_MEDIA_TYPE, item.type)
                         putExtra(PlaybackActivity.EXTRA_POSTER_URL, item.posterUrl)
                     }
                     startActivity(intent)
@@ -235,6 +236,7 @@ class MainBrowseFragment : BrowseSupportFragment() {
                                 putExtra(PlaybackActivity.EXTRA_TITLE, recording.title)
                                 putExtra(PlaybackActivity.EXTRA_MEDIA_ID, recording.id)
                                 putExtra(PlaybackActivity.EXTRA_IS_LIVE, false)
+                                putExtra(PlaybackActivity.EXTRA_MEDIA_TYPE, "RECORDING")
                             }
                             startActivity(intent)
                         }
@@ -245,6 +247,7 @@ class MainBrowseFragment : BrowseSupportFragment() {
                                 putExtra(PlaybackActivity.EXTRA_TITLE, recording.title)
                                 putExtra(PlaybackActivity.EXTRA_MEDIA_ID, recording.id)
                                 putExtra(PlaybackActivity.EXTRA_IS_LIVE, false)
+                                putExtra(PlaybackActivity.EXTRA_MEDIA_TYPE, "RECORDING")
                                 putExtra(PlaybackActivity.EXTRA_RESTART, true)
                             }
                             startActivity(intent)
@@ -267,6 +270,7 @@ class MainBrowseFragment : BrowseSupportFragment() {
                                 putExtra(PlaybackActivity.EXTRA_TITLE, recording.title)
                                 putExtra(PlaybackActivity.EXTRA_MEDIA_ID, recording.id)
                                 putExtra(PlaybackActivity.EXTRA_IS_LIVE, false)
+                                putExtra(PlaybackActivity.EXTRA_MEDIA_TYPE, "RECORDING")
                             }
                             startActivity(intent)
                         }
