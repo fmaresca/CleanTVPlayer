@@ -11,8 +11,8 @@ android {
         applicationId = "com.frank.cleantvplayer"
         minSdk = 24
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.0.2"
+        versionCode = 15
+        versionName = "1.11.0"
 
         resourceConfigurations += listOf("en", "th")
     }
@@ -88,4 +88,13 @@ dependencies {
 
     // Image loading for Leanback cards
     implementation("com.github.bumptech.glide:glide:4.16.0")
+
+    // Android TV Home Screen Channels
+    implementation("androidx.tvprovider:tvprovider:1.0.0")
+
+    // Google Cast Framework (Phone Mode Only)
+    implementation("com.google.android.gms:play-services-cast-framework:21.5.0")
+
+    // Unit Testing
+    testImplementation("junit:junit:4.13.2")
 }

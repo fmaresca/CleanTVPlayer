@@ -1,6 +1,7 @@
 package com.frank.cleantvplayer.ui
 
 import android.content.Context
+import android.content.res.Configuration
 import android.view.ViewGroup
 import androidx.core.content.ContextCompat
 import androidx.leanback.widget.ImageCardView
@@ -11,15 +12,19 @@ import com.bumptech.glide.load.model.LazyHeaders
 import com.frank.cleantvplayer.R
 import com.frank.cleantvplayer.data.Channel
 import com.frank.cleantvplayer.data.DvrRecording
+import com.frank.cleantvplayer.data.EpisodeDetail
 import com.frank.cleantvplayer.data.MediaItem
 import com.frank.cleantvplayer.data.PlaybackPosition
 import com.frank.cleantvplayer.data.PlaybackPositionRepository
 import com.frank.cleantvplayer.data.ProviderConfig
+import com.frank.cleantvplayer.data.RetryActionItem
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-class CardPresenter : Presenter() {
+class CardPresenter(
+    private val onLongClick: ((Any?) -> Boolean)? = null
+) : Presenter() {
     override fun onCreateViewHolder(parent: ViewGroup): ViewHolder {
         val cardView = object : ImageCardView(parent.context) {
             override fun setSelected(selected: Boolean) {
@@ -32,8 +37,9 @@ class CardPresenter : Presenter() {
                 setInfoAreaBackgroundColor(color)
             }
         }
+        val isTv = (parent.context.resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
         cardView.isFocusable = true
-        cardView.isFocusableInTouchMode = true
+        cardView.isFocusableInTouchMode = isTv
         cardView.setMainImageDimensions(313, 176)
         cardView.setInfoAreaBackgroundColor(ContextCompat.getColor(parent.context, R.color.card_background))
         return ViewHolder(cardView)
@@ -51,9 +57,18 @@ class CardPresenter : Presenter() {
     override fun onBindViewHolder(viewHolder: ViewHolder, item: Any?) {
         val cardView = viewHolder.view as ImageCardView
         val context = viewHolder.view.context
+
+        if (onLongClick != null && (item is Channel || item is com.frank.cleantvplayer.data.ImportedChannel)) {
+            cardView.setOnLongClickListener { onLongClick.invoke(item) }
+        } else {
+            cardView.setOnLongClickListener(null)
+        }
+
         when (item) {
             is MediaItem -> {
-                cardView.titleText = item.title
+                val favRepo = com.frank.cleantvplayer.data.FavoritesRepository.getInstance(context)
+                val isFav = favRepo.isFavorite(item.id)
+                cardView.titleText = if (isFav) "★ ${item.title}" else item.title
                 cardView.contentText = item.type
                 val imageUrl = item.posterUrl ?: item.backdropUrl
                 if (!imageUrl.isNullOrBlank()) {
@@ -66,12 +81,41 @@ class CardPresenter : Presenter() {
                 }
             }
             is Channel -> {
-                cardView.titleText = item.name
+                val favRepo = com.frank.cleantvplayer.data.FavoritesRepository.getInstance(context)
+                val isFav = favRepo.isFavorite(item.id)
+                cardView.titleText = if (isFav) "★ ${item.name}" else item.name
                 cardView.contentText = "Live TV Channel"
                 if (!item.logoUrl.isNullOrBlank()) {
                     Glide.with(context)
                         .load(toGlideModel(context, item.logoUrl))
                         .fitCenter()
+                        .placeholder(R.color.card_background)
+                        .error(R.color.card_background)
+                        .into(cardView.mainImageView)
+                }
+            }
+            is com.frank.cleantvplayer.data.ImportedChannel -> {
+                cardView.titleText = item.name
+                cardView.contentText = "Imported (${item.groupTitle})"
+                if (!item.logoUrl.isNullOrBlank()) {
+                    Glide.with(context)
+                        .load(toGlideModel(context, item.logoUrl))
+                        .fitCenter()
+                        .placeholder(R.color.card_background)
+                        .error(R.color.card_background)
+                        .into(cardView.mainImageView)
+                } else {
+                    cardView.mainImageView.setImageDrawable(null)
+                }
+            }
+            is EpisodeDetail -> {
+                cardView.titleText = item.displayTitle
+                cardView.contentText = item.runtime ?: "Episode ${item.episodeNumber}"
+                val imageUrl = item.cover ?: item.backdrop
+                if (!imageUrl.isNullOrBlank()) {
+                    Glide.with(context)
+                        .load(toGlideModel(context, imageUrl))
+                        .centerCrop()
                         .placeholder(R.color.card_background)
                         .error(R.color.card_background)
                         .into(cardView.mainImageView)
@@ -129,6 +173,16 @@ class CardPresenter : Presenter() {
                         .error(R.color.card_background)
                         .into(cardView.mainImageView)
                 }
+            }
+            is RetryActionItem -> {
+                cardView.titleText = "Retry"
+                cardView.contentText = item.message
+                cardView.mainImageView.setImageDrawable(null)
+            }
+            is String -> {
+                cardView.titleText = item
+                cardView.contentText = ""
+                cardView.mainImageView.setImageDrawable(null)
             }
         }
     }

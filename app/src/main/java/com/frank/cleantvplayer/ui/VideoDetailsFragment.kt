@@ -10,18 +10,26 @@ import androidx.leanback.widget.ArrayObjectAdapter
 import androidx.leanback.widget.ClassPresenterSelector
 import androidx.leanback.widget.DetailsOverviewRow
 import androidx.leanback.widget.FullWidthDetailsOverviewRowPresenter
+import androidx.leanback.widget.HeaderItem
 import androidx.leanback.widget.ListRow
 import androidx.leanback.widget.ListRowPresenter
+import androidx.lifecycle.lifecycleScope
 import com.bumptech.glide.Glide
 import com.bumptech.glide.load.model.GlideUrl
 import com.bumptech.glide.load.model.LazyHeaders
 import com.bumptech.glide.request.target.CustomTarget
 import com.bumptech.glide.request.transition.Transition
 import com.frank.cleantvplayer.R
+import com.frank.cleantvplayer.data.AuthRepository
+import com.frank.cleantvplayer.data.EpisodeDetail
+import com.frank.cleantvplayer.data.MediaApiClient
 import com.frank.cleantvplayer.data.MediaItem
 import com.frank.cleantvplayer.data.PlaybackPositionRepository
 import com.frank.cleantvplayer.data.ProviderConfig
 import com.frank.cleantvplayer.dvr.DvrScheduler
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class VideoDetailsFragment : DetailsSupportFragment() {
     private var mediaItem: MediaItem? = null
@@ -33,6 +41,8 @@ class VideoDetailsFragment : DetailsSupportFragment() {
         private const val ACTION_PLAY = 1L
         private const val ACTION_RECORD = 2L
         private const val ACTION_RESTART = 3L
+        private const val ACTION_FAVORITE = 4L
+        private const val ACTION_PLAY_EXTERNAL = 5L
 
         fun newInstance(item: MediaItem?): VideoDetailsFragment {
             return VideoDetailsFragment().apply {
@@ -79,6 +89,12 @@ class VideoDetailsFragment : DetailsSupportFragment() {
             actionsAdapter.add(Action(ACTION_PLAY, "Play Now"))
         }
         actionsAdapter.add(Action(ACTION_RECORD, "Record / Schedule DVR"))
+
+        val favRepo = com.frank.cleantvplayer.data.FavoritesRepository.getInstance(requireContext())
+        val isFav = favRepo.isFavorite(itemId)
+        actionsAdapter.add(Action(ACTION_FAVORITE, if (isFav) "★ Remove Favorite" else "☆ Add to Favorites"))
+        actionsAdapter.add(Action(ACTION_PLAY_EXTERNAL, "Play with External Player"))
+
         if (::detailsOverview.isInitialized) {
             detailsOverview.actionsAdapter = actionsAdapter
         }
@@ -163,10 +179,123 @@ class VideoDetailsFragment : DetailsSupportFragment() {
                         item.type == "LIVE"
                     )
                 }
+                ACTION_FAVORITE -> {
+                    val token = AuthRepository(requireContext()).token
+                    val favRepo = com.frank.cleantvplayer.data.FavoritesRepository.getInstance(requireContext())
+                    val nowFav = favRepo.toggleFavorite(item, token)
+                    android.widget.Toast.makeText(
+                        requireContext(),
+                        if (nowFav) "Added to Favorites" else "Removed from Favorites",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                    updateActions()
+                }
+                ACTION_PLAY_EXTERNAL -> {
+                    launchExternalPlayer(item)
+                }
             }
         }
 
         rowsAdapter.add(detailsOverview)
+
+        // Item click handler for Episode cards in seasons rows
+        onItemViewClickedListener = androidx.leanback.widget.OnItemViewClickedListener { _, clickedItem, _, _ ->
+            if (clickedItem is EpisodeDetail) {
+                val epMediaId = if (clickedItem.episodeId > 0) clickedItem.episodeId.toString() else "${item.id}_s${clickedItem.season}e${clickedItem.episodeNumber}"
+                val intent = Intent(requireContext(), PlaybackActivity::class.java).apply {
+                    putExtra(PlaybackActivity.EXTRA_STREAM_ID, item.streamId ?: -1)
+                    putExtra(PlaybackActivity.EXTRA_SEASON, clickedItem.season)
+                    putExtra(PlaybackActivity.EXTRA_EPISODE, clickedItem.episodeNumber)
+                    putExtra(PlaybackActivity.EXTRA_MEDIA_ID, epMediaId)
+                    putExtra(PlaybackActivity.EXTRA_TITLE, "${item.title} - S${clickedItem.season}E${clickedItem.episodeNumber}: ${clickedItem.name}")
+                    putExtra(PlaybackActivity.EXTRA_IS_LIVE, false)
+                    putExtra(PlaybackActivity.EXTRA_MEDIA_TYPE, "SERIES")
+                    putExtra(PlaybackActivity.EXTRA_POSTER_URL, clickedItem.cover ?: clickedItem.backdrop ?: item.posterUrl)
+                    if (!clickedItem.hd.isNullOrBlank()) {
+                        putExtra(PlaybackActivity.EXTRA_STREAM_URL, clickedItem.hd)
+                    } else if (!clickedItem.sd.isNullOrBlank()) {
+                        putExtra(PlaybackActivity.EXTRA_STREAM_URL, clickedItem.sd)
+                    } else if (!clickedItem.uhd.isNullOrBlank()) {
+                        putExtra(PlaybackActivity.EXTRA_STREAM_URL, clickedItem.uhd)
+                    }
+                }
+                startActivity(intent)
+            }
+        }
+
+        if (item.type.equals("SERIES", ignoreCase = true)) {
+            loadSeriesSeasonsAndEpisodes(item)
+        }
+    }
+
+    private fun loadSeriesSeasonsAndEpisodes(seriesItem: MediaItem) {
+        val seriesCode = seriesItem.streamId ?: return
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                val authRepo = AuthRepository(requireContext())
+                val apiClient = MediaApiClient.getInstance(requireContext())
+                val listSeason = apiClient.getSeriesDetails(seriesCode, authRepo.token)
+
+                withContext(Dispatchers.Main) {
+                    if (isDetached || !isAdded) return@withContext
+                    val seasons = listSeason?.seasons ?: emptyList()
+                    val cardPresenter = CardPresenter()
+
+                    seasons.sortedBy { it.seasonNumber }.forEach { season ->
+                        val seasonAdapter = ArrayObjectAdapter(cardPresenter)
+                        season.episodes.sortedBy { it.episodeNumber }.forEach { episode ->
+                            seasonAdapter.add(episode)
+                        }
+                        if (seasonAdapter.size() > 0) {
+                            val header = HeaderItem(season.seasonNumber.toLong(), "Season ${season.seasonNumber}")
+                            rowsAdapter.add(ListRow(header, seasonAdapter))
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+        }
+    }
+
+    private fun launchExternalPlayer(item: MediaItem) {
+        val sId = item.streamId
+        if (!item.streamUrl.isNullOrBlank()) {
+            startExternalIntent(item.streamUrl!!)
+        } else if (sId != null && sId > 0) {
+            val token = AuthRepository(requireContext()).token
+            lifecycleScope.launch(Dispatchers.IO) {
+                val client = MediaApiClient.getInstance(requireContext())
+                val links = client.getStreamLinks(item.type, sId, token)
+                val resolvedUrl = links?.url ?: links?.hdLink ?: links?.sdLink ?: links?.uhdLink
+                withContext(Dispatchers.Main) {
+                    if (!resolvedUrl.isNullOrBlank()) {
+                        startExternalIntent(resolvedUrl)
+                    } else {
+                        android.widget.Toast.makeText(requireContext(), "Unable to resolve stream URL", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        } else {
+            android.widget.Toast.makeText(requireContext(), "Stream URL not available", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun startExternalIntent(url: String) {
+        val uri = if (url.startsWith("/") || url.startsWith("file://")) {
+            android.net.Uri.fromFile(java.io.File(url.removePrefix("file://")))
+        } else {
+            android.net.Uri.parse(url)
+        }
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "video/*")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        try {
+            startActivity(Intent.createChooser(intent, "Play with..."))
+        } catch (e: Exception) {
+            android.widget.Toast.makeText(requireContext(), "No external video player installed", android.widget.Toast.LENGTH_SHORT).show()
+        }
     }
 
     private class DetailsDescriptionPresenter : androidx.leanback.widget.AbstractDetailsDescriptionPresenter() {

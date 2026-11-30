@@ -15,6 +15,10 @@ import java.util.Locale
 object DvrScheduler {
     private const val PREFS_DVR = "viutv_dvr_schedules"
 
+    // F13: Configurable recording padding (default: 2 min pre-padding, 5 min post-padding)
+    const val PRE_PADDING_MS = 2 * 60 * 1000L // 2 minutes
+    const val POST_PADDING_MS = 5 * 60 * 1000L // 5 minutes
+
     fun showScheduleDialog(
         activity: Activity,
         title: String,
@@ -28,7 +32,8 @@ object DvrScheduler {
             "Record Now (30 Minutes)",
             "Record Now (1 Hour)",
             "Record Now (2 Hours)",
-            "Schedule at Start Time (Duration: ${defaultDurationMs / 60000} Min)",
+            "Schedule with Padding (+2m pre, +5m post)",
+            "Schedule Exact Time (${defaultDurationMs / 60000} Min)",
             "Cancel"
         )
 
@@ -45,6 +50,15 @@ object DvrScheduler {
                         streamUrl,
                         streamId,
                         isLive,
+                        defaultStartEpochMs - PRE_PADDING_MS,
+                        defaultDurationMs + PRE_PADDING_MS + POST_PADDING_MS
+                    )
+                    4 -> scheduleFutureRecording(
+                        activity,
+                        title,
+                        streamUrl,
+                        streamId,
+                        isLive,
                         defaultStartEpochMs,
                         defaultDurationMs
                     )
@@ -52,6 +66,31 @@ object DvrScheduler {
                 }
             }
             .show()
+    }
+
+    fun scheduleSeries(
+        context: Context,
+        seriesTitle: String,
+        streamUrl: String?,
+        streamId: Int,
+        matchingStartTimes: List<Pair<Long, Long>> // List of Pair(startEpochMs, durationMs)
+    ): Int {
+        var count = 0
+        matchingStartTimes.forEach { (startEpochMs, durationMs) ->
+            if (startEpochMs > System.currentTimeMillis()) {
+                scheduleFutureRecording(
+                    context,
+                    seriesTitle,
+                    streamUrl,
+                    streamId,
+                    true,
+                    startEpochMs - PRE_PADDING_MS,
+                    durationMs + PRE_PADDING_MS + POST_PADDING_MS
+                )
+                count++
+            }
+        }
+        return count
     }
 
     private fun startImmediateRecording(

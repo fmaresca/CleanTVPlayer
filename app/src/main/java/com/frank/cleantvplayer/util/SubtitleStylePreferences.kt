@@ -1,0 +1,85 @@
+package com.frank.cleantvplayer.util
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.graphics.Color
+import androidx.media3.ui.CaptionStyleCompat
+
+object SubtitleStylePreferences {
+    private const val PREFS_NAME = "daotv_subtitle_style_prefs"
+
+    private const val KEY_SIZE = "sub_text_size"
+    private const val KEY_COLOR = "sub_text_color"
+    private const val KEY_BG = "sub_bg_color"
+
+    const val SIZE_SMALL = "Small"
+    const val SIZE_MEDIUM = "Medium"
+    const val SIZE_LARGE = "Large"
+
+    const val COLOR_WHITE = "White"
+    const val COLOR_YELLOW = "Yellow"
+    const val COLOR_CYAN = "Cyan"
+
+    const val BG_TRANSLUCENT = "Translucent Black"
+    const val BG_SOLID_BLACK = "Solid Black"
+    const val BG_NONE = "None"
+
+    private fun getPrefs(context: Context): SharedPreferences {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    }
+
+    fun getSize(context: Context): String {
+        return getPrefs(context).getString(KEY_SIZE, SIZE_MEDIUM) ?: SIZE_MEDIUM
+    }
+
+    fun setSize(context: Context, size: String) {
+        getPrefs(context).edit().putString(KEY_SIZE, size).apply()
+    }
+
+    fun getColor(context: Context): String {
+        return getPrefs(context).getString(KEY_COLOR, COLOR_WHITE) ?: COLOR_WHITE
+    }
+
+    fun setColor(context: Context, color: String) {
+        getPrefs(context).edit().putString(KEY_COLOR, color).apply()
+    }
+
+    fun getBackground(context: Context): String {
+        return getPrefs(context).getString(KEY_BG, BG_TRANSLUCENT) ?: BG_TRANSLUCENT
+    }
+
+    fun setBackground(context: Context, bg: String) {
+        getPrefs(context).edit().putString(KEY_BG, bg).apply()
+    }
+
+    fun getFractionalTextSize(context: Context): Float {
+        return when (getSize(context)) {
+            SIZE_SMALL -> 0.040f
+            SIZE_LARGE -> 0.070f
+            else -> 0.0533f // Medium
+        }
+    }
+
+    fun getCaptionStyle(context: Context): CaptionStyleCompat {
+        val fgColor = when (getColor(context)) {
+            COLOR_YELLOW -> Color.parseColor("#FFEB3B")
+            COLOR_CYAN -> Color.parseColor("#00E5FF")
+            else -> Color.WHITE
+        }
+
+        val bgColor = when (getBackground(context)) {
+            BG_SOLID_BLACK -> Color.BLACK
+            BG_NONE -> Color.TRANSPARENT
+            else -> Color.parseColor("#B0000000") // Translucent Black
+        }
+
+        return CaptionStyleCompat(
+            fgColor,
+            bgColor,
+            Color.TRANSPARENT,
+            CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW,
+            Color.BLACK,
+            null
+        )
+    }
+}

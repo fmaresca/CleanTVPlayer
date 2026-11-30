@@ -1,0 +1,238 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/rootMultiView"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#000000">
+
+    <!-- Portrait 50/50 Top/Bottom Stacked Split -->
+    <LinearLayout
+        android:id="@+id/containerPanes"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:baselineAligned="false">
+
+        <!-- Pane 1 (Top) -->
+        <FrameLayout
+            android:id="@+id/layoutPane1"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:clickable="true"
+            android:focusable="true">
+
+            <androidx.media3.ui.PlayerView
+                android:id="@+id/playerView1"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                app:use_controller="false"
+                app:resize_mode="fit" />
+
+            <!-- Active Focus Border (Gold #E9BE4F) -->
+            <View
+                android:id="@+id/borderOverlay1"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="@drawable/multiview_focus_border"
+                android:visibility="visible" />
+
+            <!-- Top Header: Logo + Channel Title -->
+            <LinearLayout
+                android:id="@+id/headerOverlay1"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="top|start"
+                android:layout_margin="12dp"
+                android:background="@drawable/bg_muted_badge"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <ImageView
+                    android:id="@+id/ivLogo1"
+                    android:layout_width="24dp"
+                    android:layout_height="24dp"
+                    android:layout_marginEnd="6dp"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/ic_launcher"
+                    android:contentDescription="Channel Logo" />
+
+                <TextView
+                    android:id="@+id/tvTitle1"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:maxWidth="200dp"
+                    android:text="Channel 1"
+                    android:textColor="@color/text_white"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <!-- Muted Speaker Badge -->
+            <TextView
+                android:id="@+id/badgeMuted1"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="bottom|end"
+                android:layout_margin="12dp"
+                android:background="@drawable/bg_muted_badge"
+                android:text="🔇 Muted"
+                android:textColor="@color/text_white"
+                android:textSize="11sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
+
+            <!-- Buffering Spinner -->
+            <ProgressBar
+                android:id="@+id/bufferingOverlay1"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:layout_gravity="center"
+                android:visibility="gone" />
+        </FrameLayout>
+
+        <!-- Pane 2 (Bottom) -->
+        <FrameLayout
+            android:id="@+id/layoutPane2"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:clickable="true"
+            android:focusable="true">
+
+            <androidx.media3.ui.PlayerView
+                android:id="@+id/playerView2"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                app:use_controller="false"
+                app:resize_mode="fit" />
+
+            <!-- Active Focus Border (Gold #E9BE4F) -->
+            <View
+                android:id="@+id/borderOverlay2"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="@drawable/multiview_focus_border"
+                android:visibility="gone" />
+
+            <!-- Top Header: Logo + Channel Title -->
+            <LinearLayout
+                android:id="@+id/headerOverlay2"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="top|start"
+                android:layout_margin="12dp"
+                android:background="@drawable/bg_muted_badge"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <ImageView
+                    android:id="@+id/ivLogo2"
+                    android:layout_width="24dp"
+                    android:layout_height="24dp"
+                    android:layout_marginEnd="6dp"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/ic_launcher"
+                    android:contentDescription="Channel Logo" />
+
+                <TextView
+                    android:id="@+id/tvTitle2"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:maxWidth="200dp"
+                    android:text="Channel 2"
+                    android:textColor="@color/text_white"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <!-- Muted Speaker Badge -->
+            <TextView
+                android:id="@+id/badgeMuted2"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="bottom|end"
+                android:layout_margin="12dp"
+                android:background="@drawable/bg_muted_badge"
+                android:text="🔇 Muted"
+                android:textColor="@color/text_white"
+                android:textSize="11sp"
+                android:textStyle="bold"
+                android:visibility="visible" />
+
+            <!-- Buffering Spinner -->
+            <ProgressBar
+                android:id="@+id/bufferingOverlay2"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:layout_gravity="center"
+                android:visibility="gone" />
+        </FrameLayout>
+    </LinearLayout>
+
+    <!-- Top Action Controls Overlay for Multi-View -->
+    <LinearLayout
+        android:id="@+id/topControlsMultiView"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|end"
+        android:layout_margin="12dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <Button
+            android:id="@+id/btnSwapPanes"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="6dp"
+            android:backgroundTint="@color/card_background"
+            android:focusable="true"
+            android:text="⇄ Swap"
+            android:textColor="@color/text_white"
+            android:textSize="12sp" />
+
+        <Button
+            android:id="@+id/btnExitMultiView"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="6dp"
+            android:backgroundTint="@color/accent_gold"
+            android:focusable="true"
+            android:text="Exit Split"
+            android:textColor="@color/primary_dark"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btnSleepMultiView"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:backgroundTint="@color/card_background"
+            android:focusable="true"
+            android:text="Sleep"
+            android:textColor="@color/text_white"
+            android:textSize="12sp" />
+    </LinearLayout>
+
+    <!-- Toast / Channel Change Banner for Focused Pane -->
+    <TextView
+        android:id="@+id/tvMultiViewFeedback"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|center_horizontal"
+        android:layout_marginBottom="24dp"
+        android:background="#DD030A1A"
+        android:paddingStart="20dp"
+        android:paddingTop="8dp"
+        android:paddingEnd="20dp"
+        android:paddingBottom="8dp"
+        android:textColor="@color/accent_gold"
+        android:textSize="16sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
+</FrameLayout>

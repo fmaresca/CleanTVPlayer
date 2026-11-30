@@ -29,3 +29,12 @@
 # Glide rules
 -keep public class * implements com.bumptech.glide.module.GlideModule
 -keep class * extends com.bumptech.glide.module.AppGlideModule { <init>(...); }
+
+# Android TV Provider
+-keep class androidx.tvprovider.** { *; }
+-keep class com.frank.cleantvplayer.tv.** { *; }
+
+# Google Cast Framework
+-keep class com.frank.cleantvplayer.cast.** { *; }
+-keep class * extends com.google.android.gms.cast.framework.OptionsProvider
+-dontwarn com.google.android.gms.cast.**

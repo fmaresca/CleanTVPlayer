@@ -3,13 +3,24 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <!-- Deep Navy Background Field #051F52 -->
     <path
-        android:fillColor="@color/accent_gold"
-        android:pathData="M24,20h60c2.2,0 4,1.8 4,4v48c0,2.2 -1.8,4 -4,4H24c-2.2,0 -4,-1.8 -4,-4V24C20,21.8 21.8,20 24,20z"/>
+        android:fillColor="#051F52"
+        android:pathData="M0,0h108v108h-108z"/>
+    <!-- Gold TV Frame / Display #E9BE4F -->
     <path
-        android:fillColor="@color/background_dark"
-        android:pathData="M46,36l20,12l-20,12z"/>
+        android:fillColor="#E9BE4F"
+        android:pathData="M22,24h64c3.3,0 6,2.7 6,6v44c0,3.3 -2.7,6 -6,6H22c-3.3,0 -6,-2.7 -6,-6V30C16,26.7 18.7,24 22,24z M22,30v44h64V30H22z"/>
+    <!-- Navy Inner Display -->
     <path
-        android:fillColor="@color/accent_gold"
-        android:pathData="M38,80h32v4H38z"/>
+        android:fillColor="#051F52"
+        android:pathData="M24,32h60v40H24z"/>
+    <!-- Gold Play Crest & "D" Motif inside Display -->
+    <path
+        android:fillColor="#E9BE4F"
+        android:pathData="M42,40h12c6.6,0 12,5.4 12,12s-5.4,12 -12,12H42V40z M48,46v12h6c3.3,0 6,-2.7 6,-6s-2.7,-6 -6,-6H48z"/>
+    <!-- Gold Stand Base -->
+    <path
+        android:fillColor="#E9BE4F"
+        android:pathData="M48,80h12v4H48z M36,84h36v3H36z"/>
 </vector>

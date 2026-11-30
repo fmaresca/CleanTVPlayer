@@ -1,27 +1,41 @@
 package com.frank.cleantvplayer.ui
 
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.os.Bundle
 import androidx.fragment.app.FragmentActivity
 import com.frank.cleantvplayer.data.AuthRepository
 import com.frank.cleantvplayer.data.PlaybackPositionRepository
 import com.frank.cleantvplayer.dvr.RetentionCleaner
 import com.frank.cleantvplayer.dvr.RetentionWorker
+import com.frank.cleantvplayer.ui.phone.PhoneHomeActivity
+import com.frank.cleantvplayer.util.DeviceModeManager
+import kotlinx.coroutines.launch
 
 class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // 7-day automatic retention policy check & periodic work scheduling
-        RetentionCleaner.purgeExpiredFiles(this)
-        RetentionWorker.schedule(this)
+        val isTv = DeviceModeManager.isTv(this)
+        if (isTv) {
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        }
 
-        // Prune resume positions older than 30 days
-        PlaybackPositionRepository.getInstance(this).pruneOldEntries()
+        // 7-day automatic retention policy check & periodic work scheduling (dispatched to IO thread)
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            RetentionCleaner.purgeExpiredFiles(applicationContext)
+            RetentionWorker.schedule(applicationContext)
+            PlaybackPositionRepository.getInstance(applicationContext).pruneOldEntries()
+        }
 
         val authRepository = AuthRepository(this)
         if (authRepository.isLoggedIn()) {
-            startActivity(Intent(this, MainBrowseActivity::class.java))
+            if (isTv) {
+                com.frank.cleantvplayer.tv.HomeScreenSyncWorker.schedule(applicationContext)
+                com.frank.cleantvplayer.tv.HomeScreenSyncManager.triggerSync(applicationContext, "startup")
+            }
+            val targetClass = if (isTv) MainBrowseActivity::class.java else PhoneHomeActivity::class.java
+            startActivity(Intent(this, targetClass))
         } else {
             startActivity(Intent(this, LoginActivity::class.java))
         }

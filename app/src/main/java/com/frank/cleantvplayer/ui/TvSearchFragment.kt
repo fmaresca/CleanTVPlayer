@@ -42,23 +42,40 @@ class TvSearchFragment : SearchSupportFragment(), SearchSupportFragment.SearchRe
                     putExtra(VideoDetailsActivity.EXTRA_MEDIA_ITEM, item)
                 }
                 startActivity(intent)
+            } else if (item is String) {
+                setSearchQuery(item, true)
             }
         }
 
         setSpeechRecognitionCallback {
             startBilingualVoiceSearch()
         }
+
+        showRecentSearchesRow()
+    }
+
+    private fun showRecentSearchesRow() {
+        val recents = com.frank.cleantvplayer.data.SearchHistoryRepository.getInstance(requireContext()).getRecentSearches()
+        if (recents.isNotEmpty()) {
+            val recentAdapter = ArrayObjectAdapter(CardPresenter())
+            recents.forEach { recentAdapter.add(it) }
+            rowsAdapter.add(ListRow(HeaderItem(99, "Recent Searches (Click to Search)"), recentAdapter))
+        }
     }
 
     private fun startBilingualVoiceSearch() {
         try {
+            val isThaiEnabled = com.frank.cleantvplayer.util.FallbackPreferences.isThaiVoiceSearchEnabled(requireContext())
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                // Thai primary with English fallback
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "th-TH")
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "th-TH")
-                putExtra(RecognizerIntent.EXTRA_SUPPORTED_LANGUAGES, arrayListOf("th-TH", "en-US"))
-                putExtra(RecognizerIntent.EXTRA_PROMPT, "Search movies, shows, or channels (Thai/English)...")
+                if (isThaiEnabled) {
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, "th-TH")
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "th-TH")
+                    putExtra(RecognizerIntent.EXTRA_SUPPORTED_LANGUAGES, arrayListOf("th-TH", "en-US"))
+                    putExtra(RecognizerIntent.EXTRA_PROMPT, "Search movies, shows, or channels (Thai/English)...")
+                } else {
+                    putExtra(RecognizerIntent.EXTRA_PROMPT, "Search movies, shows, or channels...")
+                }
             }
             startActivityForResult(intent, REQUEST_SPEECH)
         } catch (e: ActivityNotFoundException) {
@@ -92,6 +109,7 @@ class TvSearchFragment : SearchSupportFragment(), SearchSupportFragment.SearchRe
 
     private fun performSearch(query: String) {
         rowsAdapter.clear()
+        com.frank.cleantvplayer.data.SearchHistoryRepository.getInstance(requireContext()).addSearch(query)
         lifecycleScope.launch(Dispatchers.IO) {
             val items = apiClient.search(query, authRepository.token)
             withContext(Dispatchers.Main) {

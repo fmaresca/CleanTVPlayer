@@ -1,0 +1,143 @@
+package com.frank.cleantvplayer.ui.phone
+
+import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.os.Bundle
+import android.view.View
+import android.widget.Toast
+import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.lifecycleScope
+import androidx.recyclerview.widget.LinearLayoutManager
+import com.frank.cleantvplayer.data.AuthRepository
+import com.frank.cleantvplayer.data.MediaApiClient
+import com.frank.cleantvplayer.databinding.ActivityPhoneEpgBinding
+import com.frank.cleantvplayer.dvr.DvrScheduler
+import com.frank.cleantvplayer.ui.PlaybackActivity
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+class PhoneEpgActivity : FragmentActivity() {
+    private lateinit var binding: ActivityPhoneEpgBinding
+    private lateinit var apiClient: MediaApiClient
+    private lateinit var authRepository: AuthRepository
+    private lateinit var epgAdapter: PhoneEpgAdapter
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+
+        binding = ActivityPhoneEpgBinding.inflate(layoutInflater)
+        setContentView(binding.root)
+
+        apiClient = MediaApiClient.getInstance(this)
+        authRepository = AuthRepository(this)
+
+        binding.btnEpgBack.setOnClickListener { finish() }
+
+        epgAdapter = PhoneEpgAdapter(
+            onWatchClick = { channel ->
+                val intent = Intent(this, PlaybackActivity::class.java).apply {
+                    putExtra(PlaybackActivity.EXTRA_STREAM_URL, channel.streamUrl)
+                    putExtra(PlaybackActivity.EXTRA_TITLE, channel.name)
+                    putExtra(PlaybackActivity.EXTRA_STREAM_ID, channel.streamId)
+                    putExtra(PlaybackActivity.EXTRA_IS_LIVE, true)
+                }
+                startActivity(intent)
+            },
+            onRecordClick = { channel ->
+                val currentProgram = channel.programs.firstOrNull()
+                val startEpoch = currentProgram?.startEpochMs ?: System.currentTimeMillis()
+                val progTitle = currentProgram?.title ?: channel.name
+                val remRepo = com.frank.cleantvplayer.data.ReminderRepository.getInstance(this)
+                val isRem = remRepo.isReminderSet(channel.id, startEpoch)
+
+                val options = arrayOf(
+                    if (isRem) "Remove Reminder (⏰ Set)" else "Set Reminder (⏰ Remind Me)",
+                    "Schedule DVR Recording",
+                    "Schedule Series Recording"
+                )
+
+                android.app.AlertDialog.Builder(this)
+                    .setTitle(progTitle)
+                    .setItems(options) { _, which ->
+                        when (which) {
+                            0 -> {
+                                val remId = "${channel.id}_$startEpoch"
+                                if (isRem) {
+                                    remRepo.removeReminder(remId)
+                                    Toast.makeText(this, "Reminder removed", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    remRepo.addReminder(
+                                        com.frank.cleantvplayer.data.ReminderItem(
+                                            id = remId,
+                                            channelId = channel.id,
+                                            channelName = channel.name,
+                                            programTitle = progTitle,
+                                            startEpochMs = startEpoch,
+                                            endEpochMs = currentProgram?.endEpochMs ?: (startEpoch + 3600000L)
+                                        )
+                                    )
+                                    Toast.makeText(this, "Reminder set for $progTitle", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                            1 -> {
+                                val duration = if (currentProgram != null && currentProgram.endEpochMs > startEpoch) {
+                                    currentProgram.endEpochMs - startEpoch
+                                } else {
+                                    3600000L
+                                }
+                                DvrScheduler.showScheduleDialog(
+                                    this,
+                                    channel.name + (currentProgram?.let { " - ${it.title}" } ?: ""),
+                                    channel.streamUrl,
+                                    channel.streamId,
+                                    true,
+                                    startEpoch,
+                                    duration
+                                )
+                            }
+                            2 -> {
+                                val seriesTimes = channel.programs
+                                    .filter { it.title.equals(progTitle, ignoreCase = true) }
+                                    .map { Pair(it.startEpochMs, (it.endEpochMs - it.startEpochMs).coerceAtLeast(1800000L)) }
+                                val count = DvrScheduler.scheduleSeries(this, progTitle, channel.streamUrl, channel.streamId, seriesTimes)
+                                Toast.makeText(this, "Scheduled $count upcoming episode(s) for series: $progTitle", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .show()
+            }
+        )
+
+        binding.rvPhoneEpg.layoutManager = LinearLayoutManager(this)
+        binding.rvPhoneEpg.adapter = epgAdapter
+
+        loadLiveChannels()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        com.frank.cleantvplayer.util.ReminderNotificationManager.checkAndShowDueReminders(this)
+    }
+
+    private fun loadLiveChannels() {
+        binding.pbEpgLoading.visibility = View.VISIBLE
+        binding.tvEpgEmpty.visibility = View.GONE
+
+        lifecycleScope.launch(Dispatchers.IO) {
+            val channels = apiClient.getLiveChannels(authRepository.token)
+            withContext(Dispatchers.Main) {
+                binding.pbEpgLoading.visibility = View.GONE
+                epgAdapter.updateChannels(channels)
+
+                if (channels.isEmpty()) {
+                    binding.tvEpgEmpty.visibility = View.VISIBLE
+                } else {
+                    binding.tvEpgEmpty.visibility = View.GONE
+                }
+            }
+        }
+    }
+}

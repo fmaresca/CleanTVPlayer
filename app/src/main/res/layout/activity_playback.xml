@@ -44,13 +44,74 @@
             android:focusable="true" />
 
         <Button
+            android:id="@+id/btnAudio"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="12dp"
+            android:text="Audio"
+            android:textColor="@color/text_white"
+            android:backgroundTint="@color/card_background"
+            android:focusable="true" />
+
+        <Button
+            android:id="@+id/btnSpeed"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="12dp"
+            android:text="1.0x"
+            android:textColor="@color/text_white"
+            android:backgroundTint="@color/card_background"
+            android:focusable="true" />
+
+        <Button
+            android:id="@+id/btnSleep"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="12dp"
+            android:text="Sleep"
+            android:textColor="@color/text_white"
+            android:backgroundTint="@color/card_background"
+            android:focusable="true" />
+
+        <Button
             android:id="@+id/btnSubtitles"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:layout_marginEnd="12dp"
             android:text="CC / Subtitles"
             android:textColor="@color/text_white"
             android:backgroundTint="@color/card_background"
             android:focusable="true" />
+
+        <Button
+            android:id="@+id/btnFavorite"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="☆ Fav"
+            android:textColor="@color/text_white"
+            android:backgroundTint="@color/card_background"
+            android:focusable="true"
+            android:visibility="gone" />
+
+        <Button
+            android:id="@+id/btnAddChannel"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:text="+ Split"
+            android:textColor="@color/primary_dark"
+            android:backgroundTint="@color/accent_gold"
+            android:textStyle="bold"
+            android:focusable="true"
+            android:visibility="gone" />
+
+        <androidx.mediarouter.app.MediaRouteButton
+            android:id="@+id/mediaRouteButton"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_marginStart="8dp"
+            android:mediaRouteTypes="user"
+            android:visibility="gone" />
     </LinearLayout>
 
     <TextView
@@ -68,10 +129,151 @@
         android:textStyle="bold"
         android:visibility="gone" />
 
-    <ProgressBar
-        android:id="@+id/playerBuffering"
-        android:layout_width="64dp"
-        android:layout_height="64dp"
+    <LinearLayout
+        android:id="@+id/layoutBuffering"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
         android:layout_gravity="center"
-        android:visibility="gone" />
+        android:gravity="center_horizontal"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <ProgressBar
+            android:id="@+id/playerBuffering"
+            android:layout_width="64dp"
+            android:layout_height="64dp" />
+
+        <TextView
+            android:id="@+id/tvBufferingWeakConnection"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="#AA000000"
+            android:paddingStart="16dp"
+            android:paddingEnd="16dp"
+            android:paddingTop="6dp"
+            android:paddingBottom="6dp"
+            android:text="Buffering — weak connection"
+            android:textColor="@color/accent_gold"
+            android:textSize="18sp"
+            android:visibility="gone" />
+    </LinearLayout>
+    <!-- Next Episode Autoplay Overlay -->
+    <LinearLayout
+        android:id="@+id/layoutNextEpisode"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|end"
+        android:layout_margin="36dp"
+        android:background="#DD051F52"
+        android:orientation="vertical"
+        android:padding="20dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/tvNextEpisodeCountdown"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Next episode starts in 5s..."
+            android:textColor="@color/accent_gold"
+            android:textSize="18sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvNextEpisodeTitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:textColor="@color/text_white"
+            android:textSize="15sp" />
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnPlayNextNow"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:backgroundTint="@color/accent_gold"
+                android:text="Play Now"
+                android:textColor="@color/primary_dark"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/btnCancelNext"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="12dp"
+                android:backgroundTint="@color/card_background"
+                android:text="Cancel"
+                android:textColor="@color/text_white" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- F9: Remote Casting Display Overlay (Phone Only) -->
+    <LinearLayout
+        android:id="@+id/layoutCastingOverlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:gravity="center"
+        android:background="#EE030A1A"
+        android:visibility="gone"
+        android:padding="24dp">
+
+        <ImageView
+            android:id="@+id/ivCastingLogo"
+            android:layout_width="72dp"
+            android:layout_height="72dp"
+            android:src="@drawable/ic_launcher"
+            android:contentDescription="DaoTV Cast" />
+
+        <TextView
+            android:id="@+id/tvCastingStatus"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="Casting to Screen"
+            android:textColor="@color/accent_gold"
+            android:textSize="20sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvCastingMediaTitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Title"
+            android:textColor="@color/text_white"
+            android:textSize="16sp" />
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="24dp"
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
+
+            <Button
+                android:id="@+id/btnCastPlayPause"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:backgroundTint="@color/accent_gold"
+                android:text="Pause"
+                android:textColor="@color/primary_dark"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/btnCastDisconnect"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="16dp"
+                android:backgroundTint="@color/card_background"
+                android:text="Disconnect"
+                android:textColor="@color/text_white" />
+        </LinearLayout>
+    </LinearLayout>
 </FrameLayout>

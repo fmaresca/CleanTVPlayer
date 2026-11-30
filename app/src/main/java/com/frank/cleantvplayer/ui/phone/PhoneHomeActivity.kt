@@ -1,0 +1,901 @@
+package com.frank.cleantvplayer.ui.phone
+
+import android.app.AlertDialog
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.os.Bundle
+import android.view.LayoutInflater
+import android.view.View
+import android.widget.Button
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.lifecycleScope
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
+import com.bumptech.glide.Glide
+import com.bumptech.glide.load.model.GlideUrl
+import com.bumptech.glide.load.model.LazyHeaders
+import com.frank.cleantvplayer.R
+import com.frank.cleantvplayer.data.AuthRepository
+import com.frank.cleantvplayer.data.Channel
+import com.frank.cleantvplayer.data.DvrRecording
+import com.frank.cleantvplayer.data.MediaApiClient
+import com.frank.cleantvplayer.data.MediaCategory
+import com.frank.cleantvplayer.data.MediaItem
+import com.frank.cleantvplayer.data.PlaybackPositionRepository
+import com.frank.cleantvplayer.data.ProviderConfig
+import com.frank.cleantvplayer.data.Tag
+import com.frank.cleantvplayer.databinding.ActivityPhoneHomeBinding
+import com.frank.cleantvplayer.databinding.ItemPhoneSectionBinding
+import com.frank.cleantvplayer.dvr.DvrManager
+import com.frank.cleantvplayer.ui.LoginActivity
+import com.frank.cleantvplayer.ui.MainBrowseActivity
+import com.frank.cleantvplayer.ui.PlaybackActivity
+import com.frank.cleantvplayer.ui.VideoDetailsActivity
+import com.frank.cleantvplayer.util.DeviceModeManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+class PhoneHomeActivity : FragmentActivity() {
+    private lateinit var binding: ActivityPhoneHomeBinding
+    private lateinit var apiClient: MediaApiClient
+    private lateinit var authRepository: AuthRepository
+    private lateinit var positionRepo: PlaybackPositionRepository
+
+    // Section view holders
+    private var liveSectionBinding: ItemPhoneSectionBinding? = null
+    private var importedSectionBinding: ItemPhoneSectionBinding? = null
+    private var favoritesSectionBinding: ItemPhoneSectionBinding? = null
+    private var moviesSectionBinding: ItemPhoneSectionBinding? = null
+    private var seriesSectionBinding: ItemPhoneSectionBinding? = null
+    private var dvrSectionBinding: ItemPhoneSectionBinding? = null
+    private var continueWatchingSectionBinding: ItemPhoneSectionBinding? = null
+
+    // Adapters
+    private lateinit var liveAdapter: PhoneChannelAdapter
+    private lateinit var importedAdapter: PhoneImportedChannelAdapter
+    private lateinit var favoritesAdapter: PhoneMediaAdapter
+    private lateinit var moviesAdapter: PhoneMediaAdapter
+    private lateinit var seriesAdapter: PhoneMediaAdapter
+    private lateinit var dvrAdapter: PhoneMediaAdapter
+    private lateinit var continueWatchingAdapter: PhoneMediaAdapter
+
+    private val exportSettingsLauncher = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) {
+            val success = com.frank.cleantvplayer.util.SettingsBackupHelper.exportToUri(this, uri)
+            Toast.makeText(this, if (success) "Backup exported successfully" else "Backup export failed", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private val importSettingsLauncher = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            val success = com.frank.cleantvplayer.util.SettingsBackupHelper.importFromUri(this, uri)
+            if (success) {
+                Toast.makeText(this, "Backup restored successfully! Refreshing...", Toast.LENGTH_SHORT).show()
+                loadAllData()
+            } else {
+                Toast.makeText(this, "Failed to restore backup (invalid file)", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+
+        binding = ActivityPhoneHomeBinding.inflate(layoutInflater)
+        setContentView(binding.root)
+
+        apiClient = MediaApiClient.getInstance(this)
+        authRepository = AuthRepository(this)
+        positionRepo = PlaybackPositionRepository.getInstance(this)
+
+        setupTopBar()
+        setupPills()
+        initSections()
+        loadAllData()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshContinueWatching()
+        refreshFavorites()
+        refreshDvr()
+        refreshImportedChannels()
+        com.frank.cleantvplayer.util.ReminderNotificationManager.checkAndShowDueReminders(this)
+    }
+
+    private fun setupTopBar() {
+        try {
+            com.frank.cleantvplayer.cast.CastManager.init(applicationContext)
+            com.google.android.gms.cast.framework.CastButtonFactory.setUpMediaRouteButton(
+                applicationContext,
+                binding.mediaRouteButton
+            )
+        } catch (_: Exception) {
+            binding.mediaRouteButton.visibility = View.GONE
+        }
+
+        binding.btnHamburger.setOnClickListener {
+            showHamburgerMenuDialog()
+        }
+
+        binding.btnSearch.setOnClickListener {
+            startActivity(Intent(this, PhoneSearchActivity::class.java))
+        }
+
+        binding.btnEpg.setOnClickListener {
+            startActivity(Intent(this, PhoneEpgActivity::class.java))
+        }
+
+        binding.btnSettings.setOnClickListener {
+            showOptionsDialog()
+        }
+    }
+
+    private fun setupPills() {
+        val pills = listOf(
+            binding.chipAll to "all",
+            binding.chipLive to "live",
+            binding.chipMovies to "movies",
+            binding.chipSeries to "series",
+            binding.chipDvr to "dvr",
+            binding.chipOptions to "options"
+        )
+
+        pills.forEach { (button, tag) ->
+            button.setOnClickListener {
+                pills.forEach { (btn, _) ->
+                    btn.backgroundTintList = ContextCompat.getColorStateList(this, R.color.card_background)
+                    btn.setTextColor(ContextCompat.getColor(this, R.color.text_white))
+                }
+                button.backgroundTintList = ContextCompat.getColorStateList(this, R.color.accent_gold)
+                button.setTextColor(ContextCompat.getColor(this, R.color.primary_dark))
+
+                scrollToTag(tag)
+            }
+        }
+    }
+
+    private fun scrollToTag(tag: String) {
+        val targetView = when (tag) {
+            "live" -> liveSectionBinding?.root
+            "movies" -> if (moviesSectionBinding?.root?.visibility == View.VISIBLE) moviesSectionBinding?.root else binding.portalRowsContainer
+            "series" -> if (seriesSectionBinding?.root?.visibility == View.VISIBLE) seriesSectionBinding?.root else binding.portalRowsContainer
+            "dvr" -> dvrSectionBinding?.root
+            "options" -> {
+                showOptionsDialog()
+                null
+            }
+            else -> binding.heroCardContainer
+        }
+
+        targetView?.let { view ->
+            binding.phoneScrollView.post {
+                binding.phoneScrollView.smoothScrollTo(0, view.top)
+            }
+        }
+    }
+
+    private fun initSections() {
+        val inflater = LayoutInflater.from(this)
+
+        // 0.5 Favorites Section
+        favoritesSectionBinding = ItemPhoneSectionBinding.inflate(inflater, binding.sectionsContainer, true).apply {
+            tvSectionTitle.text = "★ Favorites"
+            tvSectionAction.visibility = View.GONE
+            favoritesAdapter = PhoneMediaAdapter { item ->
+                openDetails(item)
+            }
+            rvSectionItems.layoutManager = LinearLayoutManager(this@PhoneHomeActivity, LinearLayoutManager.HORIZONTAL, false)
+            rvSectionItems.adapter = favoritesAdapter
+            root.visibility = View.GONE
+        }
+
+        // 1. Live Channels Section
+        liveSectionBinding = ItemPhoneSectionBinding.inflate(inflater, binding.sectionsContainer, true).apply {
+            tvSectionTitle.text = "📡 Live Channels"
+            tvSectionAction.text = "Full Guide"
+            tvSectionAction.visibility = View.VISIBLE
+            tvSectionAction.setOnClickListener {
+                startActivity(Intent(this@PhoneHomeActivity, PhoneEpgActivity::class.java))
+            }
+
+            liveAdapter = PhoneChannelAdapter { channel ->
+                val intent = Intent(this@PhoneHomeActivity, PlaybackActivity::class.java).apply {
+                    putExtra(PlaybackActivity.EXTRA_STREAM_URL, channel.streamUrl)
+                    putExtra(PlaybackActivity.EXTRA_TITLE, channel.name)
+                    putExtra(PlaybackActivity.EXTRA_STREAM_ID, channel.streamId)
+                    putExtra(PlaybackActivity.EXTRA_IS_LIVE, true)
+                }
+                startActivity(intent)
+            }
+            rvSectionItems.layoutManager = LinearLayoutManager(this@PhoneHomeActivity, LinearLayoutManager.HORIZONTAL, false)
+            rvSectionItems.adapter = liveAdapter
+
+            btnSectionRetry.setOnClickListener { loadLiveChannels() }
+        }
+
+        // 1.1 Imported Channels Section (M3U)
+        importedSectionBinding = ItemPhoneSectionBinding.inflate(inflater, binding.sectionsContainer, true).apply {
+            tvSectionTitle.text = "🌐 Imported Channels (M3U)"
+            tvSectionAction.text = "Manage"
+            tvSectionAction.visibility = View.VISIBLE
+            tvSectionAction.setOnClickListener {
+                startActivity(Intent(this@PhoneHomeActivity, com.frank.cleantvplayer.ui.ImportM3uActivity::class.java))
+            }
+
+            importedAdapter = PhoneImportedChannelAdapter { channel ->
+                val intent = Intent(this@PhoneHomeActivity, PlaybackActivity::class.java).apply {
+                    putExtra(PlaybackActivity.EXTRA_STREAM_URL, channel.streamUrl)
+                    putExtra(PlaybackActivity.EXTRA_TITLE, channel.name)
+                    putExtra(PlaybackActivity.EXTRA_STREAM_ID, -1)
+                    putExtra(PlaybackActivity.EXTRA_MEDIA_ID, channel.id)
+                    putExtra(PlaybackActivity.EXTRA_IS_LIVE, true)
+                    putExtra(PlaybackActivity.EXTRA_MEDIA_TYPE, "LIVE")
+                    putExtra(PlaybackActivity.EXTRA_POSTER_URL, channel.logoUrl)
+                    putExtra(PlaybackActivity.EXTRA_IS_IMPORTED, true)
+                    putExtra(PlaybackActivity.EXTRA_USER_AGENT, channel.userAgent)
+                }
+                startActivity(intent)
+            }
+            rvSectionItems.layoutManager = LinearLayoutManager(this@PhoneHomeActivity, LinearLayoutManager.HORIZONTAL, false)
+            rvSectionItems.adapter = importedAdapter
+            root.visibility = View.GONE
+        }
+
+        // 2. Continue Watching Section
+        continueWatchingSectionBinding = ItemPhoneSectionBinding.inflate(inflater, binding.sectionsContainer, true).apply {
+            tvSectionTitle.text = "▶ Continue Watching"
+            continueWatchingAdapter = PhoneMediaAdapter { item ->
+                openDetails(item)
+            }
+            rvSectionItems.layoutManager = LinearLayoutManager(this@PhoneHomeActivity, LinearLayoutManager.HORIZONTAL, false)
+            rvSectionItems.adapter = continueWatchingAdapter
+            root.visibility = View.GONE
+        }
+
+        // 3. Movies Section
+        moviesSectionBinding = ItemPhoneSectionBinding.inflate(inflater, binding.sectionsContainer, true).apply {
+            tvSectionTitle.text = "🎬 Movies & Cinema"
+            moviesAdapter = PhoneMediaAdapter { item ->
+                openDetails(item)
+            }
+            rvSectionItems.layoutManager = LinearLayoutManager(this@PhoneHomeActivity, LinearLayoutManager.HORIZONTAL, false)
+            rvSectionItems.adapter = moviesAdapter
+
+            btnSectionRetry.setOnClickListener { loadMovies() }
+        }
+
+        // 4. Series Section
+        seriesSectionBinding = ItemPhoneSectionBinding.inflate(inflater, binding.sectionsContainer, true).apply {
+            tvSectionTitle.text = "📺 TV Series & Shows"
+            seriesAdapter = PhoneMediaAdapter { item ->
+                openDetails(item)
+            }
+            rvSectionItems.layoutManager = LinearLayoutManager(this@PhoneHomeActivity, LinearLayoutManager.HORIZONTAL, false)
+            rvSectionItems.adapter = seriesAdapter
+
+            btnSectionRetry.setOnClickListener { loadSeries() }
+        }
+
+        // 5. DVR Section
+        dvrSectionBinding = ItemPhoneSectionBinding.inflate(inflater, binding.sectionsContainer, true).apply {
+            tvSectionTitle.text = "📼 DVR Recordings"
+            dvrAdapter = PhoneMediaAdapter { item ->
+                val intent = Intent(this@PhoneHomeActivity, PlaybackActivity::class.java).apply {
+                    putExtra(PlaybackActivity.EXTRA_STREAM_URL, item.streamUrl)
+                    putExtra(PlaybackActivity.EXTRA_TITLE, item.title)
+                    putExtra(PlaybackActivity.EXTRA_STREAM_ID, -1)
+                    putExtra(PlaybackActivity.EXTRA_IS_LIVE, false)
+                    putExtra(PlaybackActivity.EXTRA_MEDIA_TYPE, "DVR")
+                }
+                startActivity(intent)
+            }
+            rvSectionItems.layoutManager = LinearLayoutManager(this@PhoneHomeActivity, LinearLayoutManager.HORIZONTAL, false)
+            rvSectionItems.adapter = dvrAdapter
+            root.visibility = View.GONE
+        }
+    }
+
+    private fun openDetails(item: MediaItem) {
+        val intent = Intent(this, PhoneDetailsActivity::class.java).apply {
+            putExtra(VideoDetailsActivity.EXTRA_MEDIA_ITEM, item)
+            putExtra(PlaybackActivity.EXTRA_TITLE, item.title)
+            putExtra(PlaybackActivity.EXTRA_STREAM_ID, item.streamId ?: -1)
+            putExtra(PlaybackActivity.EXTRA_MEDIA_TYPE, item.type)
+            putExtra(PlaybackActivity.EXTRA_POSTER_URL, item.posterUrl)
+            putExtra(PlaybackActivity.EXTRA_STREAM_URL, item.streamUrl)
+            putExtra(PlaybackActivity.EXTRA_IS_LIVE, item.isLive)
+        }
+        startActivity(intent)
+    }
+
+    private fun loadAllData() {
+        binding.homeLoading.visibility = View.VISIBLE
+        loadFeatured()
+        refreshFavorites()
+        loadLiveChannels()
+        loadMovies()
+        loadSeries()
+        refreshContinueWatching()
+        refreshDvr()
+        refreshImportedChannels()
+    }
+
+    private fun loadFeatured() {
+        lifecycleScope.launch(Dispatchers.IO) {
+            val homeCats = try {
+                apiClient.getHome(authRepository.token)
+            } catch (e: Exception) {
+                emptyList()
+            }
+            val featuredItem = homeCats.flatMap { it.items }.firstOrNull { !it.backdropUrl.isNullOrBlank() }
+                ?: homeCats.firstOrNull()?.items?.firstOrNull()
+
+            withContext(Dispatchers.Main) {
+                binding.homeLoading.visibility = View.GONE
+                if (featuredItem != null) {
+                    binding.heroCardContainer.visibility = View.VISIBLE
+                    binding.tvHeroTitle.text = featuredItem.title
+                    val userAgent = ProviderConfig.load(this@PhoneHomeActivity).userAgent
+                    val bg = featuredItem.backdropUrl ?: featuredItem.posterUrl
+                    if (!bg.isNullOrBlank()) {
+                        val model = if (bg.startsWith("http://", true) || bg.startsWith("https://", true)) {
+                            GlideUrl(bg, LazyHeaders.Builder().addHeader("User-Agent", userAgent).build())
+                        } else bg
+                        Glide.with(this@PhoneHomeActivity).load(model).into(binding.ivHeroBackdrop)
+                    }
+                    binding.btnHeroPlay.setOnClickListener { openDetails(featuredItem) }
+                    binding.heroCardContainer.setOnClickListener { openDetails(featuredItem) }
+                }
+
+                // Render dynamic portal rows (D6)
+                renderPortalRows(homeCats)
+            }
+        }
+    }
+
+    private fun renderPortalRows(categories: List<MediaCategory>) {
+        binding.portalRowsContainer.removeAllViews()
+        if (categories.isEmpty()) {
+            moviesSectionBinding?.root?.visibility = View.VISIBLE
+            seriesSectionBinding?.root?.visibility = View.VISIBLE
+            return
+        }
+
+        // Hide fallback static movies & series sections when portal rows are loaded
+        moviesSectionBinding?.root?.visibility = View.GONE
+        seriesSectionBinding?.root?.visibility = View.GONE
+
+        val inflater = LayoutInflater.from(this)
+        categories.forEach { category ->
+            if (category.items.isEmpty()) return@forEach
+
+            val isWide = category.header.contains("popular", ignoreCase = true) ||
+                         category.header.contains("episode", ignoreCase = true)
+
+            val sectionBinding = ItemPhoneSectionBinding.inflate(inflater, binding.portalRowsContainer, true)
+            sectionBinding.tvSectionTitle.text = category.header
+            sectionBinding.tvSectionAction.text = "View All"
+            sectionBinding.tvSectionAction.visibility = View.VISIBLE
+            sectionBinding.tvSectionAction.setOnClickListener {
+                showCategoryGrid(category.header, category.items, isWide)
+            }
+
+            val adapter = PhoneMediaAdapter(category.items.toMutableList(), isWide = isWide) { item ->
+                openDetails(item)
+            }
+            sectionBinding.rvSectionItems.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
+            sectionBinding.rvSectionItems.adapter = adapter
+        }
+    }
+
+    private fun showCategoryGrid(title: String, items: List<MediaItem>, isWide: Boolean = false) {
+        val spanCount = if (isWide) 2 else 3
+        val recyclerView = RecyclerView(this).apply {
+            layoutManager = androidx.recyclerview.widget.GridLayoutManager(this@PhoneHomeActivity, spanCount)
+            adapter = PhoneMediaAdapter(items.toMutableList(), isWide = isWide) { item ->
+                openDetails(item)
+            }
+            val pad = (resources.displayMetrics.density * 12).toInt()
+            setPadding(pad, pad, pad, pad)
+            clipToPadding = false
+            setBackgroundColor(ContextCompat.getColor(this@PhoneHomeActivity, R.color.background_dark))
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setView(recyclerView)
+            .setPositiveButton("Close", null)
+            .show()
+    }
+
+    private fun loadLiveChannels() {
+        liveSectionBinding?.layoutSectionError?.visibility = View.GONE
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                val rawChannels = apiClient.getLiveChannels(authRepository.token)
+                val chanPrefs = com.frank.cleantvplayer.data.ChannelPreferencesRepository.getInstance(this@PhoneHomeActivity)
+                val favRepo = com.frank.cleantvplayer.data.FavoritesRepository.getInstance(this@PhoneHomeActivity)
+                val channels = chanPrefs.filterAndSort(rawChannels, favRepo)
+                withContext(Dispatchers.Main) {
+                    liveAdapter.updateChannels(channels)
+                    liveSectionBinding?.rvSectionItems?.visibility = View.VISIBLE
+                }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) {
+                    liveSectionBinding?.tvSectionErrorMessage?.text = "Failed to load live channels: ${e.message}"
+                    liveSectionBinding?.layoutSectionError?.visibility = View.VISIBLE
+                    liveSectionBinding?.rvSectionItems?.visibility = View.GONE
+                }
+            }
+        }
+    }
+
+    private fun loadMovies() {
+        moviesSectionBinding?.layoutSectionError?.visibility = View.GONE
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                val allMovies = apiClient.getMovies("", authRepository.token)
+                withContext(Dispatchers.Main) {
+                    moviesAdapter.updateItems(allMovies)
+                    moviesSectionBinding?.rvSectionItems?.visibility = View.VISIBLE
+                }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) {
+                    moviesSectionBinding?.tvSectionErrorMessage?.text = "Failed to load movies: ${e.message}"
+                    moviesSectionBinding?.layoutSectionError?.visibility = View.VISIBLE
+                    moviesSectionBinding?.rvSectionItems?.visibility = View.GONE
+                }
+            }
+        }
+    }
+
+    private fun loadSeries() {
+        seriesSectionBinding?.layoutSectionError?.visibility = View.GONE
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                val allSeries = apiClient.getSeries("", authRepository.token)
+                withContext(Dispatchers.Main) {
+                    seriesAdapter.updateItems(allSeries)
+                    seriesSectionBinding?.rvSectionItems?.visibility = View.VISIBLE
+                }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) {
+                    seriesSectionBinding?.tvSectionErrorMessage?.text = "Failed to load shows: ${e.message}"
+                    seriesSectionBinding?.layoutSectionError?.visibility = View.VISIBLE
+                    seriesSectionBinding?.rvSectionItems?.visibility = View.GONE
+                }
+            }
+        }
+    }
+
+    private fun refreshContinueWatching() {
+        val positions = positionRepo.getAllContinueWatching()
+        if (positions.isNotEmpty()) {
+            val items = positions.map { pos ->
+                MediaItem(
+                    code = if (pos.streamId > 0) pos.streamId else pos.id.toIntOrNull(),
+                    title = pos.title.ifBlank { "Resume" },
+                    cover = pos.posterUrl,
+                    streamUrl = pos.streamUrl,
+                    durationMs = pos.durationMs
+                )
+            }
+            continueWatchingAdapter.updateItems(items)
+            continueWatchingSectionBinding?.root?.visibility = View.VISIBLE
+        } else {
+            continueWatchingSectionBinding?.root?.visibility = View.GONE
+        }
+    }
+
+    private fun refreshDvr() {
+        val recordings = DvrManager.getRecordings(this)
+        if (recordings.isNotEmpty()) {
+            val items = recordings.map { rec ->
+                MediaItem(
+                    title = rec.title,
+                    streamUrl = rec.filePath,
+                    durationMs = rec.durationMs,
+                    isLiveRaw = if (rec.isLive) 1 else 0
+                )
+            }
+            dvrAdapter.updateItems(items)
+            dvrSectionBinding?.root?.visibility = View.VISIBLE
+        } else {
+            dvrSectionBinding?.root?.visibility = View.GONE
+        }
+    }
+
+    private fun refreshFavorites() {
+        val favRepo = com.frank.cleantvplayer.data.FavoritesRepository.getInstance(this)
+        val favItems = favRepo.getAllFavoriteMediaItems()
+        if (favItems.isNotEmpty()) {
+            favoritesSectionBinding?.tvSectionTitle?.text = "★ Favorites (${favItems.size})"
+            favoritesAdapter.updateItems(favItems)
+            favoritesSectionBinding?.root?.visibility = View.VISIBLE
+        } else {
+            favoritesSectionBinding?.root?.visibility = View.GONE
+        }
+    }
+
+    private fun refreshImportedChannels() {
+        val repo = com.frank.cleantvplayer.data.ImportedChannelRepository.getInstance(this)
+        val channels = repo.getChannels()
+        if (channels.isNotEmpty()) {
+            importedSectionBinding?.tvSectionTitle?.text = "🌐 Imported Channels (${channels.size})"
+            importedAdapter.updateChannels(channels)
+            importedSectionBinding?.root?.visibility = View.VISIBLE
+        } else {
+            importedSectionBinding?.root?.visibility = View.GONE
+        }
+    }
+
+    private fun showOptionsDialog() {
+        val options = arrayOf(
+            "Account & Subscription",
+            "Browse by Category",
+            "Customer Support",
+            "Live TV Guide",
+            "Channel Options (Sort & Hide)",
+            "Import channels (M3U)",
+            "Backup & Restore Settings",
+            "DaoTV Labs & Fallbacks",
+            "Interface Mode (TV / Phone)",
+            "Backend Diagnostics",
+            "Server Settings",
+            "Logout"
+        )
+
+        AlertDialog.Builder(this)
+            .setTitle("Options & Settings")
+            .setItems(options) { _, which ->
+                when (which) {
+                    0 -> showAccountDialog()
+                    1 -> showCategoryDialog()
+                    2 -> showSupportDialog()
+                    3 -> startActivity(Intent(this, PhoneEpgActivity::class.java))
+                    4 -> showChannelManagementDialog()
+                    5 -> startActivity(Intent(this, com.frank.cleantvplayer.ui.ImportM3uActivity::class.java))
+                    6 -> showBackupRestoreDialog()
+                    7 -> showLabsDialog()
+                    8 -> showInterfaceModeDialog()
+                    9 -> showDiagnosticsDialog()
+                    10 -> showServerSettingsDialog()
+                    11 -> {
+                        authRepository.logout()
+                        startActivity(Intent(this, LoginActivity::class.java))
+                        finish()
+                    }
+                }
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun showHamburgerMenuDialog() {
+        val menuItems = arrayOf(
+            "Channel Options (Sort & Hide)",
+            "Import channels (M3U)",
+            "Backup & Restore Settings",
+            "DaoTV Labs & Fallbacks",
+            "Interface Mode (TV / Phone)"
+        )
+        AlertDialog.Builder(this)
+            .setTitle("DaoTV Menu")
+            .setItems(menuItems) { _, which ->
+                when (which) {
+                    0 -> showChannelManagementDialog()
+                    1 -> startActivity(Intent(this, com.frank.cleantvplayer.ui.ImportM3uActivity::class.java))
+                    2 -> showBackupRestoreDialog()
+                    3 -> showLabsDialog()
+                    4 -> showInterfaceModeDialog()
+                }
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun showChannelManagementDialog() {
+        val chanPrefs = com.frank.cleantvplayer.data.ChannelPreferencesRepository.getInstance(this)
+        val currentSort = chanPrefs.getSortMode().displayName
+        val hiddenCount = chanPrefs.getHiddenChannelIds().size
+        val options = arrayOf(
+            "Sort Channels (Current: $currentSort)",
+            "Manage Hidden Channels ($hiddenCount hidden)",
+            "Unhide All Channels"
+        )
+
+        AlertDialog.Builder(this)
+            .setTitle("Channel Options")
+            .setItems(options) { _, which ->
+                when (which) {
+                    0 -> showSortDialog()
+                    1 -> showHiddenChannelsDialog()
+                    2 -> {
+                        chanPrefs.unhideAllChannels()
+                        Toast.makeText(this, "All channels are now visible.", Toast.LENGTH_SHORT).show()
+                        loadLiveChannels()
+                    }
+                }
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun showSortDialog() {
+        val chanPrefs = com.frank.cleantvplayer.data.ChannelPreferencesRepository.getInstance(this)
+        val modes = com.frank.cleantvplayer.data.ChannelSortMode.values()
+        val names = modes.map { it.displayName }.toTypedArray()
+        val currentIdx = modes.indexOf(chanPrefs.getSortMode()).coerceAtLeast(0)
+
+        AlertDialog.Builder(this)
+            .setTitle("Sort Live Channels")
+            .setSingleChoiceItems(names, currentIdx) { dialog, which ->
+                val chosen = modes[which]
+                chanPrefs.setSortMode(chosen)
+                Toast.makeText(this, "Sorted by: ${chosen.displayName}", Toast.LENGTH_SHORT).show()
+                dialog.dismiss()
+                loadLiveChannels()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showHiddenChannelsDialog() {
+        lifecycleScope.launch(Dispatchers.IO) {
+            val allChannels = apiClient.getLiveChannels(authRepository.token)
+            val chanPrefs = com.frank.cleantvplayer.data.ChannelPreferencesRepository.getInstance(this@PhoneHomeActivity)
+            val hiddenIds = chanPrefs.getHiddenChannelIds().toMutableSet()
+
+            withContext(Dispatchers.Main) {
+                if (allChannels.isEmpty()) return@withContext
+                val names = allChannels.map { it.name }.toTypedArray()
+                val checked = BooleanArray(allChannels.size) { idx ->
+                    !hiddenIds.contains(allChannels[idx].id)
+                }
+
+                AlertDialog.Builder(this@PhoneHomeActivity)
+                    .setTitle("Toggle Channel Visibility")
+                    .setMultiChoiceItems(names, checked) { _, which, isChecked ->
+                        val chanId = allChannels[which].id
+                        chanPrefs.setChannelHidden(chanId, !isChecked)
+                    }
+                    .setPositiveButton("Apply") { _, _ ->
+                        loadLiveChannels()
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .show()
+            }
+        }
+    }
+
+    private fun showBackupRestoreDialog() {
+        val options = arrayOf(
+            "Export Settings to File",
+            "Import Settings from File"
+        )
+        AlertDialog.Builder(this)
+            .setTitle("Backup & Restore Settings")
+            .setItems(options) { _, which ->
+                when (which) {
+                    0 -> exportSettingsLauncher.launch("daotv_backup_${System.currentTimeMillis()}.json")
+                    1 -> importSettingsLauncher.launch(arrayOf("application/json", "text/*"))
+                }
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun showLabsDialog() {
+        val labels = arrayOf(
+            "Thai Subtitle Scraper / Local Import",
+            "Thai Voice Search (th-TH)",
+            "Aggressive Client Retry & Dialogs",
+            "Local Offline Favorites Cache",
+            "Background DVR Engine"
+        )
+        val checked = booleanArrayOf(
+            com.frank.cleantvplayer.util.FallbackPreferences.isThaiSubtitlesEnabled(this),
+            com.frank.cleantvplayer.util.FallbackPreferences.isThaiVoiceSearchEnabled(this),
+            com.frank.cleantvplayer.util.FallbackPreferences.isAggressiveRetryEnabled(this),
+            com.frank.cleantvplayer.util.FallbackPreferences.isLocalFavoritesCacheEnabled(this),
+            com.frank.cleantvplayer.util.FallbackPreferences.isDvrEnabled(this)
+        )
+
+        val currentPreset = com.frank.cleantvplayer.util.FallbackPreferences.getPlaybackBufferPreset(this)
+        AlertDialog.Builder(this)
+            .setTitle("DaoTV Labs & Fallbacks")
+            .setMultiChoiceItems(labels, checked) { _, which, isChecked ->
+                when (which) {
+                    0 -> com.frank.cleantvplayer.util.FallbackPreferences.setThaiSubtitlesEnabled(this, isChecked)
+                    1 -> com.frank.cleantvplayer.util.FallbackPreferences.setThaiVoiceSearchEnabled(this, isChecked)
+                    2 -> com.frank.cleantvplayer.util.FallbackPreferences.setAggressiveRetryEnabled(this, isChecked)
+                    3 -> com.frank.cleantvplayer.util.FallbackPreferences.setLocalFavoritesCacheEnabled(this, isChecked)
+                    4 -> com.frank.cleantvplayer.util.FallbackPreferences.setDvrEnabled(this, isChecked)
+                }
+            }
+            .setNeutralButton("Buffer: $currentPreset") { _, _ ->
+                showPlaybackBufferDialog()
+            }
+            .setPositiveButton("Done", null)
+            .show()
+    }
+
+    private fun showPlaybackBufferDialog() {
+        val presets = arrayOf(
+            "Standard (Stability - 30s min / 60s max)",
+            "Large (Flaky Wi-Fi - 60s min / 90s max)"
+        )
+        val currentPreset = com.frank.cleantvplayer.util.FallbackPreferences.getPlaybackBufferPreset(this)
+        val selectedIdx = if (currentPreset == com.frank.cleantvplayer.util.FallbackPreferences.BUFFER_PRESET_LARGE) 1 else 0
+
+        AlertDialog.Builder(this)
+            .setTitle("Playback Buffer Preset")
+            .setSingleChoiceItems(presets, selectedIdx) { dialog, which ->
+                val chosen = if (which == 1) com.frank.cleantvplayer.util.FallbackPreferences.BUFFER_PRESET_LARGE
+                             else com.frank.cleantvplayer.util.FallbackPreferences.BUFFER_PRESET_STANDARD
+                com.frank.cleantvplayer.util.FallbackPreferences.setPlaybackBufferPreset(this, chosen)
+                Toast.makeText(this, "Playback buffer set to: $chosen", Toast.LENGTH_SHORT).show()
+                dialog.dismiss()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showInterfaceModeDialog() {
+        val currentMode = DeviceModeManager.getInterfaceMode(this)
+        val modes = arrayOf("Auto (Detect Device)", "Force TV Mode (Leanback)", "Force Phone Mode (Touch UI)")
+        val currentIdx = when (currentMode) {
+            DeviceModeManager.MODE_TV -> 1
+            DeviceModeManager.MODE_PHONE -> 2
+            else -> 0
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle("Interface Mode Override")
+            .setSingleChoiceItems(modes, currentIdx) { dialog, which ->
+                val selected = when (which) {
+                    1 -> DeviceModeManager.MODE_TV
+                    2 -> DeviceModeManager.MODE_PHONE
+                    else -> DeviceModeManager.MODE_AUTO
+                }
+                DeviceModeManager.setInterfaceMode(this, selected)
+                dialog.dismiss()
+                Toast.makeText(this, "Interface mode set to: ${modes[which]}", Toast.LENGTH_SHORT).show()
+
+                // Switch immediately
+                if (DeviceModeManager.isTv(this)) {
+                    startActivity(Intent(this, MainBrowseActivity::class.java))
+                    finish()
+                } else {
+                    recreate()
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showAccountDialog() {
+        lifecycleScope.launch(Dispatchers.IO) {
+            val account = apiClient.getAccountInfo(authRepository.token)
+            withContext(Dispatchers.Main) {
+                if (account != null) {
+                    val info = StringBuilder()
+                        .append("Username: ").append(account.username ?: "N/A").append("\n")
+                        .append("Status: ").append(account.status ?: "Active").append("\n")
+                        .append("Expires: ").append(account.expireDate ?: "Lifetime").append("\n")
+                        .append("Created: ").append(account.createdDate ?: "N/A")
+                        .toString()
+
+                    AlertDialog.Builder(this@PhoneHomeActivity)
+                        .setTitle("Account & Subscription Details")
+                        .setMessage(info)
+                        .setPositiveButton("OK", null)
+                        .show()
+                } else {
+                    Toast.makeText(this@PhoneHomeActivity, "Account details unavailable", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    private fun showCategoryDialog() {
+        lifecycleScope.launch(Dispatchers.IO) {
+            val tags = apiClient.getTags(authRepository.token)
+            withContext(Dispatchers.Main) {
+                if (tags.isNotEmpty()) {
+                    val tagNames = tags.map { it.name }.toTypedArray()
+                    AlertDialog.Builder(this@PhoneHomeActivity)
+                        .setTitle("Browse by Category")
+                        .setItems(tagNames) { _, which ->
+                            val chosenTag = tags[which]
+                            Toast.makeText(this@PhoneHomeActivity, "Selected: ${chosenTag.name}", Toast.LENGTH_SHORT).show()
+                        }
+                        .setNegativeButton("Close", null)
+                        .show()
+                } else {
+                    Toast.makeText(this@PhoneHomeActivity, "No categories returned from server", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    private fun showSupportDialog() {
+        lifecycleScope.launch(Dispatchers.IO) {
+            val support = apiClient.getSupportInfo()
+            withContext(Dispatchers.Main) {
+                val msg = support?.message ?: "24/7 Support Available"
+                AlertDialog.Builder(this@PhoneHomeActivity)
+                    .setTitle("Customer Support")
+                    .setMessage(msg)
+                    .setPositiveButton("OK", null)
+                    .show()
+            }
+        }
+    }
+
+    private fun showDiagnosticsDialog() {
+        val config = ProviderConfig.load(this)
+        val token = authRepository.token
+        val hasToken = token.isNotBlank()
+        val maskedToken = if (hasToken) "${token.take(4)}...${token.takeLast(4)} (${token.length} chars)" else "None"
+        val bufferPreset = com.frank.cleantvplayer.util.FallbackPreferences.getPlaybackBufferPreset(this)
+
+        val report = StringBuilder()
+            .append("DaoTV Diagnostics:\n\n")
+            .append("App Version: 1.8.0 (code 12)\n")
+            .append("Base URL: ").append(config.baseUrl).append("\n")
+            .append("Playback buffer: ").append(bufferPreset).append("\n")
+            .append("Session Token: ").append(maskedToken).append("\n")
+            .append("Device Mode: ").append(DeviceModeManager.getInterfaceMode(this)).append("\n")
+            .append("Is TV Mode: ").append(DeviceModeManager.isTv(this)).append("\n")
+            .append("Google Cast: ").append(com.frank.cleantvplayer.cast.CastManager.getDiagnosticsString()).append("\n")
+            .toString()
+
+        AlertDialog.Builder(this)
+            .setTitle("System Diagnostics")
+            .setMessage(report)
+            .setPositiveButton("OK", null)
+            .show()
+    }
+
+    private fun showServerSettingsDialog() {
+        val config = ProviderConfig.load(this)
+        val layout = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(48, 24, 48, 24)
+        }
+
+        val etBaseUrl = android.widget.EditText(this).apply {
+            hint = "Base API URL"
+            setText(config.baseUrl)
+        }
+        val etUserAgent = android.widget.EditText(this).apply {
+            hint = "User-Agent"
+            setText(config.userAgent)
+        }
+
+        layout.addView(etBaseUrl)
+        layout.addView(etUserAgent)
+
+        AlertDialog.Builder(this)
+            .setTitle("Provider Server Settings")
+            .setView(layout)
+            .setPositiveButton("Save") { _, _ ->
+                ProviderConfig.saveOverrides(this, etBaseUrl.text.toString().trim(), etUserAgent.text.toString().trim())
+                Toast.makeText(this, "Settings saved", Toast.LENGTH_SHORT).show()
+                loadAllData()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+}

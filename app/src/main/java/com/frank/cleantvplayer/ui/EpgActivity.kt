@@ -32,6 +32,12 @@ class EpgActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        val isTv = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK) == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
+        if (isTv) {
+            requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        }
+
         binding = ActivityEpgBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
@@ -51,21 +57,77 @@ class EpgActivity : FragmentActivity() {
             onRecordClick = { channel ->
                 val currentProgram = channel.programs.firstOrNull()
                 val startEpoch = currentProgram?.startEpochMs ?: System.currentTimeMillis()
-                val duration = if (currentProgram != null && currentProgram.endEpochMs > startEpoch) {
-                    currentProgram.endEpochMs - startEpoch
-                } else {
-                    3600000L
-                }
+                val progTitle = currentProgram?.title ?: channel.name
+                val remRepo = com.frank.cleantvplayer.data.ReminderRepository.getInstance(this)
+                val isRem = remRepo.isReminderSet(channel.id, startEpoch)
 
-                DvrScheduler.showScheduleDialog(
-                    this,
-                    channel.name + (currentProgram?.let { " - ${it.title}" } ?: ""),
-                    channel.streamUrl,
-                    channel.streamId,
-                    true,
-                    startEpoch,
-                    duration
+                val options = arrayOf(
+                    if (isRem) "Remove Reminder (⏰ Set)" else "Set Reminder (⏰ Remind Me)",
+                    "Watch with another channel (Split Screen)",
+                    "Schedule DVR Recording",
+                    "Schedule Series Recording"
                 )
+
+                android.app.AlertDialog.Builder(this)
+                    .setTitle(progTitle)
+                    .setItems(options) { _, which ->
+                        when (which) {
+                            0 -> {
+                                val remId = "${channel.id}_$startEpoch"
+                                if (isRem) {
+                                    remRepo.removeReminder(remId)
+                                    android.widget.Toast.makeText(this, "Reminder removed", android.widget.Toast.LENGTH_SHORT).show()
+                                } else {
+                                    remRepo.addReminder(
+                                        com.frank.cleantvplayer.data.ReminderItem(
+                                            id = remId,
+                                            channelId = channel.id,
+                                            channelName = channel.name,
+                                            programTitle = progTitle,
+                                            startEpochMs = startEpoch,
+                                            endEpochMs = currentProgram?.endEpochMs ?: (startEpoch + 3600000L)
+                                        )
+                                    )
+                                    android.widget.Toast.makeText(this, "Reminder set for $progTitle", android.widget.Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                            1 -> {
+                                val intent = Intent(this, PlaybackActivity::class.java).apply {
+                                    putExtra(PlaybackActivity.EXTRA_STREAM_URL, channel.streamUrl)
+                                    putExtra(PlaybackActivity.EXTRA_TITLE, channel.name)
+                                    putExtra(PlaybackActivity.EXTRA_STREAM_ID, channel.streamId)
+                                    putExtra(PlaybackActivity.EXTRA_IS_LIVE, true)
+                                    putExtra(PlaybackActivity.EXTRA_START_MULTIVIEW, true)
+                                }
+                                startActivity(intent)
+                            }
+                            2 -> {
+                                val duration = if (currentProgram != null && currentProgram.endEpochMs > startEpoch) {
+                                    currentProgram.endEpochMs - startEpoch
+                                } else {
+                                    3600000L
+                                }
+                                DvrScheduler.showScheduleDialog(
+                                    this,
+                                    channel.name + (currentProgram?.let { " - ${it.title}" } ?: ""),
+                                    channel.streamUrl,
+                                    channel.streamId,
+                                    true,
+                                    startEpoch,
+                                    duration
+                                )
+                            }
+                            3 -> {
+                                val seriesTimes = channel.programs
+                                    .filter { it.title.equals(progTitle, ignoreCase = true) }
+                                    .map { Pair(it.startEpochMs, (it.endEpochMs - it.startEpochMs).coerceAtLeast(1800000L)) }
+                                val count = DvrScheduler.scheduleSeries(this, progTitle, channel.streamUrl, channel.streamId, seriesTimes)
+                                android.widget.Toast.makeText(this, "Scheduled $count upcoming episode(s) for series: $progTitle", android.widget.Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .show()
             }
         )
 
@@ -73,6 +135,11 @@ class EpgActivity : FragmentActivity() {
         binding.rvEpgChannels.adapter = adapter
 
         loadChannels()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        com.frank.cleantvplayer.util.ReminderNotificationManager.checkAndShowDueReminders(this)
     }
 
     private fun loadChannels() {
