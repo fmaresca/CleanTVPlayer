@@ -4,6 +4,7 @@
     <string name="username_hint">Username / Email</string>
     <string name="password_hint">Password</string>
     <string name="sign_in">Sign In</string>
+    <string name="remember_me">Remember me</string>
     <string name="server_settings">Server Settings</string>
     <string name="search_prompt">Speak or type title to search...</string>
     <string name="recordings_title">DVR Recordings</string>

@@ -63,7 +63,7 @@
                 android:orientation="horizontal"
                 android:gravity="center_vertical"
                 android:background="@drawable/edittext_bg"
-                android:layout_marginBottom="24dp">
+                android:layout_marginBottom="12dp">
 
                 <EditText
                     android:id="@+id/etPassword"
@@ -91,6 +91,29 @@
                     android:contentDescription="Toggle password visibility"
                     android:focusable="true" />
             </LinearLayout>
+
+            <CheckBox
+                android:id="@+id/cbRememberMe"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="44dp"
+                android:text="@string/remember_me"
+                android:textColor="@color/text_white"
+                android:textSize="16sp"
+                android:buttonTint="@color/accent_gold"
+                android:checked="true"
+                android:focusable="true"
+                android:layout_marginBottom="12dp" />
+
+            <TextView
+                android:id="@+id/tvLoginError"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:textColor="#FF8A80"
+                android:textSize="14sp"
+                android:gravity="center"
+                android:layout_marginBottom="12dp"
+                android:visibility="gone" />
 
             <Button
                 android:id="@+id/btnSignIn"

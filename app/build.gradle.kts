@@ -11,8 +11,8 @@ android {
         applicationId = "com.frank.cleantvplayer"
         minSdk = 24
         targetSdk = 35
-        versionCode = 18
-        versionName = "1.14.0"
+        versionCode = 19
+        versionName = "1.15.0"
 
         resourceConfigurations += listOf("en", "th")
     }
@@ -95,6 +95,9 @@ dependencies {
 
     // Google Cast Framework (Phone Mode Only)
     implementation("com.google.android.gms:play-services-cast-framework:21.5.0")
+
+    // Encrypted Credential Storage (Remember Me)
+    implementation("androidx.security:security-crypto:1.1.0-alpha06")
 
     // Unit Testing
     testImplementation("junit:junit:4.13.2")

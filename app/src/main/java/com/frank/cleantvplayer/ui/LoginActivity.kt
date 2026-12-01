@@ -41,6 +41,20 @@ class LoginActivity : FragmentActivity() {
 
         authRepository = AuthRepository(this)
 
+        binding.cbRememberMe.isChecked = authRepository.isRememberMeEnabled()
+        authRepository.lastStorageError?.let { err ->
+            binding.tvLoginError.text = err
+            binding.tvLoginError.visibility = View.VISIBLE
+        }
+
+        val savedUser = authRepository.getSavedUsername()
+        val savedPass = authRepository.getSavedPassword()
+        if (!savedUser.isNullOrBlank() && !savedPass.isNullOrEmpty()) {
+            binding.etUsername.setText(savedUser)
+            binding.etPassword.setText(savedPass)
+            performLogin(savedUser, savedPass)
+        }
+
         binding.btnTogglePassword.setOnClickListener {
             isPasswordVisible = !isPasswordVisible
             val selection = binding.etPassword.selectionEnd
@@ -74,6 +88,7 @@ class LoginActivity : FragmentActivity() {
     }
 
     private fun performLogin(user: String, pass: String) {
+        binding.tvLoginError.visibility = View.GONE
         binding.progressBar.visibility = View.VISIBLE
         binding.btnSignIn.isEnabled = false
 
@@ -84,6 +99,20 @@ class LoginActivity : FragmentActivity() {
                 binding.btnSignIn.isEnabled = true
 
                 if (response.error == 0) {
+                    if (binding.cbRememberMe.isChecked) {
+                        val saved = authRepository.saveCredentials(user, pass)
+                        if (!saved) {
+                            Toast.makeText(
+                                this@LoginActivity,
+                                authRepository.lastStorageError ?: "Could not save credentials securely",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    } else {
+                        authRepository.setRememberMeEnabled(false)
+                        authRepository.clearSavedCredentials(resetRememberDefault = false)
+                    }
+
                     Toast.makeText(this@LoginActivity, "Login successful", Toast.LENGTH_SHORT).show()
                     val isTv = DeviceModeManager.isTv(this@LoginActivity)
                     if (isTv) {
@@ -95,12 +124,17 @@ class LoginActivity : FragmentActivity() {
                     finish()
                 } else {
                     val msg = response.message ?: "Authentication failed (code: ${response.error})"
+                    binding.tvLoginError.text = "Login failed: $msg"
+                    binding.tvLoginError.visibility = View.VISIBLE
                     Toast.makeText(this@LoginActivity, "Login failed: $msg", Toast.LENGTH_LONG).show()
                 }
             } catch (e: Exception) {
                 binding.progressBar.visibility = View.GONE
                 binding.btnSignIn.isEnabled = true
-                Toast.makeText(this@LoginActivity, "Error: ${e.message}", Toast.LENGTH_LONG).show()
+                val errMsg = "Error: ${e.message}"
+                binding.tvLoginError.text = errMsg
+                binding.tvLoginError.visibility = View.VISIBLE
+                Toast.makeText(this@LoginActivity, errMsg, Toast.LENGTH_LONG).show()
             }
         }
     }
