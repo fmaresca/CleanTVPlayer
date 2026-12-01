@@ -146,7 +146,10 @@ class CardPresenter(
                     }
                     else -> ""
                 }
-                cardView.contentText = "$statusPrefix$dateStr • $sizeStr"
+                val sourcePrefix = if (item.source == "DOWNLOADED") {
+                    "Downloaded${item.quality?.let { " ($it)" } ?: ""} • "
+                } else ""
+                cardView.contentText = "$sourcePrefix$statusPrefix$dateStr • $sizeStr"
             }
             is PlaybackPosition -> {
                 cardView.titleText = item.title
@@ -172,6 +175,21 @@ class CardPresenter(
                         .placeholder(R.color.card_background)
                         .error(R.color.card_background)
                         .into(cardView.mainImageView)
+                }
+            }
+            is com.frank.cleantvplayer.data.LiveSearchResult -> {
+                cardView.titleText = item.name
+                cardView.contentText = if (item.isImported) "LIVE • IMPORTED (${item.category})" else "LIVE • ${item.category}"
+                val logoUrl = item.channel?.logoUrl ?: item.importedChannel?.logoUrl
+                if (!logoUrl.isNullOrBlank()) {
+                    Glide.with(context)
+                        .load(toGlideModel(context, logoUrl))
+                        .fitCenter()
+                        .placeholder(R.color.card_background)
+                        .error(R.color.card_background)
+                        .into(cardView.mainImageView)
+                } else {
+                    cardView.mainImageView.setImageDrawable(null)
                 }
             }
             is RetryActionItem -> {

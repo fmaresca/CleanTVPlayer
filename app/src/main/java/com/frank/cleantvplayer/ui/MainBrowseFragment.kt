@@ -199,10 +199,13 @@ class MainBrowseFragment : BrowseSupportFragment() {
                 val categories = apiClient.getHome(token)
                 withContext(Dispatchers.Main) {
                     if (categories.isNotEmpty()) {
-                        categories.forEachIndexed { index, category ->
-                            val rowAdapter = ArrayObjectAdapter(cardPresenter)
-                            category.items.forEach { rowAdapter.add(it) }
-                            rowsAdapter.add(ListRow(HeaderItem((index + 100).toLong(), category.title), rowAdapter))
+                        val ordered = com.frank.cleantvplayer.data.PortalMirrorHelper.orderPortalCategories(categories)
+                        ordered.forEachIndexed { index, category ->
+                            if (category.items.isNotEmpty()) {
+                                val rowAdapter = ArrayObjectAdapter(cardPresenter)
+                                category.items.forEach { rowAdapter.add(it) }
+                                rowsAdapter.add(ListRow(HeaderItem((index + 100).toLong(), category.title), rowAdapter))
+                            }
                         }
                     } else {
                         val emptyAdapter = ArrayObjectAdapter(cardPresenter)
@@ -261,6 +264,7 @@ class MainBrowseFragment : BrowseSupportFragment() {
             // 4. Live Channels - Isolated per-call try/catch
             try {
                 val rawChannels = apiClient.getLiveChannels(token)
+                com.frank.cleantvplayer.data.GlobalSearchHelper.updateCachedProviderChannels(rawChannels)
                 val chanPrefs = com.frank.cleantvplayer.data.ChannelPreferencesRepository.getInstance(requireContext())
                 val favRepo = com.frank.cleantvplayer.data.FavoritesRepository.getInstance(requireContext())
                 val channels = chanPrefs.filterAndSort(rawChannels, favRepo)

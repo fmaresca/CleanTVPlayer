@@ -13,6 +13,7 @@ import com.google.gson.Gson
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 class RetentionWorker(
@@ -31,9 +32,17 @@ class RetentionWorker(
 
     companion object {
         const val WORK_NAME = "retention_cleanup_worker"
-        const val WATCHED_RETENTION_MS = 604800000L // 7 days (7 * 24 * 60 * 60 * 1000)
-        const val UNWATCHED_RETENTION_MS = 2592000000L // 30 days (30 * 24 * 60 * 60 * 1000)
-        const val SUBTITLES_RETENTION_MS = 604800000L // 7 days
+        const val RETENTION_MS = 604800000L // 7 days (7 * 24 * 60 * 60 * 1000), no exceptions
+
+        private val activeFilePaths = ConcurrentHashMap.newKeySet<String>()
+
+        fun markTransferActive(filePath: String) {
+            activeFilePaths.add(filePath)
+        }
+
+        fun markTransferInactive(filePath: String) {
+            activeFilePaths.remove(filePath)
+        }
 
         fun schedule(context: Context) {
             val constraints = Constraints.Builder()
@@ -51,23 +60,23 @@ class RetentionWorker(
             )
         }
 
-        fun purgeExpiredFiles(context: Context) {
-            val now = System.currentTimeMillis()
+        fun purgeExpiredFiles(context: Context, nowMs: Long = System.currentTimeMillis()) {
             val positionRepo = PlaybackPositionRepository.getInstance(context)
             val gson = Gson()
 
-            // 1. DVR Folder: Watched recordings purged after 7 days; unwatched after 30 days
+            // 1. DVR Folder: 7-day retention for ALL files (watched, unwatched, recorded, downloaded)
             val dvrDir = context.getExternalFilesDir("DVR")
             if (dvrDir != null && dvrDir.exists()) {
                 val files = dvrDir.listFiles() ?: emptyArray()
 
-                // Map media files to their metadata record if available
                 val metaMap = mutableMapOf<String, DvrRecording>()
                 files.filter { it.extension.equals("json", ignoreCase = true) }.forEach { jsonFile ->
                     try {
                         val record = gson.fromJson(jsonFile.readText(), DvrRecording::class.java)
-                        metaMap[record.filePath] = record
-                    } catch (e: Exception) {
+                        if (record != null) {
+                            metaMap[record.filePath] = record
+                        }
+                    } catch (_: Exception) {
                         // ignore malformed JSON
                     }
                 }
@@ -77,39 +86,42 @@ class RetentionWorker(
                 }
 
                 for (mediaFile in mediaFiles) {
+                    if (activeFilePaths.contains(mediaFile.absolutePath)) continue
+
                     val record = metaMap[mediaFile.absolutePath]
                     val recordId = record?.id ?: mediaFile.nameWithoutExtension
-                    val isWatched = positionRepo.isWatched(recordId)
-                    val maxAge = if (isWatched) WATCHED_RETENTION_MS else UNWATCHED_RETENTION_MS
-                    val age = now - mediaFile.lastModified()
+                    val age = nowMs - mediaFile.lastModified()
 
-                    if (age > maxAge) {
+                    if (age > RETENTION_MS) {
                         mediaFile.delete()
                         record?.metaFilePath?.let { File(it).delete() }
+                        record?.subtitlePath?.let { File(it).delete() }
                         positionRepo.clearPosition(recordId)
                     }
                 }
 
-                // Cleanup orphaned JSON files whose media no longer exists
-                val activeMediaNames = dvrDir.listFiles()
-                    ?.filter { it.extension.equals("mp4", ignoreCase = true) || it.extension.equals("ts", ignoreCase = true) }
-                    ?.map { it.nameWithoutExtension }
-                    ?.toSet() ?: emptySet()
+                // Cleanup orphaned JSON files ONLY when their media file does NOT exist
+                val freshFiles = dvrDir.listFiles() ?: emptyArray()
+                val activeMediaNames = freshFiles
+                    .filter { it.extension.equals("mp4", ignoreCase = true) || it.extension.equals("ts", ignoreCase = true) }
+                    .map { it.nameWithoutExtension }
+                    .toSet()
 
-                files.filter { it.extension.equals("json", ignoreCase = true) }.forEach { jsonFile ->
+                freshFiles.filter { it.extension.equals("json", ignoreCase = true) }.forEach { jsonFile ->
                     if (!activeMediaNames.contains(jsonFile.nameWithoutExtension)) {
                         jsonFile.delete()
                     }
                 }
             }
 
-            // 2. Subtitles folder: Purge after 7 days
+            // 2. Subtitles folder: 7-day retention for every file
             val subDir = context.getExternalFilesDir("Subtitles")
             if (subDir != null && subDir.exists()) {
                 val files = subDir.listFiles() ?: emptyArray()
                 for (file in files) {
-                    val age = now - file.lastModified()
-                    if (age > SUBTITLES_RETENTION_MS) {
+                    if (activeFilePaths.contains(file.absolutePath)) continue
+                    val age = nowMs - file.lastModified()
+                    if (age > RETENTION_MS) {
                         file.delete()
                     }
                 }

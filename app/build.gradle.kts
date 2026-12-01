@@ -11,8 +11,8 @@ android {
         applicationId = "com.frank.cleantvplayer"
         minSdk = 24
         targetSdk = 35
-        versionCode = 16
-        versionName = "1.12.0"
+        versionCode = 18
+        versionName = "1.14.0"
 
         resourceConfigurations += listOf("en", "th")
     }

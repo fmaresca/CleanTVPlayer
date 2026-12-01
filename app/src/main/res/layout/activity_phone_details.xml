@@ -40,6 +40,19 @@
                 android:tint="@color/text_white"
                 android:contentDescription="Back" />
 
+            <!-- Search Button -->
+            <ImageButton
+                android:id="@+id/btnSearchDetails"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:layout_gravity="top|end"
+                android:layout_marginTop="12dp"
+                android:layout_marginEnd="64dp"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:src="@android:drawable/ic_menu_search"
+                android:tint="@color/text_white"
+                android:contentDescription="Search" />
+
             <!-- Cast Button -->
             <androidx.mediarouter.app.MediaRouteButton
                 android:id="@+id/mediaRouteButton"
@@ -153,6 +166,17 @@
                 android:layout_height="48dp"
                 android:layout_marginStart="8dp"
                 android:text="DVR Record"
+                android:textSize="14sp"
+                android:textColor="@color/text_white"
+                android:backgroundTint="@color/card_background"
+                android:visibility="gone" />
+
+            <Button
+                android:id="@+id/btnDownload"
+                android:layout_width="wrap_content"
+                android:layout_height="48dp"
+                android:layout_marginStart="8dp"
+                android:text="⬇ Download"
                 android:textSize="14sp"
                 android:textColor="@color/text_white"
                 android:backgroundTint="@color/card_background"

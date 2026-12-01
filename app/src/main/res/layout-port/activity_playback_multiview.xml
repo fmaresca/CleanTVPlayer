@@ -71,6 +71,24 @@
                     android:textStyle="bold" />
             </LinearLayout>
 
+            <!-- Conditional CC Toggle (Pane 1) -->
+            <Button
+                android:id="@+id/btnCcPane1"
+                android:layout_width="wrap_content"
+                android:layout_height="30dp"
+                android:layout_gravity="top|end"
+                android:layout_margin="12dp"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:text="CC: Off"
+                android:textSize="11sp"
+                android:textStyle="bold"
+                android:textColor="@color/text_white"
+                android:backgroundTint="#CC051F52"
+                android:visibility="gone" />
+
             <!-- Muted Speaker Badge -->
             <TextView
                 android:id="@+id/badgeMuted1"
@@ -150,6 +168,24 @@
                     android:textSize="13sp"
                     android:textStyle="bold" />
             </LinearLayout>
+
+            <!-- Conditional CC Toggle (Pane 2) -->
+            <Button
+                android:id="@+id/btnCcPane2"
+                android:layout_width="wrap_content"
+                android:layout_height="30dp"
+                android:layout_gravity="top|end"
+                android:layout_margin="12dp"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:text="CC: Off"
+                android:textSize="11sp"
+                android:textStyle="bold"
+                android:textColor="@color/text_white"
+                android:backgroundTint="#CC051F52"
+                android:visibility="gone" />
 
             <!-- Muted Speaker Badge -->
             <TextView

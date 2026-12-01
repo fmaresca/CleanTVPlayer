@@ -65,6 +65,9 @@ class PhoneDetailsActivity : FragmentActivity() {
         positionRepo = PlaybackPositionRepository.getInstance(this)
 
         binding.btnBack.setOnClickListener { finish() }
+        binding.btnSearchDetails.setOnClickListener {
+            startActivity(Intent(this, PhoneSearchActivity::class.java))
+        }
 
         try {
             com.google.android.gms.cast.framework.CastButtonFactory.setUpMediaRouteButton(
@@ -171,16 +174,40 @@ class PhoneDetailsActivity : FragmentActivity() {
 
         // Series Seasons & Episodes vs Movie Details
         if (item.isSeries) {
+            binding.btnDownload.visibility = View.GONE
             binding.layoutSeriesSeasons.visibility = View.VISIBLE
-            episodeAdapter = PhoneEpisodeAdapter { episode ->
-                launchEpisodePlayback(episode.season, episode.episodeNumber, episode.displayTitle)
-            }
+            episodeAdapter = PhoneEpisodeAdapter(
+                onDownloadClick = { episode ->
+                    startVodDownload(
+                        title = "${item.title} - S${episode.season}E${episode.episodeNumber}",
+                        streamId = item.streamId ?: -1,
+                        mediaType = "SERIES",
+                        season = episode.season,
+                        episode = episode.episodeNumber,
+                        fallbackUrl = episode.hd ?: episode.sd ?: episode.uhd
+                    )
+                },
+                onEpisodeClick = { episode ->
+                    launchEpisodePlayback(episode.season, episode.episodeNumber, episode.displayTitle)
+                }
+            )
             binding.rvEpisodes.layoutManager = LinearLayoutManager(this)
             binding.rvEpisodes.adapter = episodeAdapter
             loadSeriesData(item.streamId ?: 0)
         } else {
             binding.layoutSeriesSeasons.visibility = View.GONE
             if (!item.isLive) {
+                binding.btnDownload.visibility = View.VISIBLE
+                binding.btnDownload.setOnClickListener {
+                    startVodDownload(
+                        title = item.title,
+                        streamId = item.streamId ?: -1,
+                        mediaType = "MOVIE",
+                        season = 1,
+                        episode = 1,
+                        fallbackUrl = item.streamUrl
+                    )
+                }
                 val movieId = item.streamId ?: 0
                 if (movieId > 0) {
                     lifecycleScope.launch(Dispatchers.IO) {
@@ -282,6 +309,7 @@ class PhoneDetailsActivity : FragmentActivity() {
         val navyColor = ContextCompat.getColor(this, R.color.primary_dark)
         val whiteColor = ContextCompat.getColor(this, R.color.text_white)
 
+        val defaultIdx = seasonsList.lastIndex.coerceAtLeast(0)
         seasonsList.forEachIndexed { index, season ->
             val button = Button(this).apply {
                 text = "Season ${season.seasonNumber}"
@@ -296,7 +324,7 @@ class PhoneDetailsActivity : FragmentActivity() {
                 params.setMargins(0, 0, 16, 0)
                 layoutParams = params
 
-                if (index == 0) {
+                if (index == defaultIdx) {
                     backgroundTintList = ColorStateList.valueOf(goldColor)
                     setTextColor(navyColor)
                     episodeAdapter.updateEpisodes(season.episodes)
@@ -366,5 +394,31 @@ class PhoneDetailsActivity : FragmentActivity() {
         } catch (e: Exception) {
             Toast.makeText(this, "No external video player installed", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    private fun startVodDownload(
+        title: String,
+        streamId: Int,
+        mediaType: String,
+        season: Int,
+        episode: Int,
+        fallbackUrl: String?
+    ) {
+        if (streamId <= 0 && fallbackUrl.isNullOrBlank()) {
+            Toast.makeText(this, "No downloadable stream available", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val intent = Intent(this, com.frank.cleantvplayer.dvr.DvrRecorderService::class.java).apply {
+            action = com.frank.cleantvplayer.dvr.DvrRecorderService.ACTION_START_DOWNLOAD
+            putExtra(com.frank.cleantvplayer.dvr.DvrRecorderService.EXTRA_TITLE, title)
+            putExtra(com.frank.cleantvplayer.dvr.DvrRecorderService.EXTRA_STREAM_URL, fallbackUrl)
+            putExtra(com.frank.cleantvplayer.dvr.DvrRecorderService.EXTRA_STREAM_ID, streamId)
+            putExtra(com.frank.cleantvplayer.dvr.DvrRecorderService.EXTRA_MEDIA_TYPE, mediaType)
+            putExtra(com.frank.cleantvplayer.dvr.DvrRecorderService.EXTRA_SEASON, season)
+            putExtra(com.frank.cleantvplayer.dvr.DvrRecorderService.EXTRA_EPISODE, episode)
+            putExtra(com.frank.cleantvplayer.dvr.DvrRecorderService.EXTRA_TOKEN, authRepository.token)
+        }
+        androidx.core.content.ContextCompat.startForegroundService(this, intent)
+        Toast.makeText(this, "Download started: $title", Toast.LENGTH_SHORT).show()
     }
 }

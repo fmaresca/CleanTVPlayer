@@ -14,6 +14,7 @@ import com.frank.cleantvplayer.databinding.ItemPhoneEpisodeBinding
 
 class PhoneEpisodeAdapter(
     private val episodes: MutableList<EpisodeDetail> = mutableListOf(),
+    private val onDownloadClick: ((EpisodeDetail) -> Unit)? = null,
     private val onEpisodeClick: (EpisodeDetail) -> Unit
 ) : RecyclerView.Adapter<PhoneEpisodeAdapter.ViewHolder>() {
 
@@ -55,6 +56,11 @@ class PhoneEpisodeAdapter(
 
         holder.itemView.setOnClickListener {
             onEpisodeClick(episode)
+        }
+
+        holder.binding.btnDownloadEpisode.visibility = if (onDownloadClick != null) View.VISIBLE else View.GONE
+        holder.binding.btnDownloadEpisode.setOnClickListener {
+            onDownloadClick?.invoke(episode)
         }
     }
 

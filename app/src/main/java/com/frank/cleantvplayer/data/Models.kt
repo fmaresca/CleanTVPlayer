@@ -122,7 +122,10 @@ data class DvrRecording(
     @SerializedName("timestamp") val timestamp: Long,
     @SerializedName("durationMs") val durationMs: Long,
     @SerializedName("isLive") val isLive: Boolean = false,
-    @SerializedName("metaFilePath") val metaFilePath: String? = null
+    @SerializedName("metaFilePath") val metaFilePath: String? = null,
+    @SerializedName("source") val source: String = "RECORDED",
+    @SerializedName("quality") val quality: String? = null,
+    @SerializedName("subtitlePath") val subtitlePath: String? = null
 ) : Serializable
 
 data class StreamLinksResponse(

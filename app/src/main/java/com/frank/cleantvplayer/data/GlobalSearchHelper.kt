@@ -1,0 +1,104 @@
+package com.frank.cleantvplayer.data
+
+import android.content.Context
+
+data class LiveSearchResult(
+    val name: String,
+    val category: String,
+    val isImported: Boolean,
+    val channel: Channel? = null,
+    val importedChannel: ImportedChannel? = null
+)
+
+data class MergedSearchResults(
+    val movies: List<MediaItem>,
+    val series: List<MediaItem>,
+    val liveChannels: List<LiveSearchResult>
+) {
+    val isEmpty: Boolean
+        get() = movies.isEmpty() && series.isEmpty() && liveChannels.isEmpty()
+}
+
+object GlobalSearchHelper {
+    @Volatile
+    private var cachedProviderChannels: List<Channel>? = null
+
+    fun updateCachedProviderChannels(channels: List<Channel>) {
+        if (channels.isNotEmpty()) {
+            cachedProviderChannels = channels
+        }
+    }
+
+    fun search(context: Context, query: String, token: String): MergedSearchResults {
+        val trimmed = query.trim()
+        if (trimmed.isBlank()) {
+            return MergedSearchResults(emptyList(), emptyList(), emptyList())
+        }
+
+        val apiClient = MediaApiClient.getInstance(context)
+
+        // 1. Provider VOD search (movies & series)
+        val vodResults = apiClient.search(trimmed, token)
+        val movies = sortExactFirst(
+            vodResults.filter { !it.isSeries && !it.isLive },
+            trimmed
+        ) { it.title }
+        val series = sortExactFirst(
+            vodResults.filter { it.isSeries },
+            trimmed
+        ) { it.title }
+
+        // 2. Client-side live channel search (provider live list + imported M3U)
+        val providerChannels = cachedProviderChannels ?: run {
+            val fetched = apiClient.getLiveChannels(token)
+            if (fetched.isNotEmpty()) {
+                cachedProviderChannels = fetched
+            }
+            fetched
+        }
+        val importedChannels = ImportedChannelRepository.getInstance(context).getChannels()
+
+        val liveMatches = mutableListOf<LiveSearchResult>()
+        providerChannels.forEach { ch ->
+            if (ch.name.contains(trimmed, ignoreCase = true)) {
+                liveMatches.add(
+                    LiveSearchResult(
+                        name = ch.name,
+                        category = ch.streamType?.takeIf { it.isNotBlank() } ?: "Live TV",
+                        isImported = false,
+                        channel = ch
+                    )
+                )
+            }
+        }
+        importedChannels.forEach { imp ->
+            if (imp.name.contains(trimmed, ignoreCase = true)) {
+                liveMatches.add(
+                    LiveSearchResult(
+                        name = imp.name,
+                        category = imp.groupTitle.ifBlank { "Imported M3U" },
+                        isImported = true,
+                        importedChannel = imp
+                    )
+                )
+            }
+        }
+
+        val sortedLive = sortExactFirst(liveMatches, trimmed) { it.name }
+        return MergedSearchResults(movies, series, sortedLive)
+    }
+
+    fun <T> sortExactFirst(items: List<T>, query: String, nameSelector: (T) -> String): List<T> {
+        if (items.size <= 1) return items
+        val exact = mutableListOf<T>()
+        val rest = mutableListOf<T>()
+        for (item in items) {
+            if (nameSelector(item).trim().equals(query, ignoreCase = true)) {
+                exact.add(item)
+            } else {
+                rest.add(item)
+            }
+        }
+        return exact + rest
+    }
+}

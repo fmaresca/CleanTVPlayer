@@ -448,6 +448,17 @@ class PlaybackActivity : FragmentActivity() {
                     }
                 }
 
+                override fun onTracksChanged(tracks: Tracks) {
+                    if (isLive) {
+                        val hasCc = hasTextTrack(player)
+                        binding.btnSubtitles.visibility = if (hasCc) View.VISIBLE else View.GONE
+                        if (isMultiView) {
+                            multiViewBinding?.btnCcPane1?.visibility = if (hasCc) View.VISIBLE else View.GONE
+                            updateMultiViewCcLabel(multiViewBinding?.btnCcPane1, player)
+                        }
+                    }
+                }
+
                 override fun onPlayerError(error: PlaybackException) {
                     handlePlayerErrorWithReconnect(error)
                 }
@@ -675,15 +686,18 @@ class PlaybackActivity : FragmentActivity() {
         val sizes = arrayOf(SubtitleStylePreferences.SIZE_SMALL, SubtitleStylePreferences.SIZE_MEDIUM, SubtitleStylePreferences.SIZE_LARGE)
         val colors = arrayOf(SubtitleStylePreferences.COLOR_WHITE, SubtitleStylePreferences.COLOR_YELLOW, SubtitleStylePreferences.COLOR_CYAN)
         val bgs = arrayOf(SubtitleStylePreferences.BG_TRANSLUCENT, SubtitleStylePreferences.BG_SOLID_BLACK, SubtitleStylePreferences.BG_NONE)
+        val positions = arrayOf(SubtitleStylePreferences.POS_TOP_CENTER, SubtitleStylePreferences.POS_BOTTOM)
 
         val currentSize = SubtitleStylePreferences.getSize(this)
         val currentColor = SubtitleStylePreferences.getColor(this)
         val currentBg = SubtitleStylePreferences.getBackground(this)
+        val currentPos = SubtitleStylePreferences.getPosition(this)
 
         val options = arrayOf(
             "Size: $currentSize",
             "Color: $currentColor",
-            "Background: $currentBg"
+            "Background: $currentBg",
+            "Position: $currentPos"
         )
 
         AlertDialog.Builder(this)
@@ -714,15 +728,100 @@ class PlaybackActivity : FragmentActivity() {
                                 applyCurrentSubtitleStyle()
                             }.show()
                     }
+                    3 -> {
+                        AlertDialog.Builder(this)
+                            .setTitle("Subtitle Position")
+                            .setItems(positions) { _, pIdx ->
+                                SubtitleStylePreferences.setPosition(this, positions[pIdx])
+                                applyCurrentSubtitleStyle()
+                            }.show()
+                    }
                 }
             }
             .setPositiveButton("Done", null)
             .show()
     }
 
+    private fun applyStyleToSubtitleView(subView: androidx.media3.ui.SubtitleView?) {
+        subView ?: return
+        subView.setApplyEmbeddedStyles(false)
+        subView.setFractionalTextSize(SubtitleStylePreferences.getFractionalTextSize(this))
+        subView.setStyle(SubtitleStylePreferences.getCaptionStyle(this))
+        subView.setBottomPaddingFraction(SubtitleStylePreferences.getBottomPaddingFraction(this))
+    }
+
     private fun applyCurrentSubtitleStyle() {
-        binding.playerView.subtitleView?.setFractionalTextSize(SubtitleStylePreferences.getFractionalTextSize(this))
-        binding.playerView.subtitleView?.setStyle(SubtitleStylePreferences.getCaptionStyle(this))
+        applyStyleToSubtitleView(binding.playerView.subtitleView)
+        applyStyleToSubtitleView(multiViewBinding?.playerView1?.subtitleView)
+        applyStyleToSubtitleView(multiViewBinding?.playerView2?.subtitleView)
+    }
+
+    private fun hasTextTrack(exo: ExoPlayer?): Boolean {
+        val groups = exo?.currentTracks?.groups ?: return false
+        for (group in groups) {
+            if (group.type == androidx.media3.common.C.TRACK_TYPE_TEXT) {
+                for (i in 0 until group.length) {
+                    if (group.isTrackSupported(i)) return true
+                }
+            }
+        }
+        return false
+    }
+
+    private fun isTextTrackEnabled(exo: ExoPlayer?): Boolean {
+        val groups = exo?.currentTracks?.groups ?: return false
+        if (exo.trackSelectionParameters.disabledTrackTypes.contains(androidx.media3.common.C.TRACK_TYPE_TEXT)) {
+            return false
+        }
+        for (group in groups) {
+            if (group.type == androidx.media3.common.C.TRACK_TYPE_TEXT) {
+                for (i in 0 until group.length) {
+                    if (group.isTrackSelected(i)) return true
+                }
+            }
+        }
+        return false
+    }
+
+    private fun setLiveCcEnabled(exo: ExoPlayer?, enabled: Boolean) {
+        exo ?: return
+        if (!enabled) {
+            exo.trackSelectionParameters = exo.trackSelectionParameters
+                .buildUpon()
+                .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, true)
+                .clearOverridesOfType(androidx.media3.common.C.TRACK_TYPE_TEXT)
+                .build()
+        } else {
+            val builder = exo.trackSelectionParameters
+                .buildUpon()
+                .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, false)
+            var firstGroup: androidx.media3.common.Tracks.Group? = null
+            var firstIdx = -1
+            for (group in exo.currentTracks.groups) {
+                if (group.type == androidx.media3.common.C.TRACK_TYPE_TEXT) {
+                    for (i in 0 until group.length) {
+                        if (group.isTrackSupported(i)) {
+                            firstGroup = group
+                            firstIdx = i
+                            break
+                        }
+                    }
+                }
+                if (firstGroup != null) break
+            }
+            if (firstGroup != null && firstIdx >= 0) {
+                builder.setOverrideForType(
+                    androidx.media3.common.TrackSelectionOverride(firstGroup.mediaTrackGroup, firstIdx)
+                )
+            }
+            exo.trackSelectionParameters = builder.build()
+            applyCurrentSubtitleStyle()
+        }
+    }
+
+    private fun updateMultiViewCcLabel(btn: android.widget.Button?, exo: ExoPlayer?) {
+        btn ?: return
+        btn.text = if (isTextTrackEnabled(exo)) "CC: On" else "CC: Off"
     }
 
     private fun handleEpisodeEnded() {
@@ -847,8 +946,30 @@ class PlaybackActivity : FragmentActivity() {
     }
 
     private fun setupSubtitleButton() {
+        if (isLive) {
+            binding.btnSubtitles.visibility = if (hasTextTrack(player)) View.VISIBLE else View.GONE
+        }
         binding.btnSubtitles.setOnClickListener {
             val p = player
+            if (isLive) {
+                val ccOn = isTextTrackEnabled(p)
+                val liveOptions = arrayOf(
+                    if (!ccOn) "✓ Off" else "  Off",
+                    if (ccOn) "✓ CC" else "  CC",
+                    "Subtitle Appearance & Style..."
+                )
+                AlertDialog.Builder(this)
+                    .setTitle("Closed Captions")
+                    .setItems(liveOptions) { _, which ->
+                        when (which) {
+                            0 -> setLiveCcEnabled(player, false)
+                            1 -> setLiveCcEnabled(player, true)
+                            2 -> showSubtitleStyleDialog()
+                        }
+                    }
+                    .show()
+                return@setOnClickListener
+            }
             val embeddedTracks = mutableListOf<Pair<androidx.media3.common.Tracks.Group, Int>>()
             p?.currentTracks?.groups?.forEach { group ->
                 if (group.type == androidx.media3.common.C.TRACK_TYPE_TEXT) {
@@ -1146,7 +1267,37 @@ class PlaybackActivity : FragmentActivity() {
                 .setLiveConfiguration(liveConfig)
                 .build()
         } else {
-            MediaItem.fromUri(mediaUri)
+            val localPath = if (url.startsWith("/") || url.startsWith("file://")) url.removePrefix("file://") else null
+            val offlineSubPath = if (localPath != null) {
+                com.frank.cleantvplayer.dvr.DvrManager.getRecordings(this)
+                    .firstOrNull { it.filePath == localPath }?.subtitlePath
+                    ?.takeIf { File(it).exists() }
+            } else null
+
+            if (offlineSubPath != null) {
+                val mime = if (offlineSubPath.endsWith(".vtt", true)) {
+                    androidx.media3.common.MimeTypes.TEXT_VTT
+                } else {
+                    androidx.media3.common.MimeTypes.APPLICATION_SUBRIP
+                }
+                val subConfig = MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(File(offlineSubPath)))
+                    .setMimeType(mime)
+                    .setLanguage("und")
+                    .setLabel("Downloaded Subtitles")
+                    .setSelectionFlags(androidx.media3.common.C.SELECTION_FLAG_DEFAULT)
+                    .build()
+                MediaItem.Builder()
+                    .setUri(mediaUri)
+                    .setSubtitleConfigurations(listOf(subConfig))
+                    .build()
+            } else {
+                MediaItem.fromUri(mediaUri)
+            }
+        }
+        if (isLive) {
+            binding.btnSubtitles.visibility = View.GONE
+            multiViewBinding?.btnCcPane1?.visibility = View.GONE
+            setLiveCcEnabled(currentExo, false)
         }
         currentExo.setMediaItem(mediaItem)
         currentExo.prepare()
@@ -1346,7 +1497,14 @@ class PlaybackActivity : FragmentActivity() {
                         val mv = multiViewBinding ?: return
                         mv.bufferingOverlay2.visibility = if (state == Player.STATE_BUFFERING) View.VISIBLE else View.GONE
                     }
-                    override fun onPlayerError(error: PlaybackException) {
+                    override fun onTracksChanged(tracks: Tracks) {
+                        val mv = multiViewBinding ?: return
+                        val hasCc = hasTextTrack(player2)
+                        mv.btnCcPane2.visibility = if (hasCc) View.VISIBLE else View.GONE
+                        updateMultiViewCcLabel(mv.btnCcPane2, player2)
+                    }
+
+                override fun onPlayerError(error: PlaybackException) {
                         Log.e("PlaybackActivity", "Player 2 Error: ${error.message}", error)
                         if (!activeStreamUrl2.isNullOrBlank()) {
                             binding.root.postDelayed({
@@ -1420,6 +1578,23 @@ class PlaybackActivity : FragmentActivity() {
         mv.btnExitMultiView.setOnClickListener { exitMultiView() }
         mv.btnSleepMultiView.setOnClickListener { binding.btnSleep.performClick() }
 
+        mv.btnCcPane1.visibility = if (hasTextTrack(player)) View.VISIBLE else View.GONE
+        updateMultiViewCcLabel(mv.btnCcPane1, player)
+        mv.btnCcPane1.setOnClickListener {
+            val enable = !isTextTrackEnabled(player)
+            setLiveCcEnabled(player, enable)
+            updateMultiViewCcLabel(mv.btnCcPane1, player)
+        }
+
+        mv.btnCcPane2.visibility = if (hasTextTrack(player2)) View.VISIBLE else View.GONE
+        updateMultiViewCcLabel(mv.btnCcPane2, player2)
+        mv.btnCcPane2.setOnClickListener {
+            val enable = !isTextTrackEnabled(player2)
+            setLiveCcEnabled(player2, enable)
+            updateMultiViewCcLabel(mv.btnCcPane2, player2)
+        }
+        applyCurrentSubtitleStyle()
+
         // Start playing second stream
         if (!activeStreamUrl2.isNullOrBlank()) {
             playMedia2(activeStreamUrl2!!)
@@ -1441,6 +1616,8 @@ class PlaybackActivity : FragmentActivity() {
             Uri.parse(url)
         }
         val mediaItem = MediaItem.fromUri(mediaUri)
+        multiViewBinding?.btnCcPane2?.visibility = View.GONE
+        setLiveCcEnabled(p2, false)
         p2.setMediaItem(mediaItem)
         p2.prepare()
         p2.play()

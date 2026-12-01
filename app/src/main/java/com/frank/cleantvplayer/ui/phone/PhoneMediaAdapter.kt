@@ -34,37 +34,28 @@ class PhoneMediaAdapter(
         val heightPx = ((if (isWide) 105 else 175) * density).toInt()
 
         val rootLp = holder.binding.root.layoutParams
-        if (rootLp != null && rootLp.width != widthPx) {
+        if (rootLp != null && (rootLp.width != widthPx || rootLp.height != heightPx)) {
             rootLp.width = widthPx
+            rootLp.height = heightPx
             holder.binding.root.layoutParams = rootLp
         }
 
-        val frameLp = holder.binding.ivPoster.parent as? ViewGroup
-        val frameContainerLp = frameLp?.layoutParams
-        if (frameContainerLp != null && (frameContainerLp.width != widthPx || frameContainerLp.height != heightPx)) {
-            frameContainerLp.width = widthPx
-            frameContainerLp.height = heightPx
-            frameLp.layoutParams = frameContainerLp
+        // Title overlaid in white at top of poster
+        holder.binding.tvCardTitle.text = item.title
+
+        // Blue episode strip at bottom (e.g. S13E8)
+        if (item.episodeNumber != null) {
+            val sNum = item.seasonNumber ?: 1
+            holder.binding.tvEpisodeStrip.text = "S${sNum}E${item.episodeNumber}"
+            holder.binding.tvEpisodeStrip.visibility = View.VISIBLE
+        } else {
+            holder.binding.tvEpisodeStrip.visibility = View.GONE
         }
 
-        // Title and episode label
-        val epLabel = when {
-            !item.episodeName.isNullOrBlank() -> item.episodeName
-            item.episodeNumber != null -> "S${item.seasonNumber ?: 1} E${item.episodeNumber}"
-            else -> null
-        }
-        holder.binding.tvCardTitle.text = if (epLabel != null) "${item.title} - $epLabel" else item.title
-
-        // Badge with recency calculation
+        // Black recency pill at top (real publishedAt timestamp)
         val recency = formatRecency(item.publishedAt)
         if (recency != null) {
             holder.binding.tvBadge.text = recency
-            holder.binding.tvBadge.visibility = View.VISIBLE
-        } else if (item.isSeries) {
-            holder.binding.tvBadge.text = "SERIES"
-            holder.binding.tvBadge.visibility = View.VISIBLE
-        } else if (item.isLive) {
-            holder.binding.tvBadge.text = "LIVE"
             holder.binding.tvBadge.visibility = View.VISIBLE
         } else {
             holder.binding.tvBadge.visibility = View.GONE

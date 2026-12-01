@@ -43,6 +43,7 @@ class VideoDetailsFragment : DetailsSupportFragment() {
         private const val ACTION_RESTART = 3L
         private const val ACTION_FAVORITE = 4L
         private const val ACTION_PLAY_EXTERNAL = 5L
+        private const val ACTION_DOWNLOAD = 6L
 
         fun newInstance(item: MediaItem?): VideoDetailsFragment {
             return VideoDetailsFragment().apply {
@@ -89,6 +90,9 @@ class VideoDetailsFragment : DetailsSupportFragment() {
             actionsAdapter.add(Action(ACTION_PLAY, "Play Now"))
         }
         actionsAdapter.add(Action(ACTION_RECORD, "Record / Schedule DVR"))
+        if (mediaItem?.type.equals("MOVIE", ignoreCase = true)) {
+            actionsAdapter.add(Action(ACTION_DOWNLOAD, "Download"))
+        }
 
         val favRepo = com.frank.cleantvplayer.data.FavoritesRepository.getInstance(requireContext())
         val isFav = favRepo.isFavorite(itemId)
@@ -193,6 +197,16 @@ class VideoDetailsFragment : DetailsSupportFragment() {
                 ACTION_PLAY_EXTERNAL -> {
                     launchExternalPlayer(item)
                 }
+                ACTION_DOWNLOAD -> {
+                    startVodDownload(
+                        title = item.title,
+                        streamId = item.streamId ?: -1,
+                        mediaType = "MOVIE",
+                        season = 1,
+                        episode = 1,
+                        fallbackUrl = item.streamUrl
+                    )
+                }
             }
         }
 
@@ -201,25 +215,42 @@ class VideoDetailsFragment : DetailsSupportFragment() {
         // Item click handler for Episode cards in seasons rows
         onItemViewClickedListener = androidx.leanback.widget.OnItemViewClickedListener { _, clickedItem, _, _ ->
             if (clickedItem is EpisodeDetail) {
-                val epMediaId = if (clickedItem.episodeId > 0) clickedItem.episodeId.toString() else "${item.id}_s${clickedItem.season}e${clickedItem.episodeNumber}"
-                val intent = Intent(requireContext(), PlaybackActivity::class.java).apply {
-                    putExtra(PlaybackActivity.EXTRA_STREAM_ID, item.streamId ?: -1)
-                    putExtra(PlaybackActivity.EXTRA_SEASON, clickedItem.season)
-                    putExtra(PlaybackActivity.EXTRA_EPISODE, clickedItem.episodeNumber)
-                    putExtra(PlaybackActivity.EXTRA_MEDIA_ID, epMediaId)
-                    putExtra(PlaybackActivity.EXTRA_TITLE, "${item.title} - S${clickedItem.season}E${clickedItem.episodeNumber}: ${clickedItem.name}")
-                    putExtra(PlaybackActivity.EXTRA_IS_LIVE, false)
-                    putExtra(PlaybackActivity.EXTRA_MEDIA_TYPE, "SERIES")
-                    putExtra(PlaybackActivity.EXTRA_POSTER_URL, clickedItem.cover ?: clickedItem.backdrop ?: item.posterUrl)
-                    if (!clickedItem.hd.isNullOrBlank()) {
-                        putExtra(PlaybackActivity.EXTRA_STREAM_URL, clickedItem.hd)
-                    } else if (!clickedItem.sd.isNullOrBlank()) {
-                        putExtra(PlaybackActivity.EXTRA_STREAM_URL, clickedItem.sd)
-                    } else if (!clickedItem.uhd.isNullOrBlank()) {
-                        putExtra(PlaybackActivity.EXTRA_STREAM_URL, clickedItem.uhd)
+                val options = arrayOf("Play Episode", "Download Episode")
+                android.app.AlertDialog.Builder(requireContext())
+                    .setTitle(clickedItem.displayTitle)
+                    .setItems(options) { _, which ->
+                        if (which == 0) {
+                            val epMediaId = if (clickedItem.episodeId > 0) clickedItem.episodeId.toString() else "${item.id}_s${clickedItem.season}e${clickedItem.episodeNumber}"
+                            val intent = Intent(requireContext(), PlaybackActivity::class.java).apply {
+                                putExtra(PlaybackActivity.EXTRA_STREAM_ID, item.streamId ?: -1)
+                                putExtra(PlaybackActivity.EXTRA_SEASON, clickedItem.season)
+                                putExtra(PlaybackActivity.EXTRA_EPISODE, clickedItem.episodeNumber)
+                                putExtra(PlaybackActivity.EXTRA_MEDIA_ID, epMediaId)
+                                putExtra(PlaybackActivity.EXTRA_TITLE, "${item.title} - S${clickedItem.season}E${clickedItem.episodeNumber}: ${clickedItem.name}")
+                                putExtra(PlaybackActivity.EXTRA_IS_LIVE, false)
+                                putExtra(PlaybackActivity.EXTRA_MEDIA_TYPE, "SERIES")
+                                putExtra(PlaybackActivity.EXTRA_POSTER_URL, clickedItem.cover ?: clickedItem.backdrop ?: item.posterUrl)
+                                if (!clickedItem.hd.isNullOrBlank()) {
+                                    putExtra(PlaybackActivity.EXTRA_STREAM_URL, clickedItem.hd)
+                                } else if (!clickedItem.sd.isNullOrBlank()) {
+                                    putExtra(PlaybackActivity.EXTRA_STREAM_URL, clickedItem.sd)
+                                } else if (!clickedItem.uhd.isNullOrBlank()) {
+                                    putExtra(PlaybackActivity.EXTRA_STREAM_URL, clickedItem.uhd)
+                                }
+                            }
+                            startActivity(intent)
+                        } else {
+                            startVodDownload(
+                                title = "${item.title} - S${clickedItem.season}E${clickedItem.episodeNumber}",
+                                streamId = item.streamId ?: -1,
+                                mediaType = "SERIES",
+                                season = clickedItem.season,
+                                episode = clickedItem.episodeNumber,
+                                fallbackUrl = clickedItem.hd ?: clickedItem.sd ?: clickedItem.uhd
+                            )
+                        }
                     }
-                }
-                startActivity(intent)
+                    .show()
             }
         }
 
@@ -296,6 +327,33 @@ class VideoDetailsFragment : DetailsSupportFragment() {
         } catch (e: Exception) {
             android.widget.Toast.makeText(requireContext(), "No external video player installed", android.widget.Toast.LENGTH_SHORT).show()
         }
+    }
+
+    private fun startVodDownload(
+        title: String,
+        streamId: Int,
+        mediaType: String,
+        season: Int,
+        episode: Int,
+        fallbackUrl: String?
+    ) {
+        if (streamId <= 0 && fallbackUrl.isNullOrBlank()) {
+            android.widget.Toast.makeText(requireContext(), "No downloadable stream available", android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+        val ctx = requireContext()
+        val intent = Intent(ctx, com.frank.cleantvplayer.dvr.DvrRecorderService::class.java).apply {
+            action = com.frank.cleantvplayer.dvr.DvrRecorderService.ACTION_START_DOWNLOAD
+            putExtra(com.frank.cleantvplayer.dvr.DvrRecorderService.EXTRA_TITLE, title)
+            putExtra(com.frank.cleantvplayer.dvr.DvrRecorderService.EXTRA_STREAM_URL, fallbackUrl)
+            putExtra(com.frank.cleantvplayer.dvr.DvrRecorderService.EXTRA_STREAM_ID, streamId)
+            putExtra(com.frank.cleantvplayer.dvr.DvrRecorderService.EXTRA_MEDIA_TYPE, mediaType)
+            putExtra(com.frank.cleantvplayer.dvr.DvrRecorderService.EXTRA_SEASON, season)
+            putExtra(com.frank.cleantvplayer.dvr.DvrRecorderService.EXTRA_EPISODE, episode)
+            putExtra(com.frank.cleantvplayer.dvr.DvrRecorderService.EXTRA_TOKEN, AuthRepository(ctx).token)
+        }
+        ContextCompat.startForegroundService(ctx, intent)
+        android.widget.Toast.makeText(ctx, "Download started: $title", android.widget.Toast.LENGTH_SHORT).show()
     }
 
     private class DetailsDescriptionPresenter : androidx.leanback.widget.AbstractDetailsDescriptionPresenter() {

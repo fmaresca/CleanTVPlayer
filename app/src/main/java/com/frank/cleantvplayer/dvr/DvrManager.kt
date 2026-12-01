@@ -2,6 +2,7 @@ package com.frank.cleantvplayer.dvr
 
 import android.content.Context
 import com.frank.cleantvplayer.data.DvrRecording
+import com.frank.cleantvplayer.data.PlaybackPositionRepository
 import com.google.gson.Gson
 import java.io.File
 
@@ -15,18 +16,16 @@ object DvrManager {
         val list = mutableListOf<DvrRecording>()
         val files = dvrDir.listFiles() ?: return emptyList()
 
-        // Read all JSON metadata files
         files.filter { it.extension.equals("json", ignoreCase = true) }.forEach { jsonFile ->
             try {
                 val record = gson.fromJson(jsonFile.readText(), DvrRecording::class.java)
                 val mediaFile = File(record.filePath)
-                if (mediaFile.exists()) {
+                if (mediaFile.exists() && mediaFile.length() > 0) {
                     list.add(record)
                 } else {
-                    // Remove orphan metadata
                     jsonFile.delete()
                 }
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 // Skip invalid JSON
             }
         }
@@ -34,7 +33,7 @@ object DvrManager {
         return list.sortedByDescending { it.timestamp }
     }
 
-    fun deleteRecording(recording: DvrRecording): Boolean {
+    fun deleteRecording(recording: DvrRecording, context: Context? = null): Boolean {
         var success = true
         val mediaFile = File(recording.filePath)
         if (mediaFile.exists()) {
@@ -45,6 +44,15 @@ object DvrManager {
             if (metaFile.exists()) {
                 success = metaFile.delete() && success
             }
+        }
+        recording.subtitlePath?.let {
+            val subFile = File(it)
+            if (subFile.exists()) {
+                subFile.delete()
+            }
+        }
+        context?.let {
+            PlaybackPositionRepository.getInstance(it).clearPosition(recording.id)
         }
         return success
     }

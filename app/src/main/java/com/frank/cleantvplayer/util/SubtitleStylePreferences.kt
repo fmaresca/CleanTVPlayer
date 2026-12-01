@@ -11,6 +11,7 @@ object SubtitleStylePreferences {
     private const val KEY_SIZE = "sub_text_size"
     private const val KEY_COLOR = "sub_text_color"
     private const val KEY_BG = "sub_bg_color"
+    private const val KEY_POS = "sub_position"
 
     const val SIZE_SMALL = "Small"
     const val SIZE_MEDIUM = "Medium"
@@ -23,6 +24,9 @@ object SubtitleStylePreferences {
     const val BG_TRANSLUCENT = "Translucent Black"
     const val BG_SOLID_BLACK = "Solid Black"
     const val BG_NONE = "None"
+
+    const val POS_TOP_CENTER = "Top Centre"
+    const val POS_BOTTOM = "Bottom"
 
     private fun getPrefs(context: Context): SharedPreferences {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -45,11 +49,23 @@ object SubtitleStylePreferences {
     }
 
     fun getBackground(context: Context): String {
-        return getPrefs(context).getString(KEY_BG, BG_TRANSLUCENT) ?: BG_TRANSLUCENT
+        return getPrefs(context).getString(KEY_BG, BG_SOLID_BLACK) ?: BG_SOLID_BLACK
     }
 
     fun setBackground(context: Context, bg: String) {
         getPrefs(context).edit().putString(KEY_BG, bg).apply()
+    }
+
+    fun getPosition(context: Context): String {
+        return getPrefs(context).getString(KEY_POS, POS_TOP_CENTER) ?: POS_TOP_CENTER
+    }
+
+    fun setPosition(context: Context, pos: String) {
+        getPrefs(context).edit().putString(KEY_POS, pos).apply()
+    }
+
+    fun getBottomPaddingFraction(context: Context): Float {
+        return if (getPosition(context) == POS_BOTTOM) 0.08f else 0.78f
     }
 
     fun getFractionalTextSize(context: Context): Float {

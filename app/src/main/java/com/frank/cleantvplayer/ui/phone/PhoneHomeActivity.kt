@@ -378,18 +378,21 @@ class PhoneHomeActivity : FragmentActivity() {
         seriesSectionBinding?.root?.visibility = View.GONE
 
         val inflater = LayoutInflater.from(this)
-        categories.forEach { category ->
+        val ordered = com.frank.cleantvplayer.data.PortalMirrorHelper.orderPortalCategories(categories)
+        ordered.forEach { category ->
             if (category.items.isEmpty()) return@forEach
 
-            val isWide = category.header.contains("popular", ignoreCase = true) ||
-                         category.header.contains("episode", ignoreCase = true)
+            val isWide = false
+            val showViewAll = com.frank.cleantvplayer.data.PortalMirrorHelper.shouldShowViewAll(category.header)
 
             val sectionBinding = ItemPhoneSectionBinding.inflate(inflater, binding.portalRowsContainer, true)
             sectionBinding.tvSectionTitle.text = category.header
             sectionBinding.tvSectionAction.text = "View All"
-            sectionBinding.tvSectionAction.visibility = View.VISIBLE
-            sectionBinding.tvSectionAction.setOnClickListener {
-                showCategoryGrid(category.header, category.items, isWide)
+            sectionBinding.tvSectionAction.visibility = if (showViewAll) View.VISIBLE else View.GONE
+            if (showViewAll) {
+                sectionBinding.tvSectionAction.setOnClickListener {
+                    showCategoryGrid(category.header, category.items, isWide)
+                }
             }
 
             val adapter = PhoneMediaAdapter(category.items.toMutableList(), isWide = isWide) { item ->
@@ -425,6 +428,7 @@ class PhoneHomeActivity : FragmentActivity() {
         lifecycleScope.launch(Dispatchers.IO) {
             try {
                 val rawChannels = apiClient.getLiveChannels(authRepository.token)
+                com.frank.cleantvplayer.data.GlobalSearchHelper.updateCachedProviderChannels(rawChannels)
                 val chanPrefs = com.frank.cleantvplayer.data.ChannelPreferencesRepository.getInstance(this@PhoneHomeActivity)
                 val favRepo = com.frank.cleantvplayer.data.FavoritesRepository.getInstance(this@PhoneHomeActivity)
                 val channels = chanPrefs.filterAndSort(rawChannels, favRepo)
@@ -504,10 +508,12 @@ class PhoneHomeActivity : FragmentActivity() {
         if (recordings.isNotEmpty()) {
             val items = recordings.map { rec ->
                 MediaItem(
+                    rawId = rec.id,
                     title = rec.title,
                     streamUrl = rec.filePath,
                     durationMs = rec.durationMs,
-                    isLiveRaw = if (rec.isLive) 1 else 0
+                    isLiveRaw = if (rec.isLive) 1 else 0,
+                    explicitType = if (rec.source == "DOWNLOADED") "DOWNLOADED${rec.quality?.let { " • $it" } ?: ""}" else "RECORDING"
                 )
             }
             dvrAdapter.updateItems(items)
