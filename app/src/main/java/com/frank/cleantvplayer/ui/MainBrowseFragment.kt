@@ -986,6 +986,8 @@ class MainBrowseFragment : BrowseSupportFragment() {
             }
         }
 
+        sb.append(com.frank.cleantvplayer.util.HlsDiagnosticsHelper.getDiagnosticsReport()).append("\n")
+
         val scrollView = ScrollView(requireContext()).apply {
             val tv = TextView(requireContext()).apply {
                 text = sb.toString().trimEnd()

@@ -209,11 +209,27 @@ class PlaybackActivity : FragmentActivity() {
         setupSubtitleButton()
         setupFavoriteButton()
         setupAddChannelButton()
+        setupDiagnosticsButton()
         setupSkipButtons()
         setupSpeedButton()
         setupAudioButton()
         setupSleepTimerButton()
         setupCastControls()
+
+        binding.playerView.setControllerVisibilityListener(androidx.media3.ui.PlayerView.ControllerVisibilityListener { visibility ->
+            binding.topControlsLayout.visibility = visibility
+        })
+    }
+
+    private fun setupDiagnosticsButton() {
+        binding.btnDiagnostics.setOnClickListener {
+            val diagReport = com.frank.cleantvplayer.util.HlsDiagnosticsHelper.inspectActivePlayer(player, videoTitle)
+            AlertDialog.Builder(this)
+                .setTitle("Live HLS & Stream Diagnostics")
+                .setMessage(diagReport)
+                .setPositiveButton("OK", null)
+                .show()
+        }
     }
 
     private fun setupAddChannelButton() {
@@ -1386,6 +1402,20 @@ class PlaybackActivity : FragmentActivity() {
         // Setup touch / click listeners
         mv.layoutPane1.setOnClickListener { setFocusedPane(1) }
         mv.layoutPane2.setOnClickListener { setFocusedPane(2) }
+        mv.btnDiagMultiView.setOnClickListener {
+            val sb = StringBuilder()
+            sb.append("--- Split Screen Multi-View Diagnostics ---\n")
+            sb.append("Focused Pane: ").append(focusedPane).append(" (Audio Active)\n\n")
+            sb.append("[Pane 1 - ").append(videoTitle).append("]\n")
+            sb.append(com.frank.cleantvplayer.util.HlsDiagnosticsHelper.inspectActivePlayer(player, videoTitle))
+            sb.append("\n[Pane 2 - ").append(videoTitle2).append("]\n")
+            sb.append(com.frank.cleantvplayer.util.HlsDiagnosticsHelper.inspectActivePlayer(player2, videoTitle2))
+            AlertDialog.Builder(this)
+                .setTitle("Multi-View Stream Diagnostics")
+                .setMessage(sb.toString())
+                .setPositiveButton("OK", null)
+                .show()
+        }
         mv.btnSwapPanes.setOnClickListener { swapPanes() }
         mv.btnExitMultiView.setOnClickListener { exitMultiView() }
         mv.btnSleepMultiView.setOnClickListener { binding.btnSleep.performClick() }

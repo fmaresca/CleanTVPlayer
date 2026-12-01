@@ -96,7 +96,13 @@ class PhoneDetailsActivity : FragmentActivity() {
         }
 
         binding.tvTitle.text = item.title
-        binding.tvOverview.text = item.description ?: "No description available."
+        if (!item.description.isNullOrBlank()) {
+            binding.tvOverview.text = item.description
+            binding.tvOverview.visibility = View.VISIBLE
+        } else {
+            binding.tvOverview.text = ""
+            binding.tvOverview.visibility = View.GONE
+        }
         binding.tvBadgeType.text = item.type
 
         val duration = item.durationMs ?: 0L
@@ -183,6 +189,7 @@ class PhoneDetailsActivity : FragmentActivity() {
                             if (detail != null) {
                                 if (!detail.description.isNullOrBlank()) {
                                     binding.tvOverview.text = detail.description
+                                    binding.tvOverview.visibility = View.VISIBLE
                                 }
                                 if (!detail.duration.isNullOrBlank() && binding.tvDuration.visibility != View.VISIBLE) {
                                     binding.tvDuration.text = detail.duration
@@ -256,6 +263,7 @@ class PhoneDetailsActivity : FragmentActivity() {
                 if (details != null && details.seasons.isNotEmpty()) {
                     if (!details.overview.isNullOrBlank()) {
                         binding.tvOverview.text = details.overview
+                        binding.tvOverview.visibility = View.VISIBLE
                     }
                     seasonsList.clear()
                     seasonsList.addAll(details.seasons)

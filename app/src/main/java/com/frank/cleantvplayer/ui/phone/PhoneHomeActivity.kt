@@ -57,6 +57,7 @@ class PhoneHomeActivity : FragmentActivity() {
     private var seriesSectionBinding: ItemPhoneSectionBinding? = null
     private var dvrSectionBinding: ItemPhoneSectionBinding? = null
     private var continueWatchingSectionBinding: ItemPhoneSectionBinding? = null
+    private var portalCategoriesLoaded: List<MediaCategory> = emptyList()
 
     // Adapters
     private lateinit var liveAdapter: PhoneChannelAdapter
@@ -364,6 +365,7 @@ class PhoneHomeActivity : FragmentActivity() {
     }
 
     private fun renderPortalRows(categories: List<MediaCategory>) {
+        portalCategoriesLoaded = categories
         binding.portalRowsContainer.removeAllViews()
         if (categories.isEmpty()) {
             moviesSectionBinding?.root?.visibility = View.VISIBLE
@@ -852,18 +854,35 @@ class PhoneHomeActivity : FragmentActivity() {
 
         val report = StringBuilder()
             .append("DaoTV Diagnostics:\n\n")
-            .append("App Version: 1.8.0 (code 12)\n")
+            .append("App Version: ").append(com.frank.cleantvplayer.BuildConfig.VERSION_NAME)
+            .append(" (code ").append(com.frank.cleantvplayer.BuildConfig.VERSION_CODE).append(")\n")
             .append("Base URL: ").append(config.baseUrl).append("\n")
             .append("Playback buffer: ").append(bufferPreset).append("\n")
             .append("Session Token: ").append(maskedToken).append("\n")
             .append("Device Mode: ").append(DeviceModeManager.getInterfaceMode(this)).append("\n")
             .append("Is TV Mode: ").append(DeviceModeManager.isTv(this)).append("\n")
-            .append("Google Cast: ").append(com.frank.cleantvplayer.cast.CastManager.getDiagnosticsString()).append("\n")
+            .append("Google Cast: ").append(com.frank.cleantvplayer.cast.CastManager.getDiagnosticsString()).append("\n\n")
+            .append("--- Dynamic Portal Rows (D6) ---\n")
+            .append("• Endpoint: /4/home/<token>\n")
+            .append("• Categories Rendered: ").append(portalCategoriesLoaded.size)
+            .append(if (portalCategoriesLoaded.isNotEmpty()) " (${portalCategoriesLoaded.joinToString(", ") { it.header }})" else " (Using standard fallback rows)")
+            .append("\n\n")
+            .append(com.frank.cleantvplayer.util.HlsDiagnosticsHelper.getDiagnosticsReport())
             .toString()
+
+        val scrollView = android.widget.ScrollView(this).apply {
+            val tv = android.widget.TextView(this@PhoneHomeActivity).apply {
+                text = report
+                textSize = 13f
+                setPadding(40, 20, 40, 20)
+                setTextColor(androidx.core.content.ContextCompat.getColor(this@PhoneHomeActivity, R.color.text_white))
+            }
+            addView(tv)
+        }
 
         AlertDialog.Builder(this)
             .setTitle("System Diagnostics")
-            .setMessage(report)
+            .setView(scrollView)
             .setPositiveButton("OK", null)
             .show()
     }

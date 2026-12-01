@@ -186,6 +186,17 @@
         android:orientation="horizontal">
 
         <Button
+            android:id="@+id/btnDiagMultiView"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="10dp"
+            android:backgroundTint="@color/card_background"
+            android:focusable="true"
+            android:text="Diag"
+            android:textColor="@color/text_white"
+            android:textSize="13sp" />
+
+        <Button
             android:id="@+id/btnSwapPanes"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
