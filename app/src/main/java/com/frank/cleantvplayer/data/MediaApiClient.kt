@@ -326,6 +326,15 @@ class MediaApiClient private constructor(context: Context) {
         }
     }
 
+    fun getEpgTags(token: String): List<Tag> {
+        val raw = get(epgTagsUrl(token)) ?: return emptyList()
+        return try {
+            gson.fromJson(raw, object : TypeToken<List<Tag>>() {}.type) ?: emptyList()
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
     fun getSeriesDetails(seriesId: Int, token: String): ListSeason? {
         val raw = get(seriesSeasonsUrl(seriesId, token)) ?: return null
         return try {

@@ -76,6 +76,7 @@ class MainBrowseFragment : BrowseSupportFragment() {
         super.onResume()
         refreshContinueWatchingRow()
         refreshFavoritesRow()
+        refreshWatchLaterRow()
         refreshDvrRow()
         refreshImportedChannelsRow()
         com.frank.cleantvplayer.util.ReminderNotificationManager.checkAndShowDueReminders(requireActivity())
@@ -292,6 +293,9 @@ class MainBrowseFragment : BrowseSupportFragment() {
             withContext(Dispatchers.Main) {
                 // 5. Favorites
                 refreshFavoritesRow()
+
+                // 5.5 Watch Later
+                refreshWatchLaterRow()
 
                 // 6. DVR Recordings
                 refreshDvrRow()
@@ -516,6 +520,45 @@ class MainBrowseFragment : BrowseSupportFragment() {
                     (rowsAdapter.get(it) as? ListRow)?.headerItem?.id == 10L
                 } ?: -1
                 val insertAt = if (cwIndex >= 0) cwIndex + 1 else 0
+                rowsAdapter.add(insertAt, listRow)
+            }
+        } else if (existingIndex >= 0) {
+            rowsAdapter.removeItems(existingIndex, 1)
+        }
+    }
+
+    private fun refreshWatchLaterRow() {
+        val wlRepo = com.frank.cleantvplayer.data.WatchLaterRepository.getInstance(requireContext())
+        val wlItems = wlRepo.getAll()
+        val cardPresenter = CardPresenter()
+        val wlRowAdapter = ArrayObjectAdapter(cardPresenter)
+        wlItems.forEach { wlRowAdapter.add(it) }
+
+        var existingIndex = -1
+        for (i in 0 until rowsAdapter.size()) {
+            val row = rowsAdapter.get(i) as? ListRow
+            if (row?.headerItem?.id == 51L) {
+                existingIndex = i
+                break
+            }
+        }
+
+        if (wlItems.isNotEmpty()) {
+            val listRow = ListRow(HeaderItem(51L, "Watch Later (${wlItems.size})"), wlRowAdapter)
+            if (existingIndex >= 0) {
+                rowsAdapter.replace(existingIndex, listRow)
+            } else {
+                val favIndex = (0 until rowsAdapter.size()).firstOrNull {
+                    (rowsAdapter.get(it) as? ListRow)?.headerItem?.id == 50L
+                } ?: -1
+                val cwIndex = (0 until rowsAdapter.size()).firstOrNull {
+                    (rowsAdapter.get(it) as? ListRow)?.headerItem?.id == 10L
+                } ?: -1
+                val insertAt = when {
+                    favIndex >= 0 -> favIndex + 1
+                    cwIndex >= 0 -> cwIndex + 1
+                    else -> 0
+                }
                 rowsAdapter.add(insertAt, listRow)
             }
         } else if (existingIndex >= 0) {

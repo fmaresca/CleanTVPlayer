@@ -62,7 +62,7 @@ data class Channel(
     @SerializedName("stream_id", alternate = ["streamId", "code", "id"]) val streamId: Int = 0,
     @SerializedName("name", alternate = ["title"]) val name: String = "",
     @SerializedName("stream_icon", alternate = ["logoUrl", "logo", "icon"]) val logoUrl: String? = null,
-    @SerializedName("stream_type", alternate = ["type"]) val streamType: String? = null,
+    @SerializedName("stream_type", alternate = ["type", "category", "category_name", "group", "region"]) val streamType: String? = null,
     @SerializedName("live_url", alternate = ["streamUrl", "url"]) val streamUrl: String? = null,
     @SerializedName("schedule", alternate = ["programs"]) val programs: List<EpgProgram> = emptyList(),
     @SerializedName("schedules") val schedules: List<Schedule> = emptyList(),

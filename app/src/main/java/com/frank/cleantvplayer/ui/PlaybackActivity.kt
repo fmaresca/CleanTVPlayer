@@ -828,6 +828,9 @@ class PlaybackActivity : FragmentActivity() {
         val authRepo = AuthRepository(this)
         val token = authRepo.token
         if (token.isBlank() || streamId <= 0) return
+        if (!com.frank.cleantvplayer.util.AutoplayPreferences.isAutoplayEnabled(this, streamId.toString())) {
+            return
+        }
 
         lifecycleScope.launch(Dispatchers.IO) {
             val client = MediaApiClient.getInstance(this@PlaybackActivity)

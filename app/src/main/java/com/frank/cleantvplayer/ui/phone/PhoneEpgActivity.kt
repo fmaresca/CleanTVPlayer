@@ -9,10 +9,13 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.frank.cleantvplayer.data.AuthRepository
+import com.frank.cleantvplayer.data.EpgCategoryHelper
+import com.frank.cleantvplayer.data.EpgGroup
 import com.frank.cleantvplayer.data.MediaApiClient
 import com.frank.cleantvplayer.databinding.ActivityPhoneEpgBinding
 import com.frank.cleantvplayer.dvr.DvrScheduler
 import com.frank.cleantvplayer.ui.PlaybackActivity
+import com.frank.cleantvplayer.ui.StickyHeaderItemDecoration
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -22,6 +25,8 @@ class PhoneEpgActivity : FragmentActivity() {
     private lateinit var apiClient: MediaApiClient
     private lateinit var authRepository: AuthRepository
     private lateinit var epgAdapter: PhoneEpgAdapter
+    private var groupedChannels: List<EpgGroup> = emptyList()
+    private val collapsedHeaders = mutableSetOf<String>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -36,6 +41,12 @@ class PhoneEpgActivity : FragmentActivity() {
         binding.btnEpgBack.setOnClickListener { finish() }
 
         epgAdapter = PhoneEpgAdapter(
+            onHeaderClick = { headerTitle ->
+                if (!collapsedHeaders.add(headerTitle)) {
+                    collapsedHeaders.remove(headerTitle)
+                }
+                epgAdapter.updateItems(EpgCategoryHelper.flattenGroups(groupedChannels, collapsedHeaders))
+            },
             onWatchClick = { channel ->
                 val intent = Intent(this, PlaybackActivity::class.java).apply {
                     putExtra(PlaybackActivity.EXTRA_STREAM_URL, channel.streamUrl)
@@ -113,6 +124,7 @@ class PhoneEpgActivity : FragmentActivity() {
 
         binding.rvPhoneEpg.layoutManager = LinearLayoutManager(this)
         binding.rvPhoneEpg.adapter = epgAdapter
+        binding.rvPhoneEpg.addItemDecoration(StickyHeaderItemDecoration(epgAdapter))
 
         loadLiveChannels()
     }
@@ -120,6 +132,9 @@ class PhoneEpgActivity : FragmentActivity() {
     override fun onResume() {
         super.onResume()
         com.frank.cleantvplayer.util.ReminderNotificationManager.checkAndShowDueReminders(this)
+        if (groupedChannels.isNotEmpty()) {
+            loadLiveChannels()
+        }
     }
 
     private fun loadLiveChannels() {
@@ -127,12 +142,14 @@ class PhoneEpgActivity : FragmentActivity() {
         binding.tvEpgEmpty.visibility = View.GONE
 
         lifecycleScope.launch(Dispatchers.IO) {
-            val channels = apiClient.getLiveChannels(authRepository.token)
+            val groups = EpgCategoryHelper.loadGroupedChannels(this@PhoneEpgActivity, apiClient, authRepository.token)
+            val flattened = EpgCategoryHelper.flattenGroups(groups, collapsedHeaders)
             withContext(Dispatchers.Main) {
                 binding.pbEpgLoading.visibility = View.GONE
-                epgAdapter.updateChannels(channels)
+                groupedChannels = groups
+                epgAdapter.updateItems(flattened)
 
-                if (channels.isEmpty()) {
+                if (groups.isEmpty()) {
                     binding.tvEpgEmpty.visibility = View.VISIBLE
                 } else {
                     binding.tvEpgEmpty.visibility = View.GONE

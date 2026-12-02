@@ -53,6 +53,7 @@ class PhoneHomeActivity : FragmentActivity() {
     private var liveSectionBinding: ItemPhoneSectionBinding? = null
     private var importedSectionBinding: ItemPhoneSectionBinding? = null
     private var favoritesSectionBinding: ItemPhoneSectionBinding? = null
+    private var watchLaterSectionBinding: ItemPhoneSectionBinding? = null
     private var moviesSectionBinding: ItemPhoneSectionBinding? = null
     private var seriesSectionBinding: ItemPhoneSectionBinding? = null
     private var dvrSectionBinding: ItemPhoneSectionBinding? = null
@@ -63,6 +64,7 @@ class PhoneHomeActivity : FragmentActivity() {
     private lateinit var liveAdapter: PhoneChannelAdapter
     private lateinit var importedAdapter: PhoneImportedChannelAdapter
     private lateinit var favoritesAdapter: PhoneMediaAdapter
+    private lateinit var watchLaterAdapter: PhoneMediaAdapter
     private lateinit var moviesAdapter: PhoneMediaAdapter
     private lateinit var seriesAdapter: PhoneMediaAdapter
     private lateinit var dvrAdapter: PhoneMediaAdapter
@@ -108,6 +110,7 @@ class PhoneHomeActivity : FragmentActivity() {
         super.onResume()
         refreshContinueWatching()
         refreshFavorites()
+        refreshWatchLater()
         refreshDvr()
         refreshImportedChannels()
         com.frank.cleantvplayer.util.ReminderNotificationManager.checkAndShowDueReminders(this)
@@ -197,6 +200,18 @@ class PhoneHomeActivity : FragmentActivity() {
             }
             rvSectionItems.layoutManager = LinearLayoutManager(this@PhoneHomeActivity, LinearLayoutManager.HORIZONTAL, false)
             rvSectionItems.adapter = favoritesAdapter
+            root.visibility = View.GONE
+        }
+
+        // 0.6 Watch Later Section
+        watchLaterSectionBinding = ItemPhoneSectionBinding.inflate(inflater, binding.sectionsContainer, true).apply {
+            tvSectionTitle.text = "🕒 Watch Later"
+            tvSectionAction.visibility = View.GONE
+            watchLaterAdapter = PhoneMediaAdapter { item ->
+                openDetails(item)
+            }
+            rvSectionItems.layoutManager = LinearLayoutManager(this@PhoneHomeActivity, LinearLayoutManager.HORIZONTAL, false)
+            rvSectionItems.adapter = watchLaterAdapter
             root.visibility = View.GONE
         }
 
@@ -323,6 +338,7 @@ class PhoneHomeActivity : FragmentActivity() {
         binding.homeLoading.visibility = View.VISIBLE
         loadFeatured()
         refreshFavorites()
+        refreshWatchLater()
         loadLiveChannels()
         loadMovies()
         loadSeries()
@@ -532,6 +548,18 @@ class PhoneHomeActivity : FragmentActivity() {
             favoritesSectionBinding?.root?.visibility = View.VISIBLE
         } else {
             favoritesSectionBinding?.root?.visibility = View.GONE
+        }
+    }
+
+    private fun refreshWatchLater() {
+        val wlRepo = com.frank.cleantvplayer.data.WatchLaterRepository.getInstance(this)
+        val wlItems = wlRepo.getAll()
+        if (wlItems.isNotEmpty()) {
+            watchLaterSectionBinding?.tvSectionTitle?.text = "🕒 Watch Later (${wlItems.size})"
+            watchLaterAdapter.updateItems(wlItems)
+            watchLaterSectionBinding?.root?.visibility = View.VISIBLE
+        } else {
+            watchLaterSectionBinding?.root?.visibility = View.GONE
         }
     }
 

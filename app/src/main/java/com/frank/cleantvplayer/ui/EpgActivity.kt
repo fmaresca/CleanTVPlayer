@@ -3,7 +3,9 @@ package com.frank.cleantvplayer.ui
 import android.content.Intent
 import android.os.Bundle
 import android.view.LayoutInflater
+import android.view.View
 import android.view.ViewGroup
+import android.widget.TextView
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -14,10 +16,14 @@ import com.bumptech.glide.load.model.LazyHeaders
 import com.frank.cleantvplayer.R
 import com.frank.cleantvplayer.data.AuthRepository
 import com.frank.cleantvplayer.data.Channel
+import com.frank.cleantvplayer.data.EpgCategoryHelper
+import com.frank.cleantvplayer.data.EpgGroup
+import com.frank.cleantvplayer.data.EpgListItem
 import com.frank.cleantvplayer.data.MediaApiClient
 import com.frank.cleantvplayer.data.ProviderConfig
 import com.frank.cleantvplayer.databinding.ActivityEpgBinding
 import com.frank.cleantvplayer.databinding.ItemEpgChannelBinding
+import com.frank.cleantvplayer.databinding.ItemEpgHeaderBinding
 import com.frank.cleantvplayer.dvr.DvrScheduler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -27,7 +33,9 @@ class EpgActivity : FragmentActivity() {
     private lateinit var binding: ActivityEpgBinding
     private lateinit var apiClient: MediaApiClient
     private lateinit var authRepository: AuthRepository
-    private val channelList = mutableListOf<Channel>()
+    private val epgItems = mutableListOf<EpgListItem>()
+    private var groupedChannels: List<EpgGroup> = emptyList()
+    private val collapsedHeaders = mutableSetOf<String>()
     private lateinit var adapter: EpgAdapter
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -44,7 +52,15 @@ class EpgActivity : FragmentActivity() {
         apiClient = MediaApiClient.getInstance(this)
         authRepository = AuthRepository(this)
 
-        adapter = EpgAdapter(channelList,
+        adapter = EpgAdapter(epgItems,
+            onHeaderClick = { headerTitle ->
+                if (!collapsedHeaders.add(headerTitle)) {
+                    collapsedHeaders.remove(headerTitle)
+                }
+                epgItems.clear()
+                epgItems.addAll(EpgCategoryHelper.flattenGroups(groupedChannels, collapsedHeaders))
+                adapter.notifyDataSetChanged()
+            },
             onChannelClick = { channel ->
                 val intent = Intent(this, PlaybackActivity::class.java).apply {
                     putExtra(PlaybackActivity.EXTRA_STREAM_URL, channel.streamUrl)
@@ -133,6 +149,7 @@ class EpgActivity : FragmentActivity() {
 
         binding.rvEpgChannels.layoutManager = LinearLayoutManager(this)
         binding.rvEpgChannels.adapter = adapter
+        binding.rvEpgChannels.addItemDecoration(StickyHeaderItemDecoration(adapter))
 
         loadChannels()
     }
@@ -140,17 +157,22 @@ class EpgActivity : FragmentActivity() {
     override fun onResume() {
         super.onResume()
         com.frank.cleantvplayer.util.ReminderNotificationManager.checkAndShowDueReminders(this)
+        if (groupedChannels.isNotEmpty()) {
+            loadChannels()
+        }
     }
 
     private fun loadChannels() {
         lifecycleScope.launch(Dispatchers.IO) {
-            val channels = apiClient.getLiveChannels(authRepository.token)
+            val groups = EpgCategoryHelper.loadGroupedChannels(this@EpgActivity, apiClient, authRepository.token)
+            val flattened = EpgCategoryHelper.flattenGroups(groups, collapsedHeaders)
             withContext(Dispatchers.Main) {
-                channelList.clear()
-                channelList.addAll(channels)
+                groupedChannels = groups
+                epgItems.clear()
+                epgItems.addAll(flattened)
                 adapter.notifyDataSetChanged()
 
-                if (channels.isEmpty()) {
+                if (groups.isEmpty()) {
                     binding.tvEmptyState.visibility = android.view.View.VISIBLE
                     binding.rvEpgChannels.visibility = android.view.View.GONE
                 } else {
@@ -162,62 +184,99 @@ class EpgActivity : FragmentActivity() {
     }
 
     class EpgAdapter(
-        private val items: List<Channel>,
+        private val items: List<EpgListItem>,
+        private val onHeaderClick: (String) -> Unit,
         private val onChannelClick: (Channel) -> Unit,
         private val onRecordClick: (Channel) -> Unit
-    ) : RecyclerView.Adapter<EpgAdapter.ViewHolder>() {
+    ) : RecyclerView.Adapter<RecyclerView.ViewHolder>(), StickyHeaderItemDecoration.StickyHeaderAdapter {
 
-        class ViewHolder(val binding: ItemEpgChannelBinding) : RecyclerView.ViewHolder(binding.root)
-
-        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
-            val inflater = LayoutInflater.from(parent.context)
-            val binding = ItemEpgChannelBinding.inflate(inflater, parent, false)
-            return ViewHolder(binding)
+        companion object {
+            private const val VIEW_TYPE_HEADER = 0
+            private const val VIEW_TYPE_CHANNEL = 1
         }
 
-        override fun onBindViewHolder(holder: ViewHolder, position: Int) {
-            val channel = items[position]
-            holder.binding.tvChannelName.text = channel.name
+        class HeaderViewHolder(val binding: ItemEpgHeaderBinding) : RecyclerView.ViewHolder(binding.root)
+        class ViewHolder(val binding: ItemEpgChannelBinding) : RecyclerView.ViewHolder(binding.root)
 
-            val currentProgram = channel.programs.firstOrNull()
-            if (currentProgram != null) {
-                val startStr = formatTime(currentProgram.startEpochMs)
-                val endStr = formatTime(currentProgram.endEpochMs)
-                holder.binding.tvProgramTitle.text = currentProgram.title
-                holder.binding.tvProgramTime.text = "$startStr - $endStr"
+        override fun getItemViewType(position: Int): Int = when (items[position]) {
+            is EpgListItem.Header -> VIEW_TYPE_HEADER
+            is EpgListItem.ChannelItem -> VIEW_TYPE_CHANNEL
+        }
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
+            val inflater = LayoutInflater.from(parent.context)
+            return if (viewType == VIEW_TYPE_HEADER) {
+                HeaderViewHolder(ItemEpgHeaderBinding.inflate(inflater, parent, false))
             } else {
-                holder.binding.tvProgramTitle.text = "Live Stream"
-                holder.binding.tvProgramTime.text = "Now Airing"
+                ViewHolder(ItemEpgChannelBinding.inflate(inflater, parent, false))
             }
+        }
 
-            if (!channel.logoUrl.isNullOrBlank()) {
-                val userAgent = ProviderConfig.load(holder.itemView.context).userAgent
-                val model: Any = if (channel.logoUrl.startsWith("http://", ignoreCase = true) || channel.logoUrl.startsWith("https://", ignoreCase = true)) {
-                    GlideUrl(channel.logoUrl, LazyHeaders.Builder().addHeader("User-Agent", userAgent).build())
-                } else {
-                    channel.logoUrl
+        override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
+            when (val item = items[position]) {
+                is EpgListItem.Header -> {
+                    val h = holder as HeaderViewHolder
+                    h.binding.tvHeaderTitle.text = item.title
+                    h.binding.tvHeaderCount.text = "${item.count}"
+                    h.binding.tvHeaderChevron.text = if (item.isCollapsed) "▶" else "▼"
+                    h.itemView.setOnClickListener { onHeaderClick(item.title) }
                 }
-                Glide.with(holder.itemView.context)
-                    .load(model)
-                    .placeholder(R.color.card_background)
-                    .error(R.color.card_background)
-                    .into(holder.binding.ivChannelLogo)
-            }
+                is EpgListItem.ChannelItem -> {
+                    val h = holder as ViewHolder
+                    val channel = item.channel
+                    h.binding.tvChannelName.text = channel.name
 
-            holder.binding.btnWatch.setOnClickListener {
-                onChannelClick(channel)
-            }
+                    val currentProgram = channel.programs.firstOrNull()
+                    if (currentProgram != null) {
+                        val startStr = formatTime(currentProgram.startEpochMs)
+                        val endStr = formatTime(currentProgram.endEpochMs)
+                        h.binding.tvProgramTitle.text = currentProgram.title
+                        h.binding.tvProgramTime.text = "$startStr - $endStr"
+                    } else {
+                        h.binding.tvProgramTitle.text = "Live Stream"
+                        h.binding.tvProgramTime.text = "Now Airing"
+                    }
 
-            holder.binding.btnRecord.setOnClickListener {
-                onRecordClick(channel)
-            }
+                    if (!channel.logoUrl.isNullOrBlank()) {
+                        val userAgent = ProviderConfig.load(h.itemView.context).userAgent
+                        val model: Any = if (channel.logoUrl.startsWith("http://", ignoreCase = true) || channel.logoUrl.startsWith("https://", ignoreCase = true)) {
+                            GlideUrl(channel.logoUrl, LazyHeaders.Builder().addHeader("User-Agent", userAgent).build())
+                        } else {
+                            channel.logoUrl
+                        }
+                        Glide.with(h.itemView.context)
+                            .load(model)
+                            .placeholder(R.color.card_background)
+                            .error(R.color.card_background)
+                            .into(h.binding.ivChannelLogo)
+                    }
 
-            holder.itemView.setOnClickListener {
-                onChannelClick(channel)
+                    h.binding.btnWatch.setOnClickListener { onChannelClick(channel) }
+                    h.binding.btnRecord.setOnClickListener { onRecordClick(channel) }
+                    h.itemView.setOnClickListener { onChannelClick(channel) }
+                }
             }
         }
 
         override fun getItemCount(): Int = items.size
+
+        override fun isHeader(position: Int): Boolean {
+            return position in items.indices && items[position] is EpgListItem.Header
+        }
+
+        override fun getHeaderPositionForItem(itemPosition: Int): Int {
+            for (i in itemPosition downTo 0) {
+                if (isHeader(i)) return i
+            }
+            return RecyclerView.NO_POSITION
+        }
+
+        override fun bindHeaderData(headerView: View, headerPosition: Int) {
+            val item = items.getOrNull(headerPosition) as? EpgListItem.Header ?: return
+            headerView.findViewById<TextView>(R.id.tvHeaderTitle)?.text = item.title
+            headerView.findViewById<TextView>(R.id.tvHeaderCount)?.text = "${item.count}"
+            headerView.findViewById<TextView>(R.id.tvHeaderChevron)?.text = if (item.isCollapsed) "▶" else "▼"
+        }
 
         private fun formatTime(epochMs: Long): String {
             val sdf = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())

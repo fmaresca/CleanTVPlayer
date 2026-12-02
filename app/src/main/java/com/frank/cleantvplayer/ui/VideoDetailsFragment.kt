@@ -44,6 +44,8 @@ class VideoDetailsFragment : DetailsSupportFragment() {
         private const val ACTION_FAVORITE = 4L
         private const val ACTION_PLAY_EXTERNAL = 5L
         private const val ACTION_DOWNLOAD = 6L
+        private const val ACTION_WATCH_LATER = 7L
+        private const val ACTION_AUTOPLAY = 8L
 
         fun newInstance(item: MediaItem?): VideoDetailsFragment {
             return VideoDetailsFragment().apply {
@@ -97,6 +99,16 @@ class VideoDetailsFragment : DetailsSupportFragment() {
         val favRepo = com.frank.cleantvplayer.data.FavoritesRepository.getInstance(requireContext())
         val isFav = favRepo.isFavorite(itemId)
         actionsAdapter.add(Action(ACTION_FAVORITE, if (isFav) "★ Remove Favorite" else "☆ Add to Favorites"))
+        if (!mediaItem?.type.equals("LIVE", ignoreCase = true)) {
+            val wlRepo = com.frank.cleantvplayer.data.WatchLaterRepository.getInstance(requireContext())
+            val isWl = wlRepo.isWatchLater(itemId)
+            actionsAdapter.add(Action(ACTION_WATCH_LATER, if (isWl) "✓ In Watch Later" else "+ Watch Later"))
+        }
+        if (mediaItem?.isSeries == true) {
+            val seriesKey = mediaItem?.streamId?.takeIf { it > 0 }?.toString() ?: itemId
+            val autoplayOn = com.frank.cleantvplayer.util.AutoplayPreferences.isAutoplayEnabled(requireContext(), seriesKey)
+            actionsAdapter.add(Action(ACTION_AUTOPLAY, if (autoplayOn) "Autoplay Episodes: ON" else "Autoplay Episodes: OFF"))
+        }
         actionsAdapter.add(Action(ACTION_PLAY_EXTERNAL, "Play with External Player"))
 
         if (::detailsOverview.isInitialized) {
@@ -206,6 +218,26 @@ class VideoDetailsFragment : DetailsSupportFragment() {
                         episode = 1,
                         fallbackUrl = item.streamUrl
                     )
+                }
+                ACTION_WATCH_LATER -> {
+                    val wlRepo = com.frank.cleantvplayer.data.WatchLaterRepository.getInstance(requireContext())
+                    val nowAdded = wlRepo.toggle(item)
+                    android.widget.Toast.makeText(
+                        requireContext(),
+                        if (nowAdded) "Added to Watch Later" else "Removed from Watch Later",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                    updateActions()
+                }
+                ACTION_AUTOPLAY -> {
+                    val seriesKey = item.streamId?.takeIf { it > 0 }?.toString() ?: itemId
+                    val nowOn = com.frank.cleantvplayer.util.AutoplayPreferences.toggleAutoplay(requireContext(), seriesKey)
+                    android.widget.Toast.makeText(
+                        requireContext(),
+                        if (nowOn) "Autoplay Episodes: ON" else "Autoplay Episodes: OFF",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                    updateActions()
                 }
             }
         }

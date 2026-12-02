@@ -150,6 +150,20 @@ class PhoneDetailsActivity : FragmentActivity() {
             Toast.makeText(this, if (nowFav) "Added to Favorites" else "Removed from Favorites", Toast.LENGTH_SHORT).show()
         }
 
+        // Watch Later Button (movies & series)
+        if (!item.isLive) {
+            val wlRepo = com.frank.cleantvplayer.data.WatchLaterRepository.getInstance(this)
+            updateWatchLaterButton(wlRepo.isWatchLater(getItemId()))
+            binding.btnWatchLater.visibility = View.VISIBLE
+            binding.btnWatchLater.setOnClickListener {
+                val nowAdded = wlRepo.toggle(item)
+                updateWatchLaterButton(nowAdded)
+                Toast.makeText(this, if (nowAdded) "Added to Watch Later" else "Removed from Watch Later", Toast.LENGTH_SHORT).show()
+            }
+        } else {
+            binding.btnWatchLater.visibility = View.GONE
+        }
+
         binding.btnExternalPlayer.setOnClickListener {
             launchExternalPlayer(item)
         }
@@ -176,6 +190,13 @@ class PhoneDetailsActivity : FragmentActivity() {
         if (item.isSeries) {
             binding.btnDownload.visibility = View.GONE
             binding.layoutSeriesSeasons.visibility = View.VISIBLE
+            val seriesKey = item.streamId?.takeIf { it > 0 }?.toString() ?: getItemId()
+            binding.switchAutoplay.setOnCheckedChangeListener(null)
+            binding.switchAutoplay.isChecked = com.frank.cleantvplayer.util.AutoplayPreferences.isAutoplayEnabled(this, seriesKey)
+            binding.switchAutoplay.setOnCheckedChangeListener { _, isChecked ->
+                com.frank.cleantvplayer.util.AutoplayPreferences.setAutoplayEnabled(this, seriesKey, isChecked)
+                Toast.makeText(this, if (isChecked) "Autoplay Episodes: ON" else "Autoplay Episodes: OFF", Toast.LENGTH_SHORT).show()
+            }
             episodeAdapter = PhoneEpisodeAdapter(
                 onDownloadClick = { episode ->
                     startVodDownload(
@@ -355,6 +376,16 @@ class PhoneDetailsActivity : FragmentActivity() {
         } else {
             binding.btnFavorite.text = "☆ Add Favorite"
             binding.btnFavorite.setTextColor(androidx.core.content.ContextCompat.getColor(this, com.frank.cleantvplayer.R.color.text_white))
+        }
+    }
+
+    private fun updateWatchLaterButton(isWatchLater: Boolean) {
+        if (isWatchLater) {
+            binding.btnWatchLater.text = "✓ Watch Later"
+            binding.btnWatchLater.setTextColor(androidx.core.content.ContextCompat.getColor(this, com.frank.cleantvplayer.R.color.accent_gold))
+        } else {
+            binding.btnWatchLater.text = "+ Watch later"
+            binding.btnWatchLater.setTextColor(androidx.core.content.ContextCompat.getColor(this, com.frank.cleantvplayer.R.color.text_white))
         }
     }
 
