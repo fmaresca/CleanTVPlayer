@@ -115,4 +115,35 @@ class FeatureGapTest {
         assertEquals(150, diag.publishedPrograms)
         assertEquals("OK (boot)", diag.lastSyncResult)
     }
+
+    @Test
+    fun testEpgCategoryGroupingFromTags() {
+        val tags = listOf(
+            com.frank.cleantvplayer.data.Tag(id = "ALL", name = "ALL"),
+            com.frank.cleantvplayer.data.Tag(id = "FAVORITES", name = "FAVORITES"),
+            com.frank.cleantvplayer.data.Tag(id = "ALL_EVENT_CHANNELS", name = "ALL EVENT CHANNELS"),
+            com.frank.cleantvplayer.data.Tag(id = "SPORTS", name = "SPORTS"),
+            com.frank.cleantvplayer.data.Tag(id = "UK", name = "UK")
+        )
+        val channels = listOf(
+            Channel(streamId = 1, name = "Fav Channel", streamType = "1", tags = "uk, sports"),
+            Channel(streamId = 2, name = "Netflix Event", streamType = "1", tags = "all event channels"),
+            Channel(streamId = 3, name = "Sky Sports", streamType = "1", tags = "UK, Sports, Sky Sports UK"),
+            Channel(streamId = 4, name = "ESPN", streamType = "1", tags = "sports"),
+            Channel(streamId = 5, name = "No Tag", streamType = "1", tags = "")
+        )
+
+        val groups = com.frank.cleantvplayer.data.EpgCategoryHelper.groupChannels(
+            channels = channels,
+            tags = tags,
+            isFavorite = { it.streamId == 1 }
+        )
+
+        assertEquals(listOf("★ Favorites", "ALL EVENT CHANNELS", "SPORTS", "UK", "Other"), groups.map { it.title })
+        assertEquals(1, groups[0].channels.size)
+        assertEquals(1, groups[1].channels.size)
+        assertEquals(1, groups[2].channels.size)
+        assertEquals(1, groups[3].channels.size)
+        assertEquals(1, groups[4].channels.size)
+    }
 }

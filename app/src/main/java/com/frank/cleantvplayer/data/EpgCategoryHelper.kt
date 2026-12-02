@@ -2,7 +2,6 @@ package com.frank.cleantvplayer.data
 
 import android.content.Context
 import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 
 data class EpgGroup(
@@ -28,10 +27,12 @@ object EpgCategoryHelper {
     const val FAVORITES_HEADER = "★ Favorites"
     const val OTHER_HEADER = "Other"
 
+    private val META_TAGS = setOf("ALL", "FAVORITES")
+
     /**
      * Loads live channels and groups them into:
      * 1. "★ Favorites" (pinned first, if any favorite channels exist)
-     * 2. Category groups in API/tag order (from Channel.streamType or epg_tags.php fallback)
+     * 2. Category groups in API/tag order (from Channel.tags / epg_tags.php or non-numeric Channel.streamType)
      * 3. "Other" (at the end, if any uncategorized channels exist)
      *
      * Every channel appears in exactly one group (no duplicates, no missing channels).
@@ -41,34 +42,36 @@ object EpgCategoryHelper {
         apiClient: MediaApiClient,
         token: String
     ): List<EpgGroup> = coroutineScope {
-        val channels = apiClient.getLiveChannels(token)
+        val channelsDeferred = async { apiClient.getLiveChannels(token) }
+        val tagsDeferred = async { apiClient.getEpgTags(token) }
+        val channels = channelsDeferred.await()
         if (channels.isEmpty()) return@coroutineScope emptyList()
+        val tags = tagsDeferred.await()
 
-        // If getLiveChannels didn't carry a category field, try epg_tags.php + per-tag channel IDs
-        val tagNameByStreamId = mutableMapOf<Int, String>()
+        val favRepo = FavoritesRepository.getInstance(context)
+        groupChannels(channels, tags) { favRepo.isFavorite(it.id) }
+    }
+
+    internal fun groupChannels(
+        channels: List<Channel>,
+        tags: List<Tag>,
+        isFavorite: (Channel) -> Boolean
+    ): List<EpgGroup> {
+        val canonicalByKey = LinkedHashMap<String, String>()
         val tagOrder = mutableListOf<String>()
-        if (channels.all { it.streamType.isNullOrBlank() }) {
-            val tags = apiClient.getEpgTags(token)
-            if (tags.isNotEmpty()) {
-                val taggedLists = tags.map { tag ->
-                    async {
-                        val tagLabel = tag.name.ifBlank { tag.id }.trim()
-                        val tagChannels = if (tag.id.isNotBlank()) apiClient.getLiveChannels(token, tag.id) else emptyList()
-                        tagLabel to tagChannels
-                    }
-                }.awaitAll()
-                for ((tagLabel, tagChannels) in taggedLists) {
-                    if (tagLabel.isNotBlank() && tagChannels.isNotEmpty()) {
-                        if (!tagOrder.contains(tagLabel)) tagOrder.add(tagLabel)
-                        for (ch in tagChannels) {
-                            tagNameByStreamId.putIfAbsent(ch.streamId, tagLabel)
-                        }
-                    }
-                }
+        for (tag in tags) {
+            val label = tag.name.ifBlank { tag.id }.trim()
+            if (label.isBlank()) continue
+            val upper = label.uppercase()
+            if (upper in META_TAGS) continue
+            if (!tagOrder.contains(label)) tagOrder.add(label)
+            canonicalByKey.putIfAbsent(label.lowercase(), label)
+            val paramKey = tag.id.trim().replace('_', ' ').lowercase()
+            if (paramKey.isNotBlank()) {
+                canonicalByKey.putIfAbsent(paramKey, label)
             }
         }
 
-        val favRepo = FavoritesRepository.getInstance(context)
         val favoriteChannels = mutableListOf<Channel>()
         val categorized = LinkedHashMap<String, MutableList<Channel>>()
         for (tagName in tagOrder) {
@@ -77,12 +80,11 @@ object EpgCategoryHelper {
         val otherChannels = mutableListOf<Channel>()
 
         for (ch in channels) {
-            if (favRepo.isFavorite(ch.id)) {
+            if (isFavorite(ch)) {
                 favoriteChannels.add(ch)
                 continue
             }
-            val category = ch.streamType?.trim()?.takeIf { it.isNotBlank() }
-                ?: tagNameByStreamId[ch.streamId]?.takeIf { it.isNotBlank() }
+            val category = resolveCategory(ch, canonicalByKey)
             if (category != null) {
                 categorized.getOrPut(category) { mutableListOf() }.add(ch)
             } else {
@@ -102,7 +104,25 @@ object EpgCategoryHelper {
         if (otherChannels.isNotEmpty()) {
             result.add(EpgGroup(OTHER_HEADER, otherChannels))
         }
-        result
+        return result
+    }
+
+    private fun resolveCategory(ch: Channel, canonicalByKey: Map<String, String>): String? {
+        // Ignore numeric stream_type values (e.g. "1" from epgjson.php); only use real category names.
+        val rawStreamType = ch.streamType?.trim()?.takeIf { it.isNotBlank() && !it.all(Char::isDigit) }
+        if (rawStreamType != null) {
+            return canonicalByKey[rawStreamType.lowercase()] ?: rawStreamType
+        }
+
+        val rawTags = ch.tags?.split(',')
+            ?.map { it.trim() }
+            ?.filter { it.isNotBlank() }
+            .orEmpty()
+        for (tag in rawTags) {
+            val canonical = canonicalByKey[tag.lowercase()]
+            if (canonical != null) return canonical
+        }
+        return rawTags.firstOrNull()?.uppercase()
     }
 
     fun flattenGroups(
