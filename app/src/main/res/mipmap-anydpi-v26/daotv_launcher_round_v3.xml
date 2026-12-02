@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
-    <background android:drawable="@mipmap/daotv_launcher_bg_v3" />
-    <foreground android:drawable="@mipmap/daotv_launcher_fg_v3" />
-</adaptive-icon>
