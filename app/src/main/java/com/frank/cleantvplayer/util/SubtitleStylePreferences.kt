@@ -12,6 +12,7 @@ object SubtitleStylePreferences {
     private const val KEY_COLOR = "sub_text_color"
     private const val KEY_BG = "sub_bg_color"
     private const val KEY_POS = "sub_position"
+    private const val KEY_OFFSET_PREFIX = "sub_offset_ms_"
 
     const val SIZE_SMALL = "Small"
     const val SIZE_MEDIUM = "Medium"
@@ -97,5 +98,22 @@ object SubtitleStylePreferences {
             Color.BLACK,
             null
         )
+    }
+
+    fun getSubtitleOffsetMs(context: Context, mediaKey: String): Long {
+        if (mediaKey.isBlank()) return 0L
+        return getPrefs(context).getLong("$KEY_OFFSET_PREFIX$mediaKey", 0L)
+    }
+
+    fun setSubtitleOffsetMs(context: Context, mediaKey: String, offsetMs: Long) {
+        if (mediaKey.isBlank()) return
+        val clamped = offsetMs.coerceIn(-10_000L, 10_000L)
+        getPrefs(context).edit().putLong("$KEY_OFFSET_PREFIX$mediaKey", clamped).apply()
+    }
+
+    fun formatOffsetLabel(offsetMs: Long): String {
+        if (offsetMs == 0L) return "0.0s"
+        val sec = offsetMs / 1000.0
+        return String.format(java.util.Locale.US, "%+.1fs", sec)
     }
 }

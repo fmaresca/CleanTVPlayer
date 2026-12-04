@@ -46,6 +46,7 @@ class VideoDetailsFragment : DetailsSupportFragment() {
         private const val ACTION_DOWNLOAD = 6L
         private const val ACTION_WATCH_LATER = 7L
         private const val ACTION_AUTOPLAY = 8L
+        private const val ACTION_CLEAR_CACHE = 9L
 
         fun newInstance(item: MediaItem?): VideoDetailsFragment {
             return VideoDetailsFragment().apply {
@@ -110,6 +111,12 @@ class VideoDetailsFragment : DetailsSupportFragment() {
             actionsAdapter.add(Action(ACTION_AUTOPLAY, if (autoplayOn) "Autoplay Episodes: ON" else "Autoplay Episodes: OFF"))
         }
         actionsAdapter.add(Action(ACTION_PLAY_EXTERNAL, "Play with External Player"))
+        if (com.frank.cleantvplayer.util.CacheClearHelper.hasTitleCache(requireContext())) {
+            val cacheStr = com.frank.cleantvplayer.util.CacheClearHelper.formatBytes(
+                com.frank.cleantvplayer.util.CacheClearHelper.getCacheSizeBytes(requireContext())
+            )
+            actionsAdapter.add(Action(ACTION_CLEAR_CACHE, "Clear Cache ($cacheStr)"))
+        }
 
         if (::detailsOverview.isInitialized) {
             detailsOverview.actionsAdapter = actionsAdapter
@@ -238,6 +245,15 @@ class VideoDetailsFragment : DetailsSupportFragment() {
                         android.widget.Toast.LENGTH_SHORT
                     ).show()
                     updateActions()
+                }
+                ACTION_CLEAR_CACHE -> {
+                    val ctx = requireContext()
+                    lifecycleScope.launch {
+                        val freed = com.frank.cleantvplayer.util.CacheClearHelper.clearTitleCache(ctx)
+                        val freedStr = com.frank.cleantvplayer.util.CacheClearHelper.formatBytes(freed)
+                        android.widget.Toast.makeText(ctx, "Cleared cache: $freedStr freed", android.widget.Toast.LENGTH_SHORT).show()
+                        updateActions()
+                    }
                 }
             }
         }

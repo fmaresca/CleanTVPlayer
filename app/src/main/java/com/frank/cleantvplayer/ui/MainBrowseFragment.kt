@@ -84,6 +84,7 @@ class MainBrowseFragment : BrowseSupportFragment() {
 
     private fun setupUIElements() {
         title = "DaoTV"
+        badgeDrawable = ContextCompat.getDrawable(requireContext(), R.drawable.app_banner)
 
         val isTv = (resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
         if (!isTv) {
@@ -312,6 +313,7 @@ class MainBrowseFragment : BrowseSupportFragment() {
                 settingsAdapter.add("Channel Options (Sort & Hide)")
                 settingsAdapter.add("Import channels (M3U)")
                 settingsAdapter.add("Backup & Restore Settings")
+                settingsAdapter.add("Clear Cache")
                 settingsAdapter.add("DaoTV Labs & Fallbacks")
                 settingsAdapter.add("Interface Mode (TV / Phone)")
                 settingsAdapter.add("Backend Diagnostics")
@@ -492,7 +494,28 @@ class MainBrowseFragment : BrowseSupportFragment() {
             "Backup & Restore Settings" -> {
                 showBackupRestoreDialog()
             }
+            "Clear Cache" -> {
+                showClearCacheDialog()
+            }
         }
+    }
+
+    private fun showClearCacheDialog() {
+        val ctx = requireContext()
+        val currentSize = com.frank.cleantvplayer.util.CacheClearHelper.getCacheSizeBytes(ctx)
+        val sizeText = com.frank.cleantvplayer.util.CacheClearHelper.formatBytes(currentSize)
+        AlertDialog.Builder(ctx)
+            .setTitle("Clear Cache")
+            .setMessage("Current cache size: $sizeText\n\nThis clears cached artwork and temporary playback data. Recordings, downloads, favorites, watch history, and your login session will NOT be deleted.")
+            .setPositiveButton("Clear Cache") { _, _ ->
+                lifecycleScope.launch {
+                    val freed = com.frank.cleantvplayer.util.CacheClearHelper.clearAllCache(ctx)
+                    val freedStr = com.frank.cleantvplayer.util.CacheClearHelper.formatBytes(freed)
+                    Toast.makeText(ctx, "Cleared cache: $freedStr freed", Toast.LENGTH_LONG).show()
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun refreshFavoritesRow() {
@@ -808,7 +831,7 @@ class MainBrowseFragment : BrowseSupportFragment() {
 
         val currentPreset = com.frank.cleantvplayer.util.FallbackPreferences.getPlaybackBufferPreset(requireContext())
         AlertDialog.Builder(requireContext())
-            .setTitle("DaoTV Labs & Fallback Settings")
+            .setTitle("Labs Settings")
             .setMultiChoiceItems(labels, checked) { _, which, isChecked ->
                 when (which) {
                     0 -> com.frank.cleantvplayer.util.FallbackPreferences.setThaiSubtitlesEnabled(requireContext(), isChecked)
@@ -828,6 +851,9 @@ class MainBrowseFragment : BrowseSupportFragment() {
             }
             .setNeutralButton("Buffer: $currentPreset") { _, _ ->
                 showPlaybackBufferDialog()
+            }
+            .setNegativeButton("Diagnostics") { _, _ ->
+                showBackendDiagnosticsDialog()
             }
             .setPositiveButton("Done", null)
             .show()

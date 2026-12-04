@@ -584,6 +584,7 @@ class PhoneHomeActivity : FragmentActivity() {
             "Channel Options (Sort & Hide)",
             "Import channels (M3U)",
             "Backup & Restore Settings",
+            "Clear Cache",
             "DaoTV Labs & Fallbacks",
             "Interface Mode (TV / Phone)",
             "Backend Diagnostics",
@@ -602,11 +603,12 @@ class PhoneHomeActivity : FragmentActivity() {
                     4 -> showChannelManagementDialog()
                     5 -> startActivity(Intent(this, com.frank.cleantvplayer.ui.ImportM3uActivity::class.java))
                     6 -> showBackupRestoreDialog()
-                    7 -> showLabsDialog()
-                    8 -> showInterfaceModeDialog()
-                    9 -> showDiagnosticsDialog()
-                    10 -> showServerSettingsDialog()
-                    11 -> {
+                    7 -> showClearCacheDialog()
+                    8 -> showLabsDialog()
+                    9 -> showInterfaceModeDialog()
+                    10 -> showDiagnosticsDialog()
+                    11 -> showServerSettingsDialog()
+                    12 -> {
                         authRepository.logout()
                         startActivity(Intent(this, LoginActivity::class.java))
                         finish()
@@ -614,6 +616,23 @@ class PhoneHomeActivity : FragmentActivity() {
                 }
             }
             .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun showClearCacheDialog() {
+        val currentSize = com.frank.cleantvplayer.util.CacheClearHelper.getCacheSizeBytes(this)
+        val sizeText = com.frank.cleantvplayer.util.CacheClearHelper.formatBytes(currentSize)
+        AlertDialog.Builder(this)
+            .setTitle("Clear Cache")
+            .setMessage("Current cache size: $sizeText\n\nThis clears cached artwork and temporary playback data. Recordings, downloads, favorites, watch history, and your login session will NOT be deleted.")
+            .setPositiveButton("Clear Cache") { _, _ ->
+                lifecycleScope.launch {
+                    val freed = com.frank.cleantvplayer.util.CacheClearHelper.clearAllCache(this@PhoneHomeActivity)
+                    val freedStr = com.frank.cleantvplayer.util.CacheClearHelper.formatBytes(freed)
+                    Toast.makeText(this@PhoneHomeActivity, "Cleared cache: $freedStr freed", Toast.LENGTH_LONG).show()
+                }
+            }
+            .setNegativeButton("Cancel", null)
             .show()
     }
 
@@ -749,7 +768,7 @@ class PhoneHomeActivity : FragmentActivity() {
 
         val currentPreset = com.frank.cleantvplayer.util.FallbackPreferences.getPlaybackBufferPreset(this)
         AlertDialog.Builder(this)
-            .setTitle("DaoTV Labs & Fallbacks")
+            .setTitle("Labs Settings")
             .setMultiChoiceItems(labels, checked) { _, which, isChecked ->
                 when (which) {
                     0 -> com.frank.cleantvplayer.util.FallbackPreferences.setThaiSubtitlesEnabled(this, isChecked)
@@ -761,6 +780,9 @@ class PhoneHomeActivity : FragmentActivity() {
             }
             .setNeutralButton("Buffer: $currentPreset") { _, _ ->
                 showPlaybackBufferDialog()
+            }
+            .setNegativeButton("Diagnostics") { _, _ ->
+                showDiagnosticsDialog()
             }
             .setPositiveButton("Done", null)
             .show()

@@ -65,6 +65,7 @@ class PlaybackActivity : FragmentActivity() {
     private var isImported: Boolean = false
     private var customUserAgent: String? = null
     private var bufferingTimeoutRunnable: Runnable? = null
+    private var currentSubtitleOffsetMs: Long = 0L
 
     // F10: Sleep Timer
     private var sleepTimerJob: Job? = null
@@ -209,7 +210,6 @@ class PlaybackActivity : FragmentActivity() {
         setupSubtitleButton()
         setupFavoriteButton()
         setupAddChannelButton()
-        setupDiagnosticsButton()
         setupSkipButtons()
         setupSpeedButton()
         setupAudioButton()
@@ -218,17 +218,37 @@ class PlaybackActivity : FragmentActivity() {
 
         binding.playerView.setControllerVisibilityListener(androidx.media3.ui.PlayerView.ControllerVisibilityListener { visibility ->
             binding.topControlsLayout.visibility = visibility
+            if (visibility == View.VISIBLE) {
+                updateTopControlsFocusOrder()
+            }
         })
+        updateTopControlsFocusOrder()
     }
 
-    private fun setupDiagnosticsButton() {
-        binding.btnDiagnostics.setOnClickListener {
-            val diagReport = com.frank.cleantvplayer.util.HlsDiagnosticsHelper.inspectActivePlayer(player, videoTitle)
-            AlertDialog.Builder(this)
-                .setTitle("Live HLS & Stream Diagnostics")
-                .setMessage(diagReport)
-                .setPositiveButton("OK", null)
-                .show()
+    private fun isFocusInTopControls(): Boolean {
+        val focused = currentFocus ?: return false
+        var parent: android.view.ViewParent? = focused.parent
+        while (parent != null) {
+            if (parent === binding.topControlsLayout) return true
+            parent = parent.parent
+        }
+        return false
+    }
+
+    private fun updateTopControlsFocusOrder() {
+        val visibleButtons = mutableListOf<View>()
+        for (i in 0 until binding.topControlsLayout.childCount) {
+            val child = binding.topControlsLayout.getChildAt(i)
+            if (child.visibility == View.VISIBLE && child.isFocusable) {
+                visibleButtons.add(child)
+            }
+        }
+        for (i in visibleButtons.indices) {
+            val btn = visibleButtons[i]
+            btn.nextFocusLeftId = if (i > 0) visibleButtons[i - 1].id else btn.id
+            btn.nextFocusRightId = if (i < visibleButtons.lastIndex) visibleButtons[i + 1].id else btn.id
+            btn.nextFocusUpId = binding.playerView.id
+            btn.nextFocusDownId = binding.playerView.id
         }
     }
 
@@ -384,7 +404,9 @@ class PlaybackActivity : FragmentActivity() {
         }
         val bandwidthMeter = androidx.media3.exoplayer.upstream.DefaultBandwidthMeter.getSingletonInstance(this)
 
-        player = ExoPlayer.Builder(this)
+        val renderersFactory = createTextOffsetRenderersFactory()
+
+        player = ExoPlayer.Builder(this, renderersFactory)
             .setMediaSourceFactory(mediaSourceFactory)
             .setLoadControl(loadControl)
             .setTrackSelector(trackSelector)
@@ -452,11 +474,13 @@ class PlaybackActivity : FragmentActivity() {
                     if (isLive) {
                         val hasCc = hasTextTrack(player)
                         binding.btnSubtitles.visibility = if (hasCc) View.VISIBLE else View.GONE
+                        updateTopControlsFocusOrder()
                         if (isMultiView) {
                             multiViewBinding?.btnCcPane1?.visibility = if (hasCc) View.VISIBLE else View.GONE
                             updateMultiViewCcLabel(multiViewBinding?.btnCcPane1, player)
                         }
                     }
+                    updateSubtitleButtonLabel()
                 }
 
                 override fun onPlayerError(error: PlaybackException) {
@@ -819,9 +843,57 @@ class PlaybackActivity : FragmentActivity() {
         }
     }
 
+    private fun createTextOffsetRenderersFactory(): androidx.media3.exoplayer.RenderersFactory {
+        return object : androidx.media3.exoplayer.DefaultRenderersFactory(this) {
+            override fun buildTextRenderers(
+                context: android.content.Context,
+                output: androidx.media3.exoplayer.text.TextOutput,
+                outputLooper: android.os.Looper,
+                extensionRendererMode: Int,
+                out: ArrayList<androidx.media3.exoplayer.Renderer>
+            ) {
+                super.buildTextRenderers(context, output, outputLooper, extensionRendererMode, out)
+                for (i in out.indices) {
+                    val delegate = out[i]
+                    out[i] = object : androidx.media3.exoplayer.Renderer by delegate {
+                        override fun render(positionUs: Long, elapsedRealtimeUs: Long) {
+                            val adjustedUs = (positionUs - currentSubtitleOffsetMs * 1000L).coerceAtLeast(0L)
+                            delegate.render(adjustedUs, elapsedRealtimeUs)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private fun updateMultiViewCcLabel(btn: android.widget.Button?, exo: ExoPlayer?) {
         btn ?: return
         btn.text = if (isTextTrackEnabled(exo)) "CC: On" else "CC: Off"
+    }
+
+    private fun updateSubtitleButtonLabel() {
+        val exo = player
+        if (!isTextTrackEnabled(exo)) {
+            binding.btnSubtitles.text = "CC: Off"
+            return
+        }
+        var activeLang: String? = null
+        val groups = exo?.currentTracks?.groups ?: emptyList()
+        for (group in groups) {
+            if (group.type == androidx.media3.common.C.TRACK_TYPE_TEXT) {
+                for (i in 0 until group.length) {
+                    if (group.isTrackSelected(i)) {
+                        activeLang = group.getTrackFormat(i).language
+                        break
+                    }
+                }
+            }
+            if (activeLang != null) break
+        }
+        val code = activeLang?.trim()
+            ?.takeIf { it.isNotEmpty() && !it.equals("und", ignoreCase = true) }
+            ?.uppercase()
+        binding.btnSubtitles.text = if (code != null) "CC: $code" else "CC: On"
     }
 
     private fun handleEpisodeEnded() {
@@ -952,13 +1024,16 @@ class PlaybackActivity : FragmentActivity() {
         if (isLive) {
             binding.btnSubtitles.visibility = if (hasTextTrack(player)) View.VISIBLE else View.GONE
         }
+        updateSubtitleButtonLabel()
         binding.btnSubtitles.setOnClickListener {
             val p = player
             if (isLive) {
                 val ccOn = isTextTrackEnabled(p)
+                val offsetLabel = SubtitleStylePreferences.formatOffsetLabel(currentSubtitleOffsetMs)
                 val liveOptions = arrayOf(
                     if (!ccOn) "✓ Off" else "  Off",
                     if (ccOn) "✓ CC" else "  CC",
+                    "Subtitle Delay / Offset ($offsetLabel)...",
                     "Subtitle Appearance & Style..."
                 )
                 AlertDialog.Builder(this)
@@ -967,7 +1042,8 @@ class PlaybackActivity : FragmentActivity() {
                         when (which) {
                             0 -> setLiveCcEnabled(player, false)
                             1 -> setLiveCcEnabled(player, true)
-                            2 -> showSubtitleStyleDialog()
+                            2 -> showSubtitleOffsetDialog()
+                            3 -> showSubtitleStyleDialog()
                         }
                     }
                     .show()
@@ -1011,6 +1087,8 @@ class PlaybackActivity : FragmentActivity() {
             if (isThaiFallback) {
                 options.add("[Fallback] Search Thai Subtitles / Local Import")
             }
+            val offsetLabel = SubtitleStylePreferences.formatOffsetLabel(currentSubtitleOffsetMs)
+            options.add("Subtitle Delay / Offset ($offsetLabel)...")
             options.add("Subtitle Appearance & Style...")
 
             AlertDialog.Builder(this)
@@ -1044,7 +1122,7 @@ class PlaybackActivity : FragmentActivity() {
                                 .build()
                             applySubtitleConfiguration(subConfig)
                         }
-                        isThaiFallback && which == options.size - 2 -> {
+                        isThaiFallback && which == options.size - 3 -> {
                             ThaiSubtitleManager.showImportDialog(
                                 this,
                                 lifecycleScope,
@@ -1061,6 +1139,9 @@ class PlaybackActivity : FragmentActivity() {
                                 }
                             )
                         }
+                        which == options.size - 2 -> {
+                            showSubtitleOffsetDialog()
+                        }
                         which == options.size - 1 -> {
                             showSubtitleStyleDialog()
                         }
@@ -1068,6 +1149,40 @@ class PlaybackActivity : FragmentActivity() {
                 }
                 .show()
         }
+    }
+
+    private fun showSubtitleOffsetDialog() {
+        val options = arrayOf(
+            "-1.0s (Earlier)",
+            "-0.5s (Earlier)",
+            "-0.1s (Earlier)",
+            "Reset to 0.0s",
+            "+0.1s (Later)",
+            "+0.5s (Later)",
+            "+1.0s (Later)"
+        )
+        val currentLabel = SubtitleStylePreferences.formatOffsetLabel(currentSubtitleOffsetMs)
+        AlertDialog.Builder(this)
+            .setTitle("Subtitle Delay / Offset ($currentLabel)")
+            .setItems(options, object : android.content.DialogInterface.OnClickListener {
+                override fun onClick(dialog: android.content.DialogInterface?, which: Int) {
+                    currentSubtitleOffsetMs = when (which) {
+                        0 -> (currentSubtitleOffsetMs - 1000L).coerceIn(-10_000L, 10_000L)
+                        1 -> (currentSubtitleOffsetMs - 500L).coerceIn(-10_000L, 10_000L)
+                        2 -> (currentSubtitleOffsetMs - 100L).coerceIn(-10_000L, 10_000L)
+                        3 -> 0L
+                        4 -> (currentSubtitleOffsetMs + 100L).coerceIn(-10_000L, 10_000L)
+                        5 -> (currentSubtitleOffsetMs + 500L).coerceIn(-10_000L, 10_000L)
+                        6 -> (currentSubtitleOffsetMs + 1000L).coerceIn(-10_000L, 10_000L)
+                        else -> currentSubtitleOffsetMs
+                    }
+                    SubtitleStylePreferences.setSubtitleOffsetMs(this@PlaybackActivity, mediaId, currentSubtitleOffsetMs)
+                    val newLabel = SubtitleStylePreferences.formatOffsetLabel(currentSubtitleOffsetMs)
+                    Toast.makeText(this@PlaybackActivity, "Subtitle offset: $newLabel", Toast.LENGTH_SHORT).show()
+                }
+            })
+            .setNegativeButton("Done", null)
+            .show()
     }
 
     private fun removeSubtitles() {
@@ -1162,18 +1277,29 @@ class PlaybackActivity : FragmentActivity() {
             }
         }
         if (!isLive && event.action == KeyEvent.ACTION_DOWN) {
+            val controllerVisible = binding.playerView.isControllerFullyVisible || isFocusInTopControls()
             when (event.keyCode) {
-                KeyEvent.KEYCODE_DPAD_RIGHT,
                 KeyEvent.KEYCODE_MEDIA_FAST_FORWARD,
                 KeyEvent.KEYCODE_MEDIA_SKIP_FORWARD -> {
                     seekForward30()
                     return true
                 }
-                KeyEvent.KEYCODE_DPAD_LEFT,
                 KeyEvent.KEYCODE_MEDIA_REWIND,
                 KeyEvent.KEYCODE_MEDIA_SKIP_BACKWARD -> {
                     seekBackward10()
                     return true
+                }
+                KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    if (!controllerVisible) {
+                        seekForward30()
+                        return true
+                    }
+                }
+                KeyEvent.KEYCODE_DPAD_LEFT -> {
+                    if (!controllerVisible) {
+                        seekBackward10()
+                        return true
+                    }
                 }
             }
         }
@@ -1240,6 +1366,7 @@ class PlaybackActivity : FragmentActivity() {
     private fun playMedia(url: String) {
         val currentExo = player ?: return
         activeStreamUrl = url
+        currentSubtitleOffsetMs = SubtitleStylePreferences.getSubtitleOffsetMs(this, mediaId)
 
         if (!com.frank.cleantvplayer.util.DeviceModeManager.isTv(this) && com.frank.cleantvplayer.cast.CastManager.isConnected()) {
             handleCastStarted()
@@ -1257,9 +1384,9 @@ class PlaybackActivity : FragmentActivity() {
         val shouldRestart = intent.getBooleanExtra(EXTRA_RESTART, false)
         val savedPosition = if (!isLive && !shouldRestart) positionRepo.getPosition(mediaId) else null
 
-        val mediaItem = if (isLive && isImported) {
+        val mediaItem = if (isLive) {
             val liveConfig = MediaItem.LiveConfiguration.Builder()
-                .setTargetOffsetMs(6000L)
+                .setTargetOffsetMs(3000L)
                 .setMinOffsetMs(2000L)
                 .setMaxOffsetMs(30000L)
                 .setMinPlaybackSpeed(0.97f)
@@ -1299,6 +1426,7 @@ class PlaybackActivity : FragmentActivity() {
         }
         if (isLive) {
             binding.btnSubtitles.visibility = View.GONE
+            updateTopControlsFocusOrder()
             multiViewBinding?.btnCcPane1?.visibility = View.GONE
             setLiveCcEnabled(currentExo, false)
         }
@@ -1488,7 +1616,7 @@ class PlaybackActivity : FragmentActivity() {
             .build()
         val bandwidthMeter = androidx.media3.exoplayer.upstream.DefaultBandwidthMeter.getSingletonInstance(this)
 
-        player2 = ExoPlayer.Builder(this)
+        player2 = ExoPlayer.Builder(this, createTextOffsetRenderersFactory())
             .setMediaSourceFactory(mediaSourceFactory)
             .setLoadControl(loadControl)
             .setBandwidthMeter(bandwidthMeter)

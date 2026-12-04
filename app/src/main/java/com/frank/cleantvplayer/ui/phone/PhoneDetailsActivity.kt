@@ -168,6 +168,16 @@ class PhoneDetailsActivity : FragmentActivity() {
             launchExternalPlayer(item)
         }
 
+        updateClearCacheButton()
+        binding.btnClearCache.setOnClickListener {
+            lifecycleScope.launch {
+                val freed = com.frank.cleantvplayer.util.CacheClearHelper.clearTitleCache(this@PhoneDetailsActivity)
+                val freedStr = com.frank.cleantvplayer.util.CacheClearHelper.formatBytes(freed)
+                Toast.makeText(this@PhoneDetailsActivity, "Cleared cache: $freedStr freed", Toast.LENGTH_SHORT).show()
+                updateClearCacheButton()
+            }
+        }
+
         // DVR Record Button
         if (item.isLive) {
             binding.btnRecord.visibility = View.VISIBLE
@@ -451,5 +461,18 @@ class PhoneDetailsActivity : FragmentActivity() {
         }
         androidx.core.content.ContextCompat.startForegroundService(this, intent)
         Toast.makeText(this, "Download started: $title", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun updateClearCacheButton() {
+        val hasCache = com.frank.cleantvplayer.util.CacheClearHelper.hasTitleCache(this)
+        if (hasCache) {
+            val sizeStr = com.frank.cleantvplayer.util.CacheClearHelper.formatBytes(
+                com.frank.cleantvplayer.util.CacheClearHelper.getCacheSizeBytes(this)
+            )
+            binding.btnClearCache.text = "Clear Cache ($sizeStr)"
+            binding.btnClearCache.visibility = View.VISIBLE
+        } else {
+            binding.btnClearCache.visibility = View.GONE
+        }
     }
 }
