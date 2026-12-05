@@ -1,8 +1,18 @@
 package com.frank.cleantvplayer.ui
 
 import android.app.AlertDialog
+import android.app.PendingIntent
+import android.app.PictureInPictureParams
+import android.app.RemoteAction
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.graphics.drawable.Icon
+import android.os.Build
+import android.util.Rational
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -116,6 +126,7 @@ class PlaybackActivity : FragmentActivity() {
         const val EXTRA_SECOND_STREAM_ID = "extra_second_stream_id"
         const val EXTRA_SECOND_IS_IMPORTED = "extra_second_is_imported"
         const val EXTRA_SECOND_POSTER_URL = "extra_second_poster_url"
+        private const val ACTION_PIP_TOGGLE_PLAY = "com.frank.cleantvplayer.ACTION_PIP_TOGGLE_PLAY"
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -210,6 +221,7 @@ class PlaybackActivity : FragmentActivity() {
         setupSubtitleButton()
         setupFavoriteButton()
         setupAddChannelButton()
+        setupPipButton()
         setupSkipButtons()
         setupSpeedButton()
         setupAudioButton()
@@ -260,6 +272,111 @@ class PlaybackActivity : FragmentActivity() {
             }
         } else {
             binding.btnAddChannel.visibility = View.GONE
+        }
+    }
+
+    private val pipActionReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != ACTION_PIP_TOGGLE_PLAY) return
+            val exo = player ?: return
+            if (exo.isPlaying) {
+                exo.pause()
+            } else {
+                exo.play()
+            }
+            updatePipParams()
+        }
+    }
+    private var isPipReceiverRegistered = false
+
+    private fun setupPipButton() {
+        val pipSupported = !isLive &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+        if (pipSupported) {
+            binding.btnPip.visibility = View.VISIBLE
+            binding.btnPip.setOnClickListener {
+                enterPipMode()
+            }
+        } else {
+            binding.btnPip.visibility = View.GONE
+        }
+    }
+
+    private fun buildPipParams(): PictureInPictureParams? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return null
+        val vs = player?.videoSize
+        val aspect = if (vs != null && vs.width > 0 && vs.height > 0) {
+            val ratio = vs.width.toFloat() / vs.height.toFloat()
+            when {
+                ratio < 0.42f -> Rational(42, 100)
+                ratio > 2.38f -> Rational(238, 100)
+                else -> Rational(vs.width, vs.height)
+            }
+        } else {
+            Rational(16, 9)
+        }
+        val playing = player?.isPlaying == true
+        val iconRes = if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
+        val label = if (playing) "Pause" else "Play"
+        val pendingIntent = PendingIntent.getBroadcast(
+            this,
+            1001,
+            Intent(ACTION_PIP_TOGGLE_PLAY).setPackage(packageName),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val action = RemoteAction(Icon.createWithResource(this, iconRes), label, label, pendingIntent)
+        return PictureInPictureParams.Builder()
+            .setAspectRatio(aspect)
+            .setActions(listOf(action))
+            .build()
+    }
+
+    private fun updatePipParams() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isInPictureInPictureMode) {
+            buildPipParams()?.let { setPictureInPictureParams(it) }
+        }
+    }
+
+    private fun enterPipMode() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        if (!packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return
+        binding.playerView.hideController()
+        binding.topControlsLayout.visibility = View.GONE
+        val params = buildPipParams() ?: return
+        try {
+            enterPictureInPictureMode(params)
+        } catch (e: Exception) {
+            Log.w("PlaybackActivity", "Failed to enter PiP: ${e.message}")
+            binding.topControlsLayout.visibility = View.VISIBLE
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        if (isInPictureInPictureMode) {
+            binding.topControlsLayout.visibility = View.GONE
+            binding.playerView.useController = false
+            if (!isPipReceiverRegistered) {
+                ContextCompat.registerReceiver(
+                    this,
+                    pipActionReceiver,
+                    IntentFilter(ACTION_PIP_TOGGLE_PLAY),
+                    ContextCompat.RECEIVER_NOT_EXPORTED
+                )
+                isPipReceiverRegistered = true
+            }
+            updatePipParams()
+        } else {
+            binding.playerView.useController = true
+            binding.topControlsLayout.visibility = View.VISIBLE
+            binding.playerView.showController()
+            if (isPipReceiverRegistered) {
+                try {
+                    unregisterReceiver(pipActionReceiver)
+                } catch (_: Exception) {}
+                isPipReceiverRegistered = false
+            }
         }
     }
 
@@ -414,6 +531,10 @@ class PlaybackActivity : FragmentActivity() {
             .build().apply {
             playWhenReady = true
             addListener(object : Player.Listener {
+                override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    updatePipParams()
+                }
+
                 override fun onPlaybackStateChanged(playbackState: Int) {
                     if (playbackState == Player.STATE_BUFFERING) {
                         binding.layoutBuffering.visibility = View.VISIBLE
@@ -1318,7 +1439,7 @@ class PlaybackActivity : FragmentActivity() {
     }
 
     private fun saveCurrentPlaybackPosition() {
-        if (isLive || mediaId.isBlank()) return
+        if (isLive || mediaId.isBlank() || mediaType.equals("TRAILER", ignoreCase = true)) return
         val currentExo = player ?: return
         val current = currentExo.currentPosition
         val duration = currentExo.duration
@@ -1505,22 +1626,34 @@ class PlaybackActivity : FragmentActivity() {
 
     override fun onPause() {
         super.onPause()
+        val inPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode
         saveCurrentPlaybackPosition()
-        saveJob?.cancel()
-        player?.pause()
-        player2?.pause()
+        if (!inPip) {
+            saveJob?.cancel()
+            player?.pause()
+            player2?.pause()
+        }
     }
 
     override fun onStop() {
         super.onStop()
+        val inPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode
         saveCurrentPlaybackPosition()
-        saveJob?.cancel()
-        player?.pause()
-        player2?.pause()
+        if (!inPip) {
+            saveJob?.cancel()
+            player?.pause()
+            player2?.pause()
+        }
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        if (isPipReceiverRegistered) {
+            try {
+                unregisterReceiver(pipActionReceiver)
+            } catch (_: Exception) {}
+            isPipReceiverRegistered = false
+        }
         castListener?.let { com.frank.cleantvplayer.cast.CastManager.removeListener(it) }
         bufferingTimeoutRunnable?.let { binding.root.removeCallbacks(it) }
         feedbackRunnable?.let { binding.tvSeekFeedback.removeCallbacks(it) }

@@ -14,6 +14,7 @@ data class MediaItem(
     @SerializedName("is_live", alternate = ["isLive"]) val isLiveRaw: Int? = null,
     @SerializedName("live_url", alternate = ["streamUrl", "url"]) val streamUrl: String? = null,
     @SerializedName("durationMs") val durationMs: Long? = null,
+    val resumePositionMs: Long? = null,
     @SerializedName("type") private val explicitType: String? = null,
     @SerializedName("published_at", alternate = ["published", "created_at", "time", "date", "timestamp"]) val publishedAt: String? = null,
     @SerializedName("episode_name", alternate = ["episode_title", "episodeName"]) val episodeName: String? = null,
@@ -178,6 +179,7 @@ data class ListSeason(
     @SerializedName("serie_name", alternate = ["name", "title"]) val name: String = "",
     @SerializedName("serie_overview", alternate = ["overview", "description"]) val overview: String? = null,
     @SerializedName("serie_backdrop", alternate = ["backdrop", "background"]) val backdrop: String? = null,
+    @SerializedName("trailer") val trailer: String? = null,
     @SerializedName("seasons") val seasons: List<SeriesSeason> = emptyList()
 ) : Serializable
 
@@ -209,5 +211,19 @@ data class MovieDetailResponse(
     @SerializedName("description", alternate = ["overview", "plot"]) val description: String? = null,
     @SerializedName("cover", alternate = ["poster", "posterUrl"]) val cover: String? = null,
     @SerializedName("background", alternate = ["backdrop", "backdropUrl"]) val background: String? = null,
-    @SerializedName("duration", alternate = ["runtime"]) val duration: String? = null
+    @SerializedName("duration", alternate = ["runtime"]) val duration: String? = null,
+    @SerializedName("trailer") val trailer: String? = null
 ) : Serializable
+
+fun String?.toPlayableTrailerUrl(): String? {
+    val trimmed = this?.trim() ?: return null
+    if (trimmed.isEmpty() || trimmed == "0" || trimmed.equals("null", true) ||
+        trimmed.equals("false", true) || trimmed.equals("NA", true)
+    ) {
+        return null
+    }
+    if (!trimmed.startsWith("http://", ignoreCase = true) && !trimmed.startsWith("https://", ignoreCase = true)) {
+        return null
+    }
+    return trimmed
+}

@@ -26,6 +26,7 @@ import com.frank.cleantvplayer.data.MediaApiClient
 import com.frank.cleantvplayer.data.MediaItem
 import com.frank.cleantvplayer.data.PlaybackPositionRepository
 import com.frank.cleantvplayer.data.ProviderConfig
+import com.frank.cleantvplayer.data.toPlayableTrailerUrl
 import com.frank.cleantvplayer.dvr.DvrScheduler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -36,6 +37,7 @@ class VideoDetailsFragment : DetailsSupportFragment() {
     private lateinit var rowsAdapter: ArrayObjectAdapter
     private lateinit var detailsOverview: DetailsOverviewRow
     private lateinit var actionsAdapter: ArrayObjectAdapter
+    private var playableTrailerUrl: String? = null
 
     companion object {
         private const val ACTION_PLAY = 1L
@@ -47,6 +49,7 @@ class VideoDetailsFragment : DetailsSupportFragment() {
         private const val ACTION_WATCH_LATER = 7L
         private const val ACTION_AUTOPLAY = 8L
         private const val ACTION_CLEAR_CACHE = 9L
+        private const val ACTION_TRAILER = 10L
 
         fun newInstance(item: MediaItem?): VideoDetailsFragment {
             return VideoDetailsFragment().apply {
@@ -111,6 +114,9 @@ class VideoDetailsFragment : DetailsSupportFragment() {
             actionsAdapter.add(Action(ACTION_AUTOPLAY, if (autoplayOn) "Autoplay Episodes: ON" else "Autoplay Episodes: OFF"))
         }
         actionsAdapter.add(Action(ACTION_PLAY_EXTERNAL, "Play with External Player"))
+        if (!playableTrailerUrl.isNullOrBlank()) {
+            actionsAdapter.add(Action(ACTION_TRAILER, "▶ Watch Trailer"))
+        }
         if (com.frank.cleantvplayer.util.CacheClearHelper.hasTitleCache(requireContext())) {
             val cacheStr = com.frank.cleantvplayer.util.CacheClearHelper.formatBytes(
                 com.frank.cleantvplayer.util.CacheClearHelper.getCacheSizeBytes(requireContext())
@@ -216,6 +222,21 @@ class VideoDetailsFragment : DetailsSupportFragment() {
                 ACTION_PLAY_EXTERNAL -> {
                     launchExternalPlayer(item)
                 }
+                ACTION_TRAILER -> {
+                    val tUrl = playableTrailerUrl
+                    if (!tUrl.isNullOrBlank()) {
+                        val intent = Intent(requireContext(), PlaybackActivity::class.java).apply {
+                            putExtra(PlaybackActivity.EXTRA_STREAM_URL, tUrl)
+                            putExtra(PlaybackActivity.EXTRA_TITLE, "${item.title} (Trailer)")
+                            putExtra(PlaybackActivity.EXTRA_STREAM_ID, -1)
+                            putExtra(PlaybackActivity.EXTRA_IS_LIVE, false)
+                            putExtra(PlaybackActivity.EXTRA_MEDIA_TYPE, "TRAILER")
+                            putExtra(PlaybackActivity.EXTRA_MEDIA_ID, "")
+                            putExtra(PlaybackActivity.EXTRA_POSTER_URL, item.posterUrl)
+                        }
+                        startActivity(intent)
+                    }
+                }
                 ACTION_DOWNLOAD -> {
                     startVodDownload(
                         title = item.title,
@@ -304,6 +325,27 @@ class VideoDetailsFragment : DetailsSupportFragment() {
 
         if (item.type.equals("SERIES", ignoreCase = true)) {
             loadSeriesSeasonsAndEpisodes(item)
+        } else if (!item.isLive && (item.streamId ?: 0) > 0) {
+            loadMovieTrailer(item.streamId!!)
+        }
+    }
+
+    private fun loadMovieTrailer(movieId: Int) {
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                val authRepo = AuthRepository(requireContext())
+                val apiClient = MediaApiClient.getInstance(requireContext())
+                val detail = apiClient.getMovieDetail(movieId, authRepo.token)
+                val tUrl = detail?.trailer.toPlayableTrailerUrl()
+                if (tUrl != null) {
+                    withContext(Dispatchers.Main) {
+                        if (isDetached || !isAdded) return@withContext
+                        playableTrailerUrl = tUrl
+                        updateActions()
+                    }
+                }
+            } catch (_: Exception) {
+            }
         }
     }
 
@@ -317,6 +359,11 @@ class VideoDetailsFragment : DetailsSupportFragment() {
 
                 withContext(Dispatchers.Main) {
                     if (isDetached || !isAdded) return@withContext
+                    val tUrl = listSeason?.trailer.toPlayableTrailerUrl()
+                    if (tUrl != null) {
+                        playableTrailerUrl = tUrl
+                        updateActions()
+                    }
                     val seasons = listSeason?.seasons ?: emptyList()
                     val cardPresenter = CardPresenter()
 

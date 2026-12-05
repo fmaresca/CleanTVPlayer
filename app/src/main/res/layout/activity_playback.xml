@@ -116,6 +116,20 @@
             android:visibility="gone" />
 
         <Button
+            android:id="@+id/btnPip"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:text="PiP"
+            android:textColor="@color/text_white"
+            android:background="@drawable/bg_player_control_btn"
+            app:backgroundTint="@null"
+            android:paddingStart="14dp"
+            android:paddingEnd="14dp"
+            android:focusable="true"
+            android:visibility="gone" />
+
+        <Button
             android:id="@+id/btnAddChannel"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"

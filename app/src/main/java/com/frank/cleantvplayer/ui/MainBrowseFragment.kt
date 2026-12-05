@@ -307,6 +307,7 @@ class MainBrowseFragment : BrowseSupportFragment() {
                 // 8. Settings, Account, Categories & Diagnostics
                 val settingsAdapter = ArrayObjectAdapter(cardPresenter)
                 settingsAdapter.add("Account & Subscription")
+                settingsAdapter.add("Watchlist")
                 settingsAdapter.add("Browse by Category")
                 settingsAdapter.add("Customer Support")
                 settingsAdapter.add("Live TV EPG Guide")
@@ -458,6 +459,18 @@ class MainBrowseFragment : BrowseSupportFragment() {
         when (action) {
             "Account & Subscription" -> {
                 showAccountInfoDialog()
+            }
+            "Watchlist" -> {
+                com.frank.cleantvplayer.util.WatchlistDialogHelper.show(
+                    context = requireContext(),
+                    onOpenDetails = { item ->
+                        val intent = Intent(requireContext(), VideoDetailsActivity::class.java).apply {
+                            putExtra(VideoDetailsActivity.EXTRA_MEDIA_ITEM, item)
+                        }
+                        startActivity(intent)
+                    },
+                    onChanged = { refreshWatchLaterRow() }
+                )
             }
             "Browse by Category" -> {
                 showCategoryBrowserDialog()

@@ -226,6 +226,19 @@
         </LinearLayout>
 
         <Button
+            android:id="@+id/btnWatchTrailer"
+            android:layout_width="match_parent"
+            android:layout_height="42dp"
+            android:layout_marginStart="16dp"
+            android:layout_marginEnd="16dp"
+            android:layout_marginTop="8dp"
+            android:text="▶ Watch Trailer"
+            android:textSize="13sp"
+            android:textColor="@color/accent_gold"
+            android:backgroundTint="@color/card_background"
+            android:visibility="gone" />
+
+        <Button
             android:id="@+id/btnClearCache"
             android:layout_width="match_parent"
             android:layout_height="40dp"

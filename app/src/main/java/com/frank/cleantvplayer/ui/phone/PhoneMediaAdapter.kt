@@ -63,10 +63,11 @@ class PhoneMediaAdapter(
 
         // Resume progress if duration and playback position available
         val duration = item.durationMs ?: 0L
-        if (duration > 0) {
+        val resumePos = item.resumePositionMs ?: 0L
+        if (duration > 0 && resumePos > 0) {
             holder.binding.pbResumeProgress.visibility = View.VISIBLE
             holder.binding.pbResumeProgress.max = 100
-            holder.binding.pbResumeProgress.progress = 50 // relative progress indicator
+            holder.binding.pbResumeProgress.progress = ((resumePos * 100) / duration).toInt().coerceIn(1, 99)
         } else {
             holder.binding.pbResumeProgress.visibility = View.GONE
         }

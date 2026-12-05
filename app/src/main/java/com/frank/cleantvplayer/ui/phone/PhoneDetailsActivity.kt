@@ -22,6 +22,7 @@ import com.frank.cleantvplayer.data.MediaItem
 import com.frank.cleantvplayer.data.PlaybackPositionRepository
 import com.frank.cleantvplayer.data.ProviderConfig
 import com.frank.cleantvplayer.data.SeriesSeason
+import com.frank.cleantvplayer.data.toPlayableTrailerUrl
 import com.frank.cleantvplayer.databinding.ActivityPhoneDetailsBinding
 import com.frank.cleantvplayer.dvr.DvrScheduler
 import com.frank.cleantvplayer.ui.PlaybackActivity
@@ -253,11 +254,34 @@ class PhoneDetailsActivity : FragmentActivity() {
                                     binding.tvDuration.text = detail.duration
                                     binding.tvDuration.visibility = View.VISIBLE
                                 }
+                                bindTrailerButton(detail.trailer.toPlayableTrailerUrl())
                             }
                         }
                     }
                 }
             }
+        }
+    }
+
+    private fun bindTrailerButton(trailerUrl: String?) {
+        if (trailerUrl == null) {
+            binding.btnWatchTrailer.visibility = View.GONE
+            binding.btnWatchTrailer.setOnClickListener(null)
+            return
+        }
+        binding.btnWatchTrailer.visibility = View.VISIBLE
+        binding.btnWatchTrailer.setOnClickListener {
+            val item = mediaItem ?: return@setOnClickListener
+            val intent = Intent(this, PlaybackActivity::class.java).apply {
+                putExtra(PlaybackActivity.EXTRA_STREAM_URL, trailerUrl)
+                putExtra(PlaybackActivity.EXTRA_TITLE, "${item.title} (Trailer)")
+                putExtra(PlaybackActivity.EXTRA_STREAM_ID, -1)
+                putExtra(PlaybackActivity.EXTRA_IS_LIVE, false)
+                putExtra(PlaybackActivity.EXTRA_MEDIA_TYPE, "TRAILER")
+                putExtra(PlaybackActivity.EXTRA_MEDIA_ID, "")
+                putExtra(PlaybackActivity.EXTRA_POSTER_URL, item.posterUrl)
+            }
+            startActivity(intent)
         }
     }
 
@@ -318,6 +342,8 @@ class PhoneDetailsActivity : FragmentActivity() {
             val details = apiClient.getSeriesDetails(seriesId, authRepository.token)
             withContext(Dispatchers.Main) {
                 binding.pbEpisodesLoading.visibility = View.GONE
+        val trailerUrl = details?.trailer.toPlayableTrailerUrl()
+        bindTrailerButton(trailerUrl)
                 if (details != null && details.seasons.isNotEmpty()) {
                     if (!details.overview.isNullOrBlank()) {
                         binding.tvOverview.text = details.overview

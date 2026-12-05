@@ -191,6 +191,27 @@ class PhoneHomeActivity : FragmentActivity() {
     private fun initSections() {
         val inflater = LayoutInflater.from(this)
 
+        // 0. Continue Watching Section (before Favorites, matching portal order)
+        continueWatchingSectionBinding = ItemPhoneSectionBinding.inflate(inflater, binding.sectionsContainer, true).apply {
+            tvSectionTitle.text = "▶ Continue Watching"
+            continueWatchingAdapter = PhoneMediaAdapter { item ->
+                val intent = Intent(this@PhoneHomeActivity, PlaybackActivity::class.java).apply {
+                    putExtra(PlaybackActivity.EXTRA_STREAM_URL, item.streamUrl)
+                    putExtra(PlaybackActivity.EXTRA_TITLE, item.title)
+                    putExtra(PlaybackActivity.EXTRA_STREAM_ID, item.streamId ?: -1)
+                    putExtra(PlaybackActivity.EXTRA_MEDIA_ID, item.id)
+                    putExtra(PlaybackActivity.EXTRA_IS_LIVE, false)
+                    putExtra(PlaybackActivity.EXTRA_MEDIA_TYPE, item.type)
+                    putExtra(PlaybackActivity.EXTRA_POSTER_URL, item.posterUrl)
+                    putExtra(PlaybackActivity.EXTRA_RESTART, false)
+                }
+                startActivity(intent)
+            }
+            rvSectionItems.layoutManager = LinearLayoutManager(this@PhoneHomeActivity, LinearLayoutManager.HORIZONTAL, false)
+            rvSectionItems.adapter = continueWatchingAdapter
+            root.visibility = View.GONE
+        }
+
         // 0.5 Favorites Section
         favoritesSectionBinding = ItemPhoneSectionBinding.inflate(inflater, binding.sectionsContainer, true).apply {
             tvSectionTitle.text = "★ Favorites"
@@ -267,18 +288,7 @@ class PhoneHomeActivity : FragmentActivity() {
             root.visibility = View.GONE
         }
 
-        // 2. Continue Watching Section
-        continueWatchingSectionBinding = ItemPhoneSectionBinding.inflate(inflater, binding.sectionsContainer, true).apply {
-            tvSectionTitle.text = "▶ Continue Watching"
-            continueWatchingAdapter = PhoneMediaAdapter { item ->
-                openDetails(item)
-            }
-            rvSectionItems.layoutManager = LinearLayoutManager(this@PhoneHomeActivity, LinearLayoutManager.HORIZONTAL, false)
-            rvSectionItems.adapter = continueWatchingAdapter
-            root.visibility = View.GONE
-        }
-
-        // 3. Movies Section
+        // 2. Movies Section
         moviesSectionBinding = ItemPhoneSectionBinding.inflate(inflater, binding.sectionsContainer, true).apply {
             tvSectionTitle.text = "🎬 Movies & Cinema"
             moviesAdapter = PhoneMediaAdapter { item ->
@@ -506,10 +516,13 @@ class PhoneHomeActivity : FragmentActivity() {
             val items = positions.map { pos ->
                 MediaItem(
                     code = if (pos.streamId > 0) pos.streamId else pos.id.toIntOrNull(),
+                    rawId = pos.id,
                     title = pos.title.ifBlank { "Resume" },
                     cover = pos.posterUrl,
                     streamUrl = pos.streamUrl,
-                    durationMs = pos.durationMs
+                    durationMs = pos.durationMs,
+                    resumePositionMs = pos.positionMs,
+                    explicitType = pos.type
                 )
             }
             continueWatchingAdapter.updateItems(items)
@@ -578,6 +591,7 @@ class PhoneHomeActivity : FragmentActivity() {
     private fun showOptionsDialog() {
         val options = arrayOf(
             "Account & Subscription",
+            "Watchlist",
             "Browse by Category",
             "Customer Support",
             "Live TV Guide",
@@ -597,18 +611,19 @@ class PhoneHomeActivity : FragmentActivity() {
             .setItems(options) { _, which ->
                 when (which) {
                     0 -> showAccountDialog()
-                    1 -> showCategoryDialog()
-                    2 -> showSupportDialog()
-                    3 -> startActivity(Intent(this, PhoneEpgActivity::class.java))
-                    4 -> showChannelManagementDialog()
-                    5 -> startActivity(Intent(this, com.frank.cleantvplayer.ui.ImportM3uActivity::class.java))
-                    6 -> showBackupRestoreDialog()
-                    7 -> showClearCacheDialog()
-                    8 -> showLabsDialog()
-                    9 -> showInterfaceModeDialog()
-                    10 -> showDiagnosticsDialog()
-                    11 -> showServerSettingsDialog()
-                    12 -> {
+                    1 -> showWatchlistDialog()
+                    2 -> showCategoryDialog()
+                    3 -> showSupportDialog()
+                    4 -> startActivity(Intent(this, PhoneEpgActivity::class.java))
+                    5 -> showChannelManagementDialog()
+                    6 -> startActivity(Intent(this, com.frank.cleantvplayer.ui.ImportM3uActivity::class.java))
+                    7 -> showBackupRestoreDialog()
+                    8 -> showClearCacheDialog()
+                    9 -> showLabsDialog()
+                    10 -> showInterfaceModeDialog()
+                    11 -> showDiagnosticsDialog()
+                    12 -> showServerSettingsDialog()
+                    13 -> {
                         authRepository.logout()
                         startActivity(Intent(this, LoginActivity::class.java))
                         finish()
@@ -636,8 +651,17 @@ class PhoneHomeActivity : FragmentActivity() {
             .show()
     }
 
+    private fun showWatchlistDialog() {
+        com.frank.cleantvplayer.util.WatchlistDialogHelper.show(
+            context = this,
+            onOpenDetails = { item -> openDetails(item) },
+            onChanged = { refreshWatchLater() }
+        )
+    }
+
     private fun showHamburgerMenuDialog() {
         val menuItems = arrayOf(
+            "Watchlist",
             "Channel Options (Sort & Hide)",
             "Import channels (M3U)",
             "Backup & Restore Settings",
@@ -648,11 +672,12 @@ class PhoneHomeActivity : FragmentActivity() {
             .setTitle("DaoTV Menu")
             .setItems(menuItems) { _, which ->
                 when (which) {
-                    0 -> showChannelManagementDialog()
-                    1 -> startActivity(Intent(this, com.frank.cleantvplayer.ui.ImportM3uActivity::class.java))
-                    2 -> showBackupRestoreDialog()
-                    3 -> showLabsDialog()
-                    4 -> showInterfaceModeDialog()
+                    0 -> showWatchlistDialog()
+                    1 -> showChannelManagementDialog()
+                    2 -> startActivity(Intent(this, com.frank.cleantvplayer.ui.ImportM3uActivity::class.java))
+                    3 -> showBackupRestoreDialog()
+                    4 -> showLabsDialog()
+                    5 -> showInterfaceModeDialog()
                 }
             }
             .setNegativeButton("Close", null)
