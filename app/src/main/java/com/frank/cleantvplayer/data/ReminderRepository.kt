@@ -82,16 +82,31 @@ class ReminderRepository private constructor(context: Context) {
     }
 
     @Synchronized
-    fun getDueReminders(currentEpochMs: Long = System.currentTimeMillis()): List<ReminderItem> {
-        val windowBefore = 60_000L // 1 minute before start
+    fun getReminder(id: String): ReminderItem? = remindersMap[id]
+
+    @Synchronized
+    fun markNotified(id: String): Boolean {
+        val existing = remindersMap[id] ?: return false
+        if (existing.notified) return false
+        existing.notified = true
+        persistToFile()
+        return true
+    }
+
+    @Synchronized
+    fun getDueReminders(
+        currentEpochMs: Long = System.currentTimeMillis(),
+        markNotified: Boolean = true
+    ): List<ReminderItem> {
+        val windowBefore = LEAD_TIME_MS // 5 minutes before start
         val windowAfter = 180_000L // 3 minutes after start
         val due = remindersMap.values.filter {
             !it.notified && currentEpochMs in (it.startEpochMs - windowBefore)..(it.startEpochMs + windowAfter)
         }
-        due.forEach {
-            it.notified = true
-        }
-        if (due.isNotEmpty()) {
+        if (markNotified && due.isNotEmpty()) {
+            due.forEach {
+                it.notified = true
+            }
             persistToFile()
         }
         return due
@@ -108,6 +123,8 @@ class ReminderRepository private constructor(context: Context) {
     }
 
     companion object {
+        const val LEAD_TIME_MS = 5 * 60 * 1000L // 5 minutes before programme start
+
         @Volatile
         private var instance: ReminderRepository? = null
 

@@ -52,10 +52,14 @@ class PhoneMediaAdapter(
             holder.binding.tvEpisodeStrip.visibility = View.GONE
         }
 
-        // Black recency pill at top (real publishedAt timestamp)
+        // Black recency pill at top (real publishedAt timestamp), or year/rating metadata if present
         val recency = formatRecency(item.publishedAt)
+        val meta = if (recency == null) item.formatMetadataText() else null
         if (recency != null) {
             holder.binding.tvBadge.text = recency
+            holder.binding.tvBadge.visibility = View.VISIBLE
+        } else if (meta != null) {
+            holder.binding.tvBadge.text = meta
             holder.binding.tvBadge.visibility = View.VISIBLE
         } else {
             holder.binding.tvBadge.visibility = View.GONE

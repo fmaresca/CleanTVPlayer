@@ -61,11 +61,13 @@ class PlaybackActivity : FragmentActivity() {
     private var player: ExoPlayer? = null
     private var activeStreamUrl: String? = null
     private var videoTitle: String = "Video"
+    private var baseSeriesTitle: String = "Video"
     private var streamId: Int = -1
     private var isLive: Boolean = false
     private var mediaType: String = "MOVIE"
     private var seriesSeason: Int = 1
     private var seriesEpisode: Int = 1
+    private var hasKnownEpisodeIdentity: Boolean = true
     private var mediaId: String = ""
     private var posterUrl: String? = null
     private var saveJob: Job? = null
@@ -116,6 +118,7 @@ class PlaybackActivity : FragmentActivity() {
         const val EXTRA_RESTART = "extra_restart"
         const val EXTRA_SEASON = "extra_season"
         const val EXTRA_EPISODE = "extra_episode"
+        const val EXTRA_BASE_TITLE = "extra_base_title"
         const val EXTRA_IS_IMPORTED = "extra_is_imported"
         const val EXTRA_USER_AGENT = "extra_user_agent"
 
@@ -144,12 +147,32 @@ class PlaybackActivity : FragmentActivity() {
 
         activeStreamUrl = intent.getStringExtra(EXTRA_STREAM_URL)
         videoTitle = intent.getStringExtra(EXTRA_TITLE) ?: "Video"
+        baseSeriesTitle = intent.getStringExtra(EXTRA_BASE_TITLE)?.takeIf { it.isNotBlank() }
+            ?: videoTitle.replace(Regex("(\\s+-\\s+S\\d+E\\d+(?::.*?)?)+$", RegexOption.IGNORE_CASE), "").ifBlank { videoTitle }
         streamId = intent.getIntExtra(EXTRA_STREAM_ID, -1)
         isLive = intent.getBooleanExtra(EXTRA_IS_LIVE, false)
         mediaType = intent.getStringExtra(EXTRA_MEDIA_TYPE) ?: if (isLive) "LIVE" else "MOVIE"
         posterUrl = intent.getStringExtra(EXTRA_POSTER_URL)
-        seriesSeason = intent.getIntExtra(EXTRA_SEASON, 1)
-        seriesEpisode = intent.getIntExtra(EXTRA_EPISODE, 1)
+        val hasSeasonExtra = intent.hasExtra(EXTRA_SEASON)
+        val hasEpisodeExtra = intent.hasExtra(EXTRA_EPISODE)
+        if (hasSeasonExtra && hasEpisodeExtra) {
+            seriesSeason = intent.getIntExtra(EXTRA_SEASON, 1)
+            seriesEpisode = intent.getIntExtra(EXTRA_EPISODE, 1)
+            hasKnownEpisodeIdentity = true
+        } else {
+            val seMatch = Regex("\\s+-\\s+S(\\d+)E(\\d+)", RegexOption.IGNORE_CASE)
+                .findAll(videoTitle)
+                .lastOrNull()
+            if (seMatch != null) {
+                seriesSeason = seMatch.groupValues[1].toIntOrNull() ?: 1
+                seriesEpisode = seMatch.groupValues[2].toIntOrNull() ?: 1
+                hasKnownEpisodeIdentity = true
+            } else {
+                seriesSeason = intent.getIntExtra(EXTRA_SEASON, 1)
+                seriesEpisode = intent.getIntExtra(EXTRA_EPISODE, 1)
+                hasKnownEpisodeIdentity = !mediaType.equals("SERIES", ignoreCase = true)
+            }
+        }
         isImported = intent.getBooleanExtra(EXTRA_IS_IMPORTED, false) || (streamId <= 0 && isLive)
         customUserAgent = intent.getStringExtra(EXTRA_USER_AGENT)
 
@@ -568,7 +591,12 @@ class PlaybackActivity : FragmentActivity() {
                         if (!isLive && mediaId.isNotBlank()) {
                             val exo = player
                             val duration = exo?.duration ?: 0L
-                            val type = if (activeStreamUrl?.startsWith("/") == true || activeStreamUrl?.startsWith("file://") == true) "RECORDING" else "MOVIE"
+                            val type = when {
+                                activeStreamUrl?.startsWith("/") == true || activeStreamUrl?.startsWith("file://") == true -> "RECORDING"
+                                mediaType.equals("SERIES", ignoreCase = true) -> "SERIES"
+                                else -> "MOVIE"
+                            }
+                            val saveEpisodeIdentity = mediaType.equals("SERIES", ignoreCase = true) && hasKnownEpisodeIdentity
                             PlaybackPositionRepository.getInstance(this@PlaybackActivity).savePosition(
                                 id = mediaId,
                                 title = videoTitle,
@@ -578,7 +606,9 @@ class PlaybackActivity : FragmentActivity() {
                                 streamUrl = activeStreamUrl,
                                 streamId = streamId,
                                 posterUrl = posterUrl,
-                                isLive = false
+                                isLive = false,
+                                season = if (saveEpisodeIdentity) seriesSeason else null,
+                                episode = if (saveEpisodeIdentity) seriesEpisode else null
                             )
                             val pos = PlaybackPositionRepository.getInstance(this@PlaybackActivity).getPosition(mediaId)
                             if (pos != null) {
@@ -1020,7 +1050,7 @@ class PlaybackActivity : FragmentActivity() {
     private fun handleEpisodeEnded() {
         val authRepo = AuthRepository(this)
         val token = authRepo.token
-        if (token.isBlank() || streamId <= 0) return
+        if (token.isBlank() || streamId <= 0 || !hasKnownEpisodeIdentity) return
         if (!com.frank.cleantvplayer.util.AutoplayPreferences.isAutoplayEnabled(this, streamId.toString())) {
             return
         }
@@ -1078,7 +1108,8 @@ class PlaybackActivity : FragmentActivity() {
             putExtra(EXTRA_SEASON, episode.season)
             putExtra(EXTRA_EPISODE, episode.episodeNumber)
             putExtra(EXTRA_MEDIA_ID, epMediaId)
-            putExtra(EXTRA_TITLE, "${videoTitle.substringBefore(" - S")} - S${episode.season}E${episode.episodeNumber}: ${episode.name}")
+            putExtra(EXTRA_TITLE, "$baseSeriesTitle - S${episode.season}E${episode.episodeNumber}: ${episode.name}")
+            putExtra(EXTRA_BASE_TITLE, baseSeriesTitle)
             putExtra(EXTRA_IS_LIVE, false)
             putExtra(EXTRA_MEDIA_TYPE, "SERIES")
             putExtra(EXTRA_POSTER_URL, episode.cover ?: episode.backdrop ?: posterUrl)
@@ -1091,19 +1122,19 @@ class PlaybackActivity : FragmentActivity() {
     }
 
     private fun setupFavoriteButton() {
-        if (!isLive) {
-            binding.btnFavorite.visibility = View.GONE
-            return
+        val isSeries = mediaType.equals("SERIES", ignoreCase = true)
+        val favKey = when {
+            isLive -> if (streamId > 0) streamId.toString() else mediaId
+            isSeries -> if (streamId > 0) streamId.toString() else mediaId.substringBefore("_s")
+            else -> if (streamId > 0) streamId.toString() else mediaId
         }
-        val isTv = com.frank.cleantvplayer.util.DeviceModeManager.isTv(this)
-        if (isTv) {
+        if (mediaType.equals("TRAILER", ignoreCase = true) || favKey.isBlank()) {
             binding.btnFavorite.visibility = View.GONE
             return
         }
         binding.btnFavorite.visibility = View.VISIBLE
         val favRepo = com.frank.cleantvplayer.data.FavoritesRepository.getInstance(this)
         val authRepo = AuthRepository(this)
-        val channelId = if (streamId > 0) streamId.toString() else mediaId
 
         fun updateFavUi(isFav: Boolean) {
             if (isFav) {
@@ -1115,29 +1146,47 @@ class PlaybackActivity : FragmentActivity() {
             }
         }
 
-        updateFavUi(favRepo.isFavorite(channelId))
+        updateFavUi(favRepo.isFavorite(favKey))
 
         binding.btnFavorite.setOnClickListener {
-            val nowFav = if (streamId > 0) {
-                val ch = com.frank.cleantvplayer.data.Channel(
-                    streamId = streamId,
-                    name = videoTitle,
-                    logoUrl = posterUrl,
-                    streamUrl = activeStreamUrl
-                )
-                favRepo.toggleFavoriteChannel(ch, authRepo.token)
+            val nowFav = if (isLive) {
+                if (streamId > 0) {
+                    val ch = com.frank.cleantvplayer.data.Channel(
+                        streamId = streamId,
+                        name = videoTitle,
+                        logoUrl = posterUrl,
+                        streamUrl = activeStreamUrl
+                    )
+                    favRepo.toggleFavoriteChannel(ch, authRepo.token)
+                } else {
+                    val item = com.frank.cleantvplayer.data.MediaItem(
+                        rawId = mediaId.takeIf { it.isNotBlank() },
+                        title = videoTitle,
+                        explicitType = "LIVE",
+                        isLiveRaw = 1,
+                        streamUrl = activeStreamUrl,
+                        cover = posterUrl
+                    )
+                    favRepo.toggleFavorite(item, authRepo.token)
+                }
             } else {
                 val item = com.frank.cleantvplayer.data.MediaItem(
-                    title = videoTitle,
-                    explicitType = "LIVE",
-                    isLiveRaw = 1,
+                    code = if (streamId > 0) streamId else null,
+                    rawId = favKey,
+                    title = if (isSeries) baseSeriesTitle else videoTitle,
+                    explicitType = if (isSeries) "SERIES" else "MOVIE",
                     streamUrl = activeStreamUrl,
                     cover = posterUrl
                 )
                 favRepo.toggleFavorite(item, authRepo.token)
             }
             updateFavUi(nowFav)
-            Toast.makeText(this, if (nowFav) "Channel added to Favorites" else "Channel removed from Favorites", Toast.LENGTH_SHORT).show()
+            val msg = if (isLive) {
+                if (nowFav) "Channel added to Favorites" else "Channel removed from Favorites"
+            } else {
+                if (nowFav) "Added to Favorites" else "Removed from Favorites"
+            }
+            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -1444,7 +1493,12 @@ class PlaybackActivity : FragmentActivity() {
         val current = currentExo.currentPosition
         val duration = currentExo.duration
         if (current > 0 && duration > 0) {
-            val type = if (activeStreamUrl?.startsWith("/") == true || activeStreamUrl?.startsWith("file://") == true) "RECORDING" else "MOVIE"
+            val type = when {
+                activeStreamUrl?.startsWith("/") == true || activeStreamUrl?.startsWith("file://") == true -> "RECORDING"
+                mediaType.equals("SERIES", ignoreCase = true) -> "SERIES"
+                else -> "MOVIE"
+            }
+            val saveEpisodeIdentity = mediaType.equals("SERIES", ignoreCase = true) && hasKnownEpisodeIdentity
             PlaybackPositionRepository.getInstance(this).savePosition(
                 id = mediaId,
                 title = videoTitle,
@@ -1454,7 +1508,9 @@ class PlaybackActivity : FragmentActivity() {
                 streamUrl = activeStreamUrl,
                 streamId = streamId,
                 posterUrl = posterUrl,
-                isLive = isLive
+                isLive = isLive,
+                season = if (saveEpisodeIdentity) seriesSeason else null,
+                episode = if (saveEpisodeIdentity) seriesEpisode else null
             )
         }
     }

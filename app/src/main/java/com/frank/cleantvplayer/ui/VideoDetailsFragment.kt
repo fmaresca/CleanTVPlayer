@@ -182,6 +182,10 @@ class VideoDetailsFragment : DetailsSupportFragment() {
                         putExtra(PlaybackActivity.EXTRA_IS_LIVE, item.type == "LIVE")
                         putExtra(PlaybackActivity.EXTRA_MEDIA_TYPE, item.type)
                         putExtra(PlaybackActivity.EXTRA_POSTER_URL, item.posterUrl ?: item.backdropUrl)
+                        if (item.type.equals("SERIES", ignoreCase = true)) {
+                            putExtra(PlaybackActivity.EXTRA_SEASON, item.seasonNumber ?: 1)
+                            putExtra(PlaybackActivity.EXTRA_EPISODE, item.episodeNumber ?: 1)
+                        }
                     }
                     startActivity(intent)
                 }
@@ -196,6 +200,10 @@ class VideoDetailsFragment : DetailsSupportFragment() {
                         putExtra(PlaybackActivity.EXTRA_MEDIA_TYPE, item.type)
                         putExtra(PlaybackActivity.EXTRA_POSTER_URL, item.posterUrl ?: item.backdropUrl)
                         putExtra(PlaybackActivity.EXTRA_RESTART, true)
+                        if (item.type.equals("SERIES", ignoreCase = true)) {
+                            putExtra(PlaybackActivity.EXTRA_SEASON, item.seasonNumber ?: 1)
+                            putExtra(PlaybackActivity.EXTRA_EPISODE, item.episodeNumber ?: 1)
+                        }
                     }
                     startActivity(intent)
                 }
@@ -337,11 +345,23 @@ class VideoDetailsFragment : DetailsSupportFragment() {
                 val apiClient = MediaApiClient.getInstance(requireContext())
                 val detail = apiClient.getMovieDetail(movieId, authRepo.token)
                 val tUrl = detail?.trailer.toPlayableTrailerUrl()
-                if (tUrl != null) {
+                if (detail != null) {
                     withContext(Dispatchers.Main) {
                         if (isDetached || !isAdded) return@withContext
-                        playableTrailerUrl = tUrl
-                        updateActions()
+                        if (tUrl != null) {
+                            playableTrailerUrl = tUrl
+                            updateActions()
+                        }
+                        val current = mediaItem
+                        if (current != null && ::detailsOverview.isInitialized) {
+                            val updated = current.copy(
+                                year = detail.releaseYear?.takeIf { it.isNotBlank() } ?: current.year,
+                                imdb = detail.bestRating() ?: current.imdb,
+                                description = detail.description?.takeIf { it.isNotBlank() } ?: current.description
+                            )
+                            mediaItem = updated
+                            detailsOverview.item = updated
+                        }
                     }
                 }
             } catch (_: Exception) {
@@ -392,7 +412,13 @@ class VideoDetailsFragment : DetailsSupportFragment() {
             val token = AuthRepository(requireContext()).token
             lifecycleScope.launch(Dispatchers.IO) {
                 val client = MediaApiClient.getInstance(requireContext())
-                val links = client.getStreamLinks(item.type, sId, token)
+                val links = client.getStreamLinks(
+                    item.type,
+                    sId,
+                    token,
+                    item.seasonNumber ?: 1,
+                    item.episodeNumber ?: 1
+                )
                 val resolvedUrl = links?.url ?: links?.hdLink ?: links?.sdLink ?: links?.uhdLink
                 withContext(Dispatchers.Main) {
                     if (!resolvedUrl.isNullOrBlank()) {
@@ -455,7 +481,8 @@ class VideoDetailsFragment : DetailsSupportFragment() {
         override fun onBindDescription(viewHolder: ViewHolder, item: Any) {
             val media = item as? MediaItem ?: return
             viewHolder.title.text = media.title
-            viewHolder.subtitle.text = "Type: ${media.type}"
+            val meta = media.formatMetadataText()
+            viewHolder.subtitle.text = if (meta != null) "${media.type} • $meta" else "Type: ${media.type}"
             viewHolder.body.text = media.description ?: "No description available."
         }
     }

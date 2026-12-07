@@ -110,9 +110,10 @@ class PhoneDetailsActivity : FragmentActivity() {
         binding.tvBadgeType.text = item.type
 
         val duration = item.durationMs ?: 0L
-        if (duration > 0) {
-            val mins = duration / (1000 * 60)
-            binding.tvDuration.text = "${mins} mins"
+        val durationStr = if (duration > 0) "${duration / (1000 * 60)} mins" else null
+        val metaText = item.formatMetadataText(durationStr)
+        if (metaText != null) {
+            binding.tvDuration.text = metaText
             binding.tvDuration.visibility = View.VISIBLE
         } else {
             binding.tvDuration.visibility = View.GONE
@@ -250,8 +251,15 @@ class PhoneDetailsActivity : FragmentActivity() {
                                     binding.tvOverview.text = detail.description
                                     binding.tvOverview.visibility = View.VISIBLE
                                 }
-                                if (!detail.duration.isNullOrBlank() && binding.tvDuration.visibility != View.VISIBLE) {
-                                    binding.tvDuration.text = detail.duration
+                                val merged = item.copy(
+                                    year = detail.releaseYear?.takeIf { it.isNotBlank() } ?: item.year,
+                                    imdb = detail.bestRating() ?: item.imdb
+                                )
+                                val detailDuration = detail.duration?.takeIf { it.isNotBlank() }
+                                    ?: (item.durationMs?.takeIf { it > 0 }?.let { "${it / (1000 * 60)} mins" })
+                                val detailMeta = merged.formatMetadataText(detailDuration)
+                                if (detailMeta != null) {
+                                    binding.tvDuration.text = detailMeta
                                     binding.tvDuration.visibility = View.VISIBLE
                                 }
                                 bindTrailerButton(detail.trailer.toPlayableTrailerUrl())
@@ -315,6 +323,10 @@ class PhoneDetailsActivity : FragmentActivity() {
             putExtra(PlaybackActivity.EXTRA_MEDIA_ID, getItemId())
             putExtra(PlaybackActivity.EXTRA_POSTER_URL, item.posterUrl)
             putExtra(PlaybackActivity.EXTRA_RESTART, restart)
+            if (item.type.equals("SERIES", ignoreCase = true)) {
+                putExtra(PlaybackActivity.EXTRA_SEASON, item.seasonNumber ?: 1)
+                putExtra(PlaybackActivity.EXTRA_EPISODE, item.episodeNumber ?: 1)
+            }
         }
         startActivity(intent)
     }
@@ -366,7 +378,9 @@ class PhoneDetailsActivity : FragmentActivity() {
         val navyColor = ContextCompat.getColor(this, R.color.primary_dark)
         val whiteColor = ContextCompat.getColor(this, R.color.text_white)
 
-        val defaultIdx = seasonsList.lastIndex.coerceAtLeast(0)
+        val targetSeason = mediaItem?.seasonNumber
+        val matchedIdx = if (targetSeason != null) seasonsList.indexOfFirst { it.seasonNumber == targetSeason } else -1
+        val defaultIdx = if (matchedIdx >= 0) matchedIdx else seasonsList.lastIndex.coerceAtLeast(0)
         seasonsList.forEachIndexed { index, season ->
             val button = Button(this).apply {
                 text = "Season ${season.seasonNumber}"
@@ -431,7 +445,13 @@ class PhoneDetailsActivity : FragmentActivity() {
             startExternalIntent(item.streamUrl)
         } else if (sId != null && sId > 0) {
             lifecycleScope.launch(Dispatchers.IO) {
-                val links = apiClient.getStreamLinks(item.type, sId, authRepository.token)
+                val links = apiClient.getStreamLinks(
+                    item.type,
+                    sId,
+                    authRepository.token,
+                    item.seasonNumber ?: 1,
+                    item.episodeNumber ?: 1
+                )
                 val resolvedUrl = links?.url ?: links?.hdLink ?: links?.sdLink ?: links?.uhdLink
                 withContext(Dispatchers.Main) {
                     if (!resolvedUrl.isNullOrBlank()) {

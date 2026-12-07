@@ -1,11 +1,14 @@
 package com.frank.cleantvplayer.ui
 
+import android.Manifest
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -37,6 +40,8 @@ class EpgActivity : FragmentActivity() {
     private var groupedChannels: List<EpgGroup> = emptyList()
     private val collapsedHeaders = mutableSetOf<String>()
     private lateinit var adapter: EpgAdapter
+    private val notificationPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -92,18 +97,25 @@ class EpgActivity : FragmentActivity() {
                                 val remId = "${channel.id}_$startEpoch"
                                 if (isRem) {
                                     remRepo.removeReminder(remId)
+                                    com.frank.cleantvplayer.util.ReminderNotificationManager.cancelReminderAlarm(this, remId)
                                     android.widget.Toast.makeText(this, "Reminder removed", android.widget.Toast.LENGTH_SHORT).show()
                                 } else {
-                                    remRepo.addReminder(
-                                        com.frank.cleantvplayer.data.ReminderItem(
-                                            id = remId,
-                                            channelId = channel.id,
-                                            channelName = channel.name,
-                                            programTitle = progTitle,
-                                            startEpochMs = startEpoch,
-                                            endEpochMs = currentProgram?.endEpochMs ?: (startEpoch + 3600000L)
-                                        )
+                                    val remItem = com.frank.cleantvplayer.data.ReminderItem(
+                                        id = remId,
+                                        channelId = channel.id,
+                                        channelName = channel.name,
+                                        programTitle = progTitle,
+                                        startEpochMs = startEpoch,
+                                        endEpochMs = currentProgram?.endEpochMs ?: (startEpoch + 3600000L)
                                     )
+                                    remRepo.addReminder(remItem)
+                                    com.frank.cleantvplayer.util.ReminderNotificationManager.scheduleReminderAlarm(this, remItem)
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                        com.frank.cleantvplayer.util.ReminderNotificationManager.shouldRequestNotificationPermission(this)
+                                    ) {
+                                        com.frank.cleantvplayer.util.ReminderNotificationManager.markNotificationPermissionAsked(this)
+                                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    }
                                     android.widget.Toast.makeText(this, "Reminder set for $progTitle", android.widget.Toast.LENGTH_SHORT).show()
                                 }
                             }

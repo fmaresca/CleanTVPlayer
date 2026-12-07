@@ -77,7 +77,16 @@ class FavoritesRepository private constructor(context: Context) {
                 streamUrl = rec.streamUrl,
                 explicitType = rec.type
             )
-        }.sortedByDescending { it.id }
+        }.sortedWith { a, b ->
+            val aNum = a.id.toLongOrNull()
+            val bNum = b.id.toLongOrNull()
+            when {
+                aNum != null && bNum != null -> bNum.compareTo(aNum)
+                aNum != null -> -1
+                bNum != null -> 1
+                else -> 0
+            }
+        }
     }
 
     fun addFavorite(item: MediaItem, token: String? = null) {

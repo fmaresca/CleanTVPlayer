@@ -99,7 +99,7 @@ class DvrRecorderService : Service() {
                 if (isDownload) {
                     downloadVodTitle(title, streamUrl, streamId, mediaType, season, episode, token)
                 } else {
-                    recordStream(title, streamUrl, streamId, isLive, durationMs, token)
+                    recordStream(title, streamUrl, streamId, isLive, durationMs, token, mediaType, season, episode)
                 }
             } finally {
                 RetentionWorker.purgeExpiredFiles(applicationContext)
@@ -395,12 +395,21 @@ class DvrRecorderService : Service() {
         streamId: Int,
         isLive: Boolean,
         durationMs: Long,
-        token: String?
+        token: String?,
+        mediaType: String = if (isLive) "LIVE" else "MOVIE",
+        season: Int = 1,
+        episode: Int = 1
     ) {
         var targetUrl = initialUrl
         if (targetUrl.isNullOrBlank() && streamId > 0) {
             val apiClient = MediaApiClient.getInstance(applicationContext)
-            val linkResult = apiClient.getStreamLinks(if (isLive) "LIVE" else "MOVIE", streamId, token ?: "")
+            val linkResult = apiClient.getStreamLinks(
+                if (isLive) "LIVE" else mediaType,
+                streamId,
+                token ?: "",
+                season,
+                episode
+            )
             targetUrl = linkResult?.let {
                 it.uhdLink ?: it.hdLink ?: it.sdLink ?: it.url
             }

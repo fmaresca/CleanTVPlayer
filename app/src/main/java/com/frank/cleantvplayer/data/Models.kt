@@ -17,6 +17,8 @@ data class MediaItem(
     val resumePositionMs: Long? = null,
     @SerializedName("type") private val explicitType: String? = null,
     @SerializedName("published_at", alternate = ["published", "created_at", "time", "date", "timestamp"]) val publishedAt: String? = null,
+    @SerializedName("year", alternate = ["release"]) val year: String? = null,
+    @SerializedName("imdb", alternate = ["rating", "imdb_vote"]) val imdb: String? = null,
     @SerializedName("episode_name", alternate = ["episode_title", "episodeName"]) val episodeName: String? = null,
     @SerializedName("episode_number", alternate = ["episode", "episodeNumber"]) val episodeNumber: Int? = null,
     @SerializedName("season_number", alternate = ["season", "seasonNumber"]) val seasonNumber: Int? = null
@@ -45,6 +47,14 @@ data class MediaItem(
 
     val isSeries: Boolean
         get() = type == "SERIES" || (isSeriesRaw != null && isSeriesRaw > 0)
+
+    fun formatMetadataText(durationText: String? = null): String? {
+        val parts = mutableListOf<String>()
+        year?.trim()?.takeIf { it.isNotEmpty() && !it.equals("null", true) && !it.equals("NA", true) }?.let { parts.add(it) }
+        durationText?.trim()?.takeIf { it.isNotEmpty() && !it.equals("null", true) }?.let { parts.add(it) }
+        imdb?.trim()?.takeIf { it.isNotEmpty() && !it.equals("null", true) && !it.equals("NA", true) && it != "0" }?.let { parts.add("★ $it") }
+        return if (parts.isEmpty()) null else parts.joinToString(" • ")
+    }
 }
 
 data class MediaCategory(
@@ -212,8 +222,17 @@ data class MovieDetailResponse(
     @SerializedName("cover", alternate = ["poster", "posterUrl"]) val cover: String? = null,
     @SerializedName("background", alternate = ["backdrop", "backdropUrl"]) val background: String? = null,
     @SerializedName("duration", alternate = ["runtime"]) val duration: String? = null,
+    @SerializedName("release", alternate = ["year"]) val releaseYear: String? = null,
+    @SerializedName("rating") val rating: String? = null,
+    @SerializedName("imdb_vote") val imdbVote: String? = null,
     @SerializedName("trailer") val trailer: String? = null
-) : Serializable
+) : Serializable {
+    fun bestRating(): String? {
+        val r = rating?.trim()?.takeIf { it.isNotEmpty() && !it.equals("NA", true) && !it.equals("null", true) && it != "0" }
+        if (r != null) return r
+        return imdbVote?.trim()?.takeIf { it.isNotEmpty() && !it.equals("NA", true) && !it.equals("null", true) && it != "0" }
+    }
+}
 
 fun String?.toPlayableTrailerUrl(): String? {
     val trimmed = this?.trim() ?: return null

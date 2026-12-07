@@ -191,9 +191,13 @@ class PhoneHomeActivity : FragmentActivity() {
     private fun initSections() {
         val inflater = LayoutInflater.from(this)
 
-        // 0. Continue Watching Section (before Favorites, matching portal order)
+        // 0. Continue Watching Section (FIRST on home)
         continueWatchingSectionBinding = ItemPhoneSectionBinding.inflate(inflater, binding.sectionsContainer, true).apply {
             tvSectionTitle.text = "▶ Continue Watching"
+            tvSectionTitle.setOnClickListener { openContinueWatchingScreen() }
+            tvSectionAction.text = "View All"
+            tvSectionAction.visibility = View.VISIBLE
+            tvSectionAction.setOnClickListener { openContinueWatchingScreen() }
             continueWatchingAdapter = PhoneMediaAdapter { item ->
                 val intent = Intent(this@PhoneHomeActivity, PlaybackActivity::class.java).apply {
                     putExtra(PlaybackActivity.EXTRA_STREAM_URL, item.streamUrl)
@@ -204,6 +208,8 @@ class PhoneHomeActivity : FragmentActivity() {
                     putExtra(PlaybackActivity.EXTRA_MEDIA_TYPE, item.type)
                     putExtra(PlaybackActivity.EXTRA_POSTER_URL, item.posterUrl)
                     putExtra(PlaybackActivity.EXTRA_RESTART, false)
+                    if (item.seasonNumber != null) putExtra(PlaybackActivity.EXTRA_SEASON, item.seasonNumber)
+                    if (item.episodeNumber != null) putExtra(PlaybackActivity.EXTRA_EPISODE, item.episodeNumber)
                 }
                 startActivity(intent)
             }
@@ -392,6 +398,11 @@ class PhoneHomeActivity : FragmentActivity() {
 
     private fun renderPortalRows(categories: List<MediaCategory>) {
         portalCategoriesLoaded = categories
+        val cwRoot = continueWatchingSectionBinding?.root
+        if (cwRoot != null && cwRoot.parent == binding.portalRowsContainer) {
+            binding.portalRowsContainer.removeView(cwRoot)
+            binding.sectionsContainer.addView(cwRoot, 1.coerceAtMost(binding.sectionsContainer.childCount))
+        }
         binding.portalRowsContainer.removeAllViews()
         if (categories.isEmpty()) {
             moviesSectionBinding?.root?.visibility = View.VISIBLE
@@ -405,17 +416,32 @@ class PhoneHomeActivity : FragmentActivity() {
 
         val inflater = LayoutInflater.from(this)
         val ordered = com.frank.cleantvplayer.data.PortalMirrorHelper.orderPortalCategories(categories)
+        var noteworthyChildIndex = -1
         ordered.forEach { category ->
             if (category.items.isEmpty()) return@forEach
 
             val isWide = false
-            val showViewAll = com.frank.cleantvplayer.data.PortalMirrorHelper.shouldShowViewAll(category.header)
+            val isRecentEpisodes = com.frank.cleantvplayer.util.NewEpisodesDialogHelper.isRecentEpisodesHeader(category.header)
+            val showViewAll = isRecentEpisodes || com.frank.cleantvplayer.data.PortalMirrorHelper.shouldShowViewAll(category.header)
 
             val sectionBinding = ItemPhoneSectionBinding.inflate(inflater, binding.portalRowsContainer, true)
+            if (category.header.trim().equals("Noteworthy", ignoreCase = true) && noteworthyChildIndex < 0) {
+                noteworthyChildIndex = binding.portalRowsContainer.childCount - 1
+            }
             sectionBinding.tvSectionTitle.text = category.header
             sectionBinding.tvSectionAction.text = "View All"
             sectionBinding.tvSectionAction.visibility = if (showViewAll) View.VISIBLE else View.GONE
-            if (showViewAll) {
+            if (isRecentEpisodes) {
+                val openFeed = {
+                    com.frank.cleantvplayer.util.NewEpisodesDialogHelper.show(
+                        context = this,
+                        items = category.items,
+                        onOpenSeries = { item -> openDetails(item) }
+                    )
+                }
+                sectionBinding.tvSectionTitle.setOnClickListener { openFeed() }
+                sectionBinding.tvSectionAction.setOnClickListener { openFeed() }
+            } else if (showViewAll) {
                 sectionBinding.tvSectionAction.setOnClickListener {
                     showCategoryGrid(category.header, category.items, isWide)
                 }
@@ -426,6 +452,11 @@ class PhoneHomeActivity : FragmentActivity() {
             }
             sectionBinding.rvSectionItems.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
             sectionBinding.rvSectionItems.adapter = adapter
+        }
+
+        if (cwRoot != null && noteworthyChildIndex >= 0) {
+            (cwRoot.parent as? android.view.ViewGroup)?.removeView(cwRoot)
+            binding.portalRowsContainer.addView(cwRoot, (noteworthyChildIndex + 1).coerceAtMost(binding.portalRowsContainer.childCount))
         }
     }
 
@@ -510,6 +541,28 @@ class PhoneHomeActivity : FragmentActivity() {
         }
     }
 
+    private fun openContinueWatchingScreen() {
+        com.frank.cleantvplayer.util.ContinueWatchingDialogHelper.show(
+            context = this,
+            onResume = { pos ->
+                val intent = Intent(this, PlaybackActivity::class.java).apply {
+                    putExtra(PlaybackActivity.EXTRA_STREAM_URL, pos.streamUrl)
+                    putExtra(PlaybackActivity.EXTRA_TITLE, pos.title)
+                    putExtra(PlaybackActivity.EXTRA_STREAM_ID, pos.streamId)
+                    putExtra(PlaybackActivity.EXTRA_MEDIA_ID, pos.id)
+                    putExtra(PlaybackActivity.EXTRA_IS_LIVE, false)
+                    putExtra(PlaybackActivity.EXTRA_MEDIA_TYPE, pos.type)
+                    putExtra(PlaybackActivity.EXTRA_POSTER_URL, pos.posterUrl)
+                    putExtra(PlaybackActivity.EXTRA_RESTART, false)
+                    if (pos.season != null) putExtra(PlaybackActivity.EXTRA_SEASON, pos.season)
+                    if (pos.episode != null) putExtra(PlaybackActivity.EXTRA_EPISODE, pos.episode)
+                }
+                startActivity(intent)
+            },
+            onChanged = { refreshContinueWatching() }
+        )
+    }
+
     private fun refreshContinueWatching() {
         val positions = positionRepo.getAllContinueWatching()
         if (positions.isNotEmpty()) {
@@ -522,7 +575,9 @@ class PhoneHomeActivity : FragmentActivity() {
                     streamUrl = pos.streamUrl,
                     durationMs = pos.durationMs,
                     resumePositionMs = pos.positionMs,
-                    explicitType = pos.type
+                    explicitType = pos.type,
+                    episodeNumber = pos.episode,
+                    seasonNumber = pos.season
                 )
             }
             continueWatchingAdapter.updateItems(items)

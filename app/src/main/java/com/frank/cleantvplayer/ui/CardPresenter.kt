@@ -69,7 +69,8 @@ class CardPresenter(
                 val favRepo = com.frank.cleantvplayer.data.FavoritesRepository.getInstance(context)
                 val isFav = favRepo.isFavorite(item.id)
                 cardView.titleText = if (isFav) "★ ${item.title}" else item.title
-                cardView.contentText = item.type
+                val meta = item.formatMetadataText()
+                cardView.contentText = if (meta != null) "${item.type} • $meta" else item.type
                 val imageUrl = item.posterUrl ?: item.backdropUrl
                 if (!imageUrl.isNullOrBlank()) {
                     Glide.with(context)

@@ -41,6 +41,7 @@ import java.util.Locale
 class MainBrowseFragment : BrowseSupportFragment() {
     private lateinit var authRepository: AuthRepository
     private lateinit var apiClient: MediaApiClient
+    private var latestEpisodesItems: List<MediaItem> = emptyList()
     private lateinit var rowsAdapter: ArrayObjectAdapter
 
     private val exportSettingsLauncher = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/json")) { uri ->
@@ -70,6 +71,30 @@ class MainBrowseFragment : BrowseSupportFragment() {
 
         setupUIElements()
         loadData()
+        view.post {
+            headersSupportFragment?.setOnHeaderClickedListener { _, row ->
+                if (row?.headerItem?.id == 10L) {
+                    com.frank.cleantvplayer.util.ContinueWatchingDialogHelper.show(
+                        context = requireContext(),
+                        onResume = { pos -> resumePlaybackPosition(pos) },
+                        onChanged = { refreshContinueWatchingRow() }
+                    )
+                } else if (com.frank.cleantvplayer.util.NewEpisodesDialogHelper.isRecentEpisodesHeader(row?.headerItem?.name)) {
+                    com.frank.cleantvplayer.util.NewEpisodesDialogHelper.show(
+                        context = requireContext(),
+                        items = latestEpisodesItems,
+                        onOpenSeries = { item ->
+                            val intent = Intent(requireContext(), VideoDetailsActivity::class.java).apply {
+                                putExtra(VideoDetailsActivity.EXTRA_MEDIA_ITEM, item)
+                            }
+                            startActivity(intent)
+                        }
+                    )
+                } else {
+                    startHeadersTransition(false)
+                }
+            }
+        }
     }
 
     override fun onResume() {
@@ -107,18 +132,7 @@ class MainBrowseFragment : BrowseSupportFragment() {
 
         onItemViewClickedListener = androidx.leanback.widget.OnItemViewClickedListener { _, item, _, _ ->
             when (item) {
-                is PlaybackPosition -> {
-                    val intent = Intent(requireContext(), PlaybackActivity::class.java).apply {
-                        putExtra(PlaybackActivity.EXTRA_STREAM_URL, item.streamUrl)
-                        putExtra(PlaybackActivity.EXTRA_TITLE, item.title)
-                        putExtra(PlaybackActivity.EXTRA_STREAM_ID, item.streamId)
-                        putExtra(PlaybackActivity.EXTRA_MEDIA_ID, item.id)
-                        putExtra(PlaybackActivity.EXTRA_IS_LIVE, false)
-                        putExtra(PlaybackActivity.EXTRA_MEDIA_TYPE, item.type)
-                        putExtra(PlaybackActivity.EXTRA_POSTER_URL, item.posterUrl)
-                    }
-                    startActivity(intent)
-                }
+                is PlaybackPosition -> resumePlaybackPosition(item)
                 is MediaItem -> {
                     val intent = Intent(requireContext(), VideoDetailsActivity::class.java).apply {
                         putExtra(VideoDetailsActivity.EXTRA_MEDIA_ITEM, item)
@@ -204,11 +218,16 @@ class MainBrowseFragment : BrowseSupportFragment() {
                         val ordered = com.frank.cleantvplayer.data.PortalMirrorHelper.orderPortalCategories(categories)
                         ordered.forEachIndexed { index, category ->
                             if (category.items.isNotEmpty()) {
+                                if (com.frank.cleantvplayer.util.NewEpisodesDialogHelper.isRecentEpisodesHeader(category.title)) {
+                                    latestEpisodesItems = category.items
+                                }
                                 val rowAdapter = ArrayObjectAdapter(cardPresenter)
                                 category.items.forEach { rowAdapter.add(it) }
                                 rowsAdapter.add(ListRow(HeaderItem((index + 100).toLong(), category.title), rowAdapter))
                             }
                         }
+                        refreshContinueWatchingRow()
+                        refreshFavoritesRow()
                     } else {
                         val emptyAdapter = ArrayObjectAdapter(cardPresenter)
                         emptyAdapter.add(RetryActionItem("home", "No Featured content found. Click to retry."))
@@ -325,6 +344,21 @@ class MainBrowseFragment : BrowseSupportFragment() {
         }
     }
 
+    private fun resumePlaybackPosition(pos: PlaybackPosition) {
+        val intent = Intent(requireContext(), PlaybackActivity::class.java).apply {
+            putExtra(PlaybackActivity.EXTRA_STREAM_URL, pos.streamUrl)
+            putExtra(PlaybackActivity.EXTRA_TITLE, pos.title)
+            putExtra(PlaybackActivity.EXTRA_STREAM_ID, pos.streamId)
+            putExtra(PlaybackActivity.EXTRA_MEDIA_ID, pos.id)
+            putExtra(PlaybackActivity.EXTRA_IS_LIVE, false)
+            putExtra(PlaybackActivity.EXTRA_MEDIA_TYPE, pos.type)
+            putExtra(PlaybackActivity.EXTRA_POSTER_URL, pos.posterUrl)
+            if (pos.season != null) putExtra(PlaybackActivity.EXTRA_SEASON, pos.season)
+            if (pos.episode != null) putExtra(PlaybackActivity.EXTRA_EPISODE, pos.episode)
+        }
+        startActivity(intent)
+    }
+
     private fun refreshContinueWatchingRow() {
         val repo = PlaybackPositionRepository.getInstance(requireContext())
         val cwItems = repo.getAllContinueWatching()
@@ -343,10 +377,20 @@ class MainBrowseFragment : BrowseSupportFragment() {
 
         if (cwItems.isNotEmpty()) {
             val cwListRow = ListRow(HeaderItem(10L, "Continue Watching"), cwRowAdapter)
+            val noteworthyIndex = (0 until rowsAdapter.size()).firstOrNull {
+                (rowsAdapter.get(it) as? ListRow)?.headerItem?.name?.trim()?.equals("Noteworthy", ignoreCase = true) == true
+            } ?: -1
+            val targetIndex = if (noteworthyIndex >= 0) noteworthyIndex + 1 else 0
             if (existingIndex >= 0) {
-                rowsAdapter.replace(existingIndex, cwListRow)
+                if (existingIndex == targetIndex) {
+                    rowsAdapter.replace(existingIndex, cwListRow)
+                } else {
+                    rowsAdapter.removeItems(existingIndex, 1)
+                    val adjustedIndex = if (existingIndex < targetIndex) targetIndex - 1 else targetIndex
+                    rowsAdapter.add(adjustedIndex.coerceIn(0, rowsAdapter.size()), cwListRow)
+                }
             } else {
-                rowsAdapter.add(0, cwListRow)
+                rowsAdapter.add(targetIndex.coerceIn(0, rowsAdapter.size()), cwListRow)
             }
         } else if (existingIndex >= 0) {
             rowsAdapter.removeItems(existingIndex, 1)

@@ -51,7 +51,9 @@ class PlaybackPositionRepository private constructor(context: Context) {
         streamUrl: String? = null,
         streamId: Int = -1,
         posterUrl: String? = null,
-        isLive: Boolean = false
+        isLive: Boolean = false,
+        season: Int? = null,
+        episode: Int? = null
     ) {
         if (isLive || type.equals("LIVE", ignoreCase = true) || id.isBlank()) return
 
@@ -61,6 +63,8 @@ class PlaybackPositionRepository private constructor(context: Context) {
         val map = loadMap()
         val existing = map[id]
         val resolvedPoster = posterUrl ?: existing?.posterUrl
+        val resolvedSeason = season ?: existing?.season
+        val resolvedEpisode = episode ?: existing?.episode
 
         if (isCompleted) {
             map[id] = PlaybackPosition(
@@ -73,7 +77,9 @@ class PlaybackPositionRepository private constructor(context: Context) {
                 streamUrl = streamUrl ?: existing?.streamUrl,
                 streamId = if (streamId > 0) streamId else (existing?.streamId ?: -1),
                 isWatched = true,
-                posterUrl = resolvedPoster
+                posterUrl = resolvedPoster,
+                season = resolvedSeason,
+                episode = resolvedEpisode
             )
         } else if (positionMs > 0) {
             map[id] = PlaybackPosition(
@@ -86,7 +92,9 @@ class PlaybackPositionRepository private constructor(context: Context) {
                 streamUrl = streamUrl ?: existing?.streamUrl,
                 streamId = if (streamId > 0) streamId else (existing?.streamId ?: -1),
                 isWatched = false,
-                posterUrl = resolvedPoster
+                posterUrl = resolvedPoster,
+                season = resolvedSeason,
+                episode = resolvedEpisode
             )
         }
         saveMap(map)
@@ -122,11 +130,38 @@ class PlaybackPositionRepository private constructor(context: Context) {
         }
     }
 
+    fun clearAllPositions() {
+        saveMap(emptyMap())
+    }
+
     fun getAllContinueWatching(): List<PlaybackPosition> {
+        return getContinueWatching(sinceMs = null)
+    }
+
+    fun getContinueWatching(sinceMs: Long? = null): List<PlaybackPosition> {
         val map = loadMap()
         return map.values
-            .filter { !it.isWatched && it.positionMs > 0 && (it.durationMs <= 0 || it.positionMs < (it.durationMs * WATCHED_THRESHOLD_RATIO).toLong()) }
+            .filter {
+                !it.isWatched &&
+                    it.positionMs > 0 &&
+                    (it.durationMs <= 0 || it.positionMs < (it.durationMs * WATCHED_THRESHOLD_RATIO).toLong()) &&
+                    (sinceMs == null || it.updatedAt >= sinceMs)
+            }
             .sortedByDescending { it.updatedAt }
+    }
+
+    fun reconcileServerPosition(id: String, serverPositionMs: Long): Boolean {
+        if (id.isBlank() || serverPositionMs <= 0L) return false
+        val map = loadMap()
+        val existing = map[id] ?: return false
+        if (existing.isWatched) return false
+        if (existing.durationMs > 0 && serverPositionMs >= (existing.durationMs * WATCHED_THRESHOLD_RATIO).toLong()) {
+            return false
+        }
+        if (serverPositionMs == existing.positionMs) return false
+        map[id] = existing.copy(positionMs = serverPositionMs)
+        saveMap(map)
+        return true
     }
 
     fun pruneOldEntries() {

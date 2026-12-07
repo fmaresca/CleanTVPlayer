@@ -13,5 +13,7 @@ data class PlaybackPosition(
     @SerializedName("streamUrl") val streamUrl: String? = null,
     @SerializedName("streamId") val streamId: Int = -1,
     @SerializedName("isWatched") val isWatched: Boolean = false,
-    @SerializedName("posterUrl") val posterUrl: String? = null
+    @SerializedName("posterUrl") val posterUrl: String? = null,
+    @SerializedName("season") val season: Int? = null,
+    @SerializedName("episode") val episode: Int? = null
 ) : Serializable

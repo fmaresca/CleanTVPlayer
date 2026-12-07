@@ -273,10 +273,16 @@ class MediaApiClient private constructor(context: Context) {
         }
     }
 
-    fun getStreamLinks(type: String, streamId: Int, token: String): StreamLinksResponse? {
+    fun getStreamLinks(
+        type: String,
+        streamId: Int,
+        token: String,
+        season: Int = 1,
+        episode: Int = 1
+    ): StreamLinksResponse? {
         return when (type.uppercase()) {
             "LIVE" -> getLiveLinks(streamId, token)
-            "SERIES" -> getSeriesLinks(streamId, 1, 1, token)
+            "SERIES" -> getSeriesLinks(streamId, season, episode, token)
             else -> getMovieLinks(streamId, token)
         }
     }
