@@ -174,25 +174,31 @@ class VideoDetailsFragment : DetailsSupportFragment() {
             val repo = PlaybackPositionRepository.getInstance(requireContext())
             when (action.id) {
                 ACTION_PLAY -> {
+                    val isSeries = item.type.equals("SERIES", ignoreCase = true)
                     val intent = Intent(requireContext(), PlaybackActivity::class.java).apply {
-                        putExtra(PlaybackActivity.EXTRA_STREAM_URL, item.streamUrl)
+                        if (!isSeries) {
+                            putExtra(PlaybackActivity.EXTRA_STREAM_URL, item.streamUrl)
+                        }
                         putExtra(PlaybackActivity.EXTRA_TITLE, item.title)
                         putExtra(PlaybackActivity.EXTRA_STREAM_ID, item.streamId ?: -1)
                         putExtra(PlaybackActivity.EXTRA_MEDIA_ID, itemId)
                         putExtra(PlaybackActivity.EXTRA_IS_LIVE, item.type == "LIVE")
                         putExtra(PlaybackActivity.EXTRA_MEDIA_TYPE, item.type)
                         putExtra(PlaybackActivity.EXTRA_POSTER_URL, item.posterUrl ?: item.backdropUrl)
-                        if (item.type.equals("SERIES", ignoreCase = true)) {
-                            putExtra(PlaybackActivity.EXTRA_SEASON, item.seasonNumber ?: 1)
-                            putExtra(PlaybackActivity.EXTRA_EPISODE, item.episodeNumber ?: 1)
+                        if (isSeries && item.seasonNumber != null && item.episodeNumber != null) {
+                            putExtra(PlaybackActivity.EXTRA_SEASON, item.seasonNumber)
+                            putExtra(PlaybackActivity.EXTRA_EPISODE, item.episodeNumber)
                         }
                     }
                     startActivity(intent)
                 }
                 ACTION_RESTART -> {
                     repo.clearPosition(itemId)
+                    val isSeries = item.type.equals("SERIES", ignoreCase = true)
                     val intent = Intent(requireContext(), PlaybackActivity::class.java).apply {
-                        putExtra(PlaybackActivity.EXTRA_STREAM_URL, item.streamUrl)
+                        if (!isSeries) {
+                            putExtra(PlaybackActivity.EXTRA_STREAM_URL, item.streamUrl)
+                        }
                         putExtra(PlaybackActivity.EXTRA_TITLE, item.title)
                         putExtra(PlaybackActivity.EXTRA_STREAM_ID, item.streamId ?: -1)
                         putExtra(PlaybackActivity.EXTRA_MEDIA_ID, itemId)
@@ -200,9 +206,9 @@ class VideoDetailsFragment : DetailsSupportFragment() {
                         putExtra(PlaybackActivity.EXTRA_MEDIA_TYPE, item.type)
                         putExtra(PlaybackActivity.EXTRA_POSTER_URL, item.posterUrl ?: item.backdropUrl)
                         putExtra(PlaybackActivity.EXTRA_RESTART, true)
-                        if (item.type.equals("SERIES", ignoreCase = true)) {
-                            putExtra(PlaybackActivity.EXTRA_SEASON, item.seasonNumber ?: 1)
-                            putExtra(PlaybackActivity.EXTRA_EPISODE, item.episodeNumber ?: 1)
+                        if (isSeries && item.seasonNumber != null && item.episodeNumber != null) {
+                            putExtra(PlaybackActivity.EXTRA_SEASON, item.seasonNumber)
+                            putExtra(PlaybackActivity.EXTRA_EPISODE, item.episodeNumber)
                         }
                     }
                     startActivity(intent)
@@ -266,14 +272,17 @@ class VideoDetailsFragment : DetailsSupportFragment() {
                     updateActions()
                 }
                 ACTION_AUTOPLAY -> {
-                    val seriesKey = item.streamId?.takeIf { it > 0 }?.toString() ?: itemId
-                    val nowOn = com.frank.cleantvplayer.util.AutoplayPreferences.toggleAutoplay(requireContext(), seriesKey)
-                    android.widget.Toast.makeText(
-                        requireContext(),
-                        if (nowOn) "Autoplay Episodes: ON" else "Autoplay Episodes: OFF",
-                        android.widget.Toast.LENGTH_SHORT
-                    ).show()
-                    updateActions()
+                    val seriesKey = item.streamId?.takeIf { it > 0 }?.toString()
+                        ?: itemId.takeIf { it.isNotBlank() }
+                    if (seriesKey != null) {
+                        val nowOn = com.frank.cleantvplayer.util.AutoplayPreferences.toggleAutoplay(requireContext(), seriesKey)
+                        android.widget.Toast.makeText(
+                            requireContext(),
+                            if (nowOn) "Autoplay Episodes: ON" else "Autoplay Episodes: OFF",
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                        updateActions()
+                    }
                 }
                 ACTION_CLEAR_CACHE -> {
                     val ctx = requireContext()
@@ -390,7 +399,7 @@ class VideoDetailsFragment : DetailsSupportFragment() {
                     seasons.sortedBy { it.seasonNumber }.forEach { season ->
                         val seasonAdapter = ArrayObjectAdapter(cardPresenter)
                         season.episodes.sortedBy { it.episodeNumber }.forEach { episode ->
-                            seasonAdapter.add(episode)
+                            seasonAdapter.add(episode.copy(season = season.seasonNumber))
                         }
                         if (seasonAdapter.size() > 0) {
                             val header = HeaderItem(season.seasonNumber.toLong(), "Season ${season.seasonNumber}")
@@ -474,7 +483,7 @@ class VideoDetailsFragment : DetailsSupportFragment() {
             putExtra(com.frank.cleantvplayer.dvr.DvrRecorderService.EXTRA_TOKEN, AuthRepository(ctx).token)
         }
         ContextCompat.startForegroundService(ctx, intent)
-        android.widget.Toast.makeText(ctx, "Download started: $title", android.widget.Toast.LENGTH_SHORT).show()
+        android.widget.Toast.makeText(ctx, "Downloading starting…", android.widget.Toast.LENGTH_SHORT).show()
     }
 
     private class DetailsDescriptionPresenter : androidx.leanback.widget.AbstractDetailsDescriptionPresenter() {

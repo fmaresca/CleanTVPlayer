@@ -10,23 +10,32 @@ import android.os.Build
 import android.os.IBinder
 import android.os.StatFs
 import androidx.core.app.NotificationCompat
+import com.frank.cleantvplayer.data.AuthRepository
 import com.frank.cleantvplayer.data.DvrRecording
 import com.frank.cleantvplayer.data.MediaApiClient
 import com.frank.cleantvplayer.data.ProviderConfig
 import com.frank.cleantvplayer.data.ProviderSubtitle
 import com.google.gson.Gson
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.net.URI
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 class DvrRecorderService : Service() {
     private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
@@ -36,13 +45,34 @@ class DvrRecorderService : Service() {
         .build()
     private val gson = Gson()
 
-    @Volatile
-    private var isCancelled = false
+    private data class JobControl(
+        val recordingKey: String,
+        val title: String,
+        val cancelToken: AtomicBoolean,
+        val keepPartialOnCancel: AtomicBoolean,
+        val hasAcquiredTuner: AtomicBoolean,
+        val notificationId: Int,
+        @Volatile var coroutineJob: Job? = null
+    )
+
+    private val tunerGate = TunerGate { DvrScheduler.getMaxConcurrentTuners(applicationContext) }
+    private val activeJobsCount = AtomicInteger(0)
+    private val notificationSeq = AtomicInteger(0)
+    private val resultNotificationSeq = AtomicInteger(0)
+    private val activeJobs = ConcurrentHashMap<String, JobControl>()
 
     companion object {
         const val ACTION_START_RECORDING = "com.frank.cleantvplayer.action.START_RECORDING"
         const val ACTION_START_DOWNLOAD = "com.frank.cleantvplayer.action.START_DOWNLOAD"
         const val ACTION_CANCEL_DOWNLOAD = "com.frank.cleantvplayer.action.CANCEL_DOWNLOAD"
+        const val ACTION_STOP_JOB = "com.frank.cleantvplayer.action.STOP_JOB"
+
+        const val EXTRA_RECORDING_KEY = "extra_recording_key"
+        const val EXTRA_CHANNEL_NAME = "extra_channel_name"
+        const val EXTRA_KEEP_PARTIAL = "extra_keep_partial"
+        const val EXTRA_SERIES_RULE_ID = "extra_series_rule_id"
+        const val EXTRA_KEEP_POLICY = "extra_keep_policy"
+        const val EXTRA_KEEP_COUNT = "extra_keep_count"
 
         const val EXTRA_TITLE = "extra_title"
         const val EXTRA_STREAM_URL = "extra_stream_url"
@@ -56,7 +86,8 @@ class DvrRecorderService : Service() {
 
         private const val CHANNEL_ID = "dvr_recording_channel"
         private const val NOTIFICATION_ID = 2001
-        private const val RESULT_NOTIFICATION_ID = 2002
+        private const val RESULT_NOTIFICATION_BASE_ID = 2100
+        private const val SECONDARY_PROGRESS_BASE_ID = 2010
         private const val MIN_FREE_BYTES = 50L * 1024L * 1024L
     }
 
@@ -66,25 +97,34 @@ class DvrRecorderService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_CANCEL_DOWNLOAD) {
-            isCancelled = true
-            return START_NOT_STICKY
+        when (intent?.action) {
+            ACTION_CANCEL_DOWNLOAD -> {
+                activeJobs.values.forEach {
+                    it.keepPartialOnCancel.set(false)
+                    it.cancelToken.set(true)
+                    it.coroutineJob?.cancel()
+                }
+                return START_NOT_STICKY
+            }
+            ACTION_STOP_JOB -> {
+                val key = intent.getStringExtra(EXTRA_RECORDING_KEY)
+                val keepPartial = intent.getBooleanExtra(EXTRA_KEEP_PARTIAL, false)
+                if (!key.isNullOrBlank()) {
+                    activeJobs[key]?.let {
+                        val queuedOnly = !it.hasAcquiredTuner.get()
+                        it.keepPartialOnCancel.set(if (queuedOnly) false else keepPartial)
+                        it.cancelToken.set(true)
+                        if (!keepPartial || queuedOnly) {
+                            it.coroutineJob?.cancel()
+                        }
+                    }
+                }
+                return START_NOT_STICKY
+            }
         }
 
-        isCancelled = false
         val title = intent?.getStringExtra(EXTRA_TITLE) ?: "Untitled"
         val isDownload = intent?.action == ACTION_START_DOWNLOAD
-
-        startForeground(
-            NOTIFICATION_ID,
-            buildProgressNotification(
-                if (isDownload) "Downloading: $title" else "Recording: $title",
-                0,
-                indeterminate = true,
-                showCancel = isDownload
-            )
-        )
-
         val streamUrl = intent?.getStringExtra(EXTRA_STREAM_URL)
         val streamId = intent?.getIntExtra(EXTRA_STREAM_ID, -1) ?: -1
         val isLive = intent?.getBooleanExtra(EXTRA_IS_LIVE, false) ?: false
@@ -93,22 +133,112 @@ class DvrRecorderService : Service() {
         val mediaType = intent?.getStringExtra(EXTRA_MEDIA_TYPE) ?: if (isLive) "LIVE" else "MOVIE"
         val season = intent?.getIntExtra(EXTRA_SEASON, 1) ?: 1
         val episode = intent?.getIntExtra(EXTRA_EPISODE, 1) ?: 1
+        val channelName = intent?.getStringExtra(EXTRA_CHANNEL_NAME)
+        val seriesRuleId = intent?.getStringExtra(EXTRA_SERIES_RULE_ID)
+        val keepPolicyStr = intent?.getStringExtra(EXTRA_KEEP_POLICY)
+        val keepPolicy = keepPolicyStr?.let {
+            runCatching { DvrScheduler.KeepPolicy.valueOf(it) }.getOrNull()
+        } ?: DvrScheduler.KeepPolicy.UNTIL_DELETED
+        val keepCount = intent?.getIntExtra(EXTRA_KEEP_COUNT, 5) ?: 5
+        val recordingKey = intent?.getStringExtra(EXTRA_RECORDING_KEY)
+            ?: "$title|$streamId|${System.currentTimeMillis()}"
 
-        serviceScope.launch {
+        val cancelToken = AtomicBoolean(false)
+        val keepPartial = AtomicBoolean(true)
+        val hasAcquiredTuner = AtomicBoolean(false)
+        val count = activeJobsCount.incrementAndGet()
+        val notifId = if (count == 1) NOTIFICATION_ID else SECONDARY_PROGRESS_BASE_ID + (notificationSeq.getAndIncrement() % 10)
+        val jobControl = JobControl(recordingKey, title, cancelToken, keepPartial, hasAcquiredTuner, notifId)
+        activeJobs[recordingKey] = jobControl
+
+        val initialNotif = buildProgressNotification(
+            if (isDownload) "Downloading: $title" else "Recording: $title",
+            0,
+            indeterminate = true,
+            showCancel = true,
+            recordingKey = recordingKey
+        )
+        // Always call startForeground on every start command to satisfy Android 8-15 FGS timing
+        startForeground(NOTIFICATION_ID, initialNotif)
+        if (notifId != NOTIFICATION_ID) {
+            getSystemService(NotificationManager::class.java).notify(notifId, initialNotif)
+        }
+
+        DvrServiceState.upsert(
+            DvrServiceState.ActiveRecordingInfo(
+                recordingKey = recordingKey,
+                title = title,
+                channelName = channelName,
+                startedAtMs = System.currentTimeMillis(),
+                durationMs = durationMs,
+                bytesWritten = 0L,
+                isDownload = isDownload,
+                statusText = if (isDownload) "Queued download" else "Queued",
+                streamId = streamId
+            )
+        )
+
+        jobControl.coroutineJob = serviceScope.launch {
+            var tunerAcquired = false
             try {
-                if (isDownload) {
-                    downloadVodTitle(title, streamUrl, streamId, mediaType, season, episode, token)
-                } else {
-                    recordStream(title, streamUrl, streamId, isLive, durationMs, token, mediaType, season, episode)
+                tunerAcquired = tunerGate.acquire(cancelToken)
+                hasAcquiredTuner.set(tunerAcquired)
+                if (tunerAcquired && !cancelToken.get()) {
+                    DvrServiceState.updateBytes(
+                        recordingKey,
+                        0L,
+                        if (isDownload) "Downloading" else "Recording"
+                    )
+                    DvrScheduler.enforceStoragePolicy(applicationContext, seriesRuleId, keepPolicy, keepCount)
+                    if (isDownload) {
+                        downloadVodTitle(
+                            title, streamUrl, streamId, mediaType, season, episode, token,
+                            cancelToken, recordingKey, notifId
+                        )
+                    } else {
+                        recordStream(
+                            title, streamUrl, streamId, isLive, durationMs, token, mediaType, season, episode,
+                            jobControl, channelName, seriesRuleId, keepPolicy, keepCount
+                        )
+                    }
+                    DvrScheduler.enforceStoragePolicy(applicationContext, seriesRuleId, keepPolicy, keepCount)
+                } else if (!tunerAcquired && cancelToken.get()) {
+                    showResultNotification("Recording cancelled", title)
                 }
             } finally {
-                RetentionWorker.purgeExpiredFiles(applicationContext)
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf(startId)
+                withContext(NonCancellable) {
+                    if (tunerAcquired) {
+                        tunerGate.release()
+                    }
+                    activeJobs.remove(recordingKey)
+                    DvrServiceState.remove(recordingKey)
+                    RetentionWorker.purgeExpiredFiles(applicationContext)
+                    if (notifId != NOTIFICATION_ID) {
+                        getSystemService(NotificationManager::class.java).cancel(notifId)
+                    }
+                    if (activeJobsCount.decrementAndGet() <= 0) {
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        stopSelf()
+                    }
+                }
             }
         }
 
         return START_NOT_STICKY
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        activeJobs.values.forEach {
+            it.keepPartialOnCancel.set(true)
+            it.cancelToken.set(true)
+            it.coroutineJob?.cancel()
+        }
+        httpClient.dispatcher.cancelAll()
+        activeJobs.clear()
+        DvrServiceState.clearAll()
+        serviceScope.cancel()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
     }
 
     private fun downloadVodTitle(
@@ -118,16 +248,20 @@ class DvrRecorderService : Service() {
         mediaType: String,
         season: Int,
         episode: Int,
-        token: String
+        token: String,
+        cancelToken: AtomicBoolean,
+        recordingKey: String,
+        notifId: Int
     ) {
         val apiClient = MediaApiClient.getInstance(applicationContext)
         val userAgent = ProviderConfig.load(applicationContext).userAgent
+        val effectiveToken = token.ifBlank { AuthRepository(applicationContext).getToken() }
 
         val linkResult = if (streamId > 0) {
             if (mediaType.equals("SERIES", ignoreCase = true)) {
-                apiClient.getSeriesLinks(streamId, season, episode, token)
+                apiClient.getSeriesLinks(streamId, season, episode, effectiveToken)
             } else {
-                apiClient.getMovieLinks(streamId, token)
+                apiClient.getMovieLinks(streamId, effectiveToken)
             }
         } else null
 
@@ -168,15 +302,15 @@ class DvrRecorderService : Service() {
         RetentionWorker.markTransferActive(mediaFile.absolutePath)
         try {
             if (isHls) {
-                downloadHlsToFile(targetUrl, mediaFile, title, qualityLabel, userAgent)
+                downloadHlsToFile(targetUrl, mediaFile, title, qualityLabel, userAgent, cancelToken, recordingKey, notifId)
             } else {
-                downloadDirectToFile(targetUrl, mediaFile, title, qualityLabel, userAgent)
+                downloadDirectToFile(targetUrl, mediaFile, title, qualityLabel, userAgent, cancelToken, recordingKey, notifId)
             }
 
-            if (isCancelled || !mediaFile.exists() || mediaFile.length() == 0L) {
+            if (cancelToken.get() || !mediaFile.exists() || mediaFile.length() == 0L) {
                 cleanupPartial(mediaFile, metaFile, subFile)
                 showResultNotification(
-                    if (isCancelled) "Download cancelled" else "Download failed",
+                    if (cancelToken.get()) "Download cancelled" else "Download failed",
                     title
                 )
                 return
@@ -201,6 +335,7 @@ class DvrRecorderService : Service() {
                 subtitlePath = subFile?.absolutePath
             )
             metaFile.writeText(gson.toJson(record))
+            DvrScheduler.notifyDataChanged()
             showResultNotification("Download complete", "$title ($qualityLabel)")
         } catch (e: IOException) {
             cleanupPartial(mediaFile, metaFile, subFile)
@@ -228,7 +363,10 @@ class DvrRecorderService : Service() {
         dest: File,
         title: String,
         qualityLabel: String,
-        userAgent: String
+        userAgent: String,
+        cancelToken: AtomicBoolean,
+        recordingKey: String,
+        notifId: Int
     ) {
         val request = Request.Builder().url(url).header("User-Agent", userAgent).build()
         httpClient.newCall(request).execute().use { response ->
@@ -240,7 +378,7 @@ class DvrRecorderService : Service() {
             body.byteStream().use { input ->
                 FileOutputStream(dest).use { output ->
                     val buffer = ByteArray(16384)
-                    while (!isCancelled) {
+                    while (!cancelToken.get()) {
                         val read = input.read(buffer)
                         if (read == -1) break
                         output.write(buffer, 0, read)
@@ -249,8 +387,11 @@ class DvrRecorderService : Service() {
                             val pct = ((downloaded * 100) / total).toInt().coerceIn(0, 100)
                             if (pct != lastPct && (pct % 5 == 0 || pct == 100)) {
                                 lastPct = pct
-                                updateProgressNotification("Downloading $qualityLabel ($pct%): $title", pct, false)
+                                DvrServiceState.updateBytes(recordingKey, downloaded, "Downloading ($pct%)")
+                                updateProgressNotification("Downloading $qualityLabel ($pct%): $title", pct, false, notifId, recordingKey)
                             }
+                        } else if (downloaded % (256 * 1024) < 16384) {
+                            DvrServiceState.updateBytes(recordingKey, downloaded)
                         }
                     }
                     output.flush()
@@ -264,7 +405,10 @@ class DvrRecorderService : Service() {
         dest: File,
         title: String,
         qualityLabel: String,
-        userAgent: String
+        userAgent: String,
+        cancelToken: AtomicBoolean,
+        recordingKey: String,
+        notifId: Int
     ) {
         var activeUrl = playlistUrl
         var playlistText = fetchText(activeUrl, userAgent)
@@ -284,7 +428,7 @@ class DvrRecorderService : Service() {
 
         FileOutputStream(dest).use { output ->
             segmentUrls.forEachIndexed { idx, segUrl ->
-                if (isCancelled) return
+                if (cancelToken.get()) return
                 val req = Request.Builder().url(segUrl).header("User-Agent", userAgent).build()
                 httpClient.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) throw IOException("Segment HTTP ${resp.code}")
@@ -294,7 +438,8 @@ class DvrRecorderService : Service() {
                 }
                 val pct = (((idx + 1) * 100) / segmentUrls.size).coerceIn(0, 100)
                 if (idx % 3 == 0 || idx == segmentUrls.lastIndex) {
-                    updateProgressNotification("Downloading $qualityLabel ($pct%): $title", pct, false)
+                    DvrServiceState.updateBytes(recordingKey, dest.length(), "Downloading ($pct%)")
+                    updateProgressNotification("Downloading $qualityLabel ($pct%): $title", pct, false, notifId, recordingKey)
                 }
             }
             output.flush()
@@ -302,12 +447,16 @@ class DvrRecorderService : Service() {
     }
 
     private fun checkDrm(playlistText: String) {
-        if (playlistText.contains("#EXT-X-KEY", ignoreCase = true) &&
-            (playlistText.contains("SAMPLE-AES", ignoreCase = true) ||
+        if (playlistText.contains("#EXT-X-KEY", ignoreCase = true)) {
+            if (playlistText.contains("METHOD=AES-128", ignoreCase = true)) {
+                throw IllegalStateException("Encrypted HLS stream not supported for offline download")
+            }
+            if (playlistText.contains("SAMPLE-AES", ignoreCase = true) ||
                 playlistText.contains("widevine", ignoreCase = true) ||
-                playlistText.contains("playready", ignoreCase = true))
-        ) {
-            throw IllegalStateException("DRM-protected stream")
+                playlistText.contains("playready", ignoreCase = true)
+            ) {
+                throw IllegalStateException("DRM-protected stream")
+            }
         }
     }
 
@@ -398,73 +547,279 @@ class DvrRecorderService : Service() {
         token: String?,
         mediaType: String = if (isLive) "LIVE" else "MOVIE",
         season: Int = 1,
-        episode: Int = 1
+        episode: Int = 1,
+        jobControl: JobControl,
+        channelName: String? = null,
+        seriesRuleId: String? = null,
+        keepPolicy: DvrScheduler.KeepPolicy = DvrScheduler.KeepPolicy.UNTIL_DELETED,
+        keepCount: Int = 5
     ) {
+        val cancelToken = jobControl.cancelToken
+        val recordingKey = jobControl.recordingKey
+        val notifId = jobControl.notificationId
+        val userAgent = ProviderConfig.load(applicationContext).userAgent
+        var effectiveToken = token?.takeIf { it.isNotBlank() } ?: AuthRepository(applicationContext).getToken()
         var targetUrl = initialUrl
         if (targetUrl.isNullOrBlank() && streamId > 0) {
             val apiClient = MediaApiClient.getInstance(applicationContext)
-            val linkResult = apiClient.getStreamLinks(
+            var linkResult = apiClient.getStreamLinks(
                 if (isLive) "LIVE" else mediaType,
                 streamId,
-                token ?: "",
+                effectiveToken,
                 season,
                 episode
             )
+            if (linkResult == null) {
+                val freshToken = AuthRepository(applicationContext).getToken()
+                if (freshToken.isNotBlank() && freshToken != effectiveToken) {
+                    effectiveToken = freshToken
+                    linkResult = apiClient.getStreamLinks(
+                        if (isLive) "LIVE" else mediaType,
+                        streamId,
+                        effectiveToken,
+                        season,
+                        episode
+                    )
+                }
+            }
             targetUrl = linkResult?.let {
                 it.uhdLink ?: it.hdLink ?: it.sdLink ?: it.url
             }
         }
 
-        if (targetUrl.isNullOrBlank()) return
+        if (targetUrl.isNullOrBlank()) {
+            showResultNotification("Recording failed", "$title: No stream URL available")
+            return
+        }
 
         val dvrDir = getExternalFilesDir("DVR") ?: File(filesDir, "DVR")
         if (!dvrDir.exists()) dvrDir.mkdirs()
 
         val sanitizedTitle = title.replace(Regex("[^a-zA-Z0-9.-]"), "_")
         val timestamp = System.currentTimeMillis()
-        val extension = if (isLive || targetUrl.contains(".m3u8")) "ts" else "mp4"
-        val mediaFile = File(dvrDir, "${sanitizedTitle}_$timestamp.$extension")
+        val isHlsUrl = targetUrl.contains(".m3u8", ignoreCase = true)
+        val extension = if (isLive || isHlsUrl) "ts" else "mp4"
+        var activeMediaFile = File(dvrDir, "${sanitizedTitle}_$timestamp.$extension")
         val metaFile = File(dvrDir, "${sanitizedTitle}_$timestamp.json")
 
-        val recordingRecord = DvrRecording(
+        var recordingRecord = DvrRecording(
             id = "dvr_$timestamp",
             title = title,
-            filePath = mediaFile.absolutePath,
+            filePath = activeMediaFile.absolutePath,
             timestamp = timestamp,
             durationMs = durationMs,
             isLive = isLive,
             metaFilePath = metaFile.absolutePath,
-            source = "RECORDED"
+            source = "RECORDED",
+            seriesRuleId = seriesRuleId,
+            keepPolicy = keepPolicy.name,
+            mediaType = mediaType
         )
 
-        RetentionWorker.markTransferActive(mediaFile.absolutePath)
-        metaFile.writeText(gson.toJson(recordingRecord))
-
-        val deadline = System.currentTimeMillis() + durationMs
+        RetentionWorker.markTransferActive(activeMediaFile.absolutePath)
+        val startTime = System.currentTimeMillis()
+        val deadline = startTime + durationMs
         try {
-            val request = Request.Builder().url(targetUrl).build()
-            httpClient.newCall(request).execute().use { response ->
-                val body = response.body ?: return
-                body.byteStream().use { input ->
-                    FileOutputStream(mediaFile).use { output ->
-                        val buffer = ByteArray(8192)
-                        while (System.currentTimeMillis() < deadline) {
-                            val bytesRead = input.read(buffer)
-                            if (bytesRead == -1) break
-                            output.write(buffer, 0, bytesRead)
+            if (isHlsUrl) {
+                recordLiveHls(targetUrl, activeMediaFile, title, userAgent, startTime, deadline, cancelToken, recordingKey, notifId)
+            } else {
+                val request = Request.Builder().url(targetUrl).header("User-Agent", userAgent).build()
+                httpClient.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        throw IOException("HTTP ${response.code}")
+                    }
+                    val body = response.body ?: throw IOException("Empty response")
+                    val contentType = response.header("Content-Type") ?: ""
+                    val rawStream = body.byteStream()
+                    val probe = ByteArray(16)
+                    val probeRead = rawStream.read(probe)
+                    val probeStr = if (probeRead > 0) String(probe, 0, probeRead, Charsets.UTF_8) else ""
+                    if (contentType.contains("mpegurl", ignoreCase = true) || probeStr.trimStart().startsWith("#EXTM3U")) {
+                        val rest = rawStream.bufferedReader().readText()
+                        val initialPlaylist = probeStr + rest
+                        if (!activeMediaFile.extension.equals("ts", ignoreCase = true)) {
+                            RetentionWorker.markTransferInactive(activeMediaFile.absolutePath)
+                            activeMediaFile = File(dvrDir, "${sanitizedTitle}_$timestamp.ts")
+                            recordingRecord = recordingRecord.copy(filePath = activeMediaFile.absolutePath, isLive = true)
+                            RetentionWorker.markTransferActive(activeMediaFile.absolutePath)
                         }
-                        output.flush()
+                        recordLiveHls(
+                            playlistUrl = targetUrl,
+                            dest = activeMediaFile,
+                            title = title,
+                            userAgent = userAgent,
+                            startTime = startTime,
+                            deadline = deadline,
+                            cancelToken = cancelToken,
+                            recordingKey = recordingKey,
+                            notifId = notifId,
+                            prefetchedPlaylist = initialPlaylist
+                        )
+                    } else {
+                        var totalWritten = 0L
+                        var lastNotifyMs = 0L
+                        FileOutputStream(activeMediaFile).use { output ->
+                            if (probeRead > 0) {
+                                output.write(probe, 0, probeRead)
+                                totalWritten += probeRead
+                            }
+                            val buffer = ByteArray(8192)
+                            while (System.currentTimeMillis() < deadline && !cancelToken.get()) {
+                                val bytesRead = rawStream.read(buffer)
+                                if (bytesRead == -1) break
+                                output.write(buffer, 0, bytesRead)
+                                totalWritten += bytesRead
+                                val now = System.currentTimeMillis()
+                                if (now - lastNotifyMs >= 2000L) {
+                                    lastNotifyMs = now
+                                    val pct = (((now - startTime) * 100) / durationMs.coerceAtLeast(1L)).toInt().coerceIn(0, 100)
+                                    DvrServiceState.updateBytes(recordingKey, totalWritten, "Recording ($pct%)")
+                                    updateProgressNotification("Recording ($pct%): $title", pct, false, notifId, recordingKey)
+                                }
+                            }
+                            output.flush()
+                        }
                     }
                 }
             }
+
+            val shouldDiscard = cancelToken.get() && !jobControl.keepPartialOnCancel.get()
+            if (shouldDiscard || !activeMediaFile.exists() || activeMediaFile.length() == 0L) {
+                cleanupPartial(activeMediaFile, metaFile, null)
+                showResultNotification(
+                    if (cancelToken.get()) "Recording cancelled" else "Recording failed",
+                    title
+                )
+            } else {
+                val actualDuration = (System.currentTimeMillis() - startTime).coerceAtLeast(1000L)
+                metaFile.writeText(gson.toJson(recordingRecord.copy(durationMs = actualDuration)))
+                DvrScheduler.notifyDataChanged()
+                showResultNotification(
+                    if (cancelToken.get()) "Recording stopped & saved" else "Recording complete",
+                    title
+                )
+            }
+        } catch (e: CancellationException) {
+            val shouldDiscard = !jobControl.keepPartialOnCancel.get() || !activeMediaFile.exists() || activeMediaFile.length() == 0L
+            if (shouldDiscard) {
+                cleanupPartial(activeMediaFile, metaFile, null)
+                showResultNotification("Recording cancelled", title)
+            } else {
+                val actualDuration = (System.currentTimeMillis() - startTime).coerceAtLeast(1000L)
+                metaFile.writeText(gson.toJson(recordingRecord.copy(durationMs = actualDuration)))
+                DvrScheduler.notifyDataChanged()
+                showResultNotification("Recording stopped & saved", title)
+            }
+            throw e
+        } catch (e: IllegalStateException) {
+            cleanupPartial(activeMediaFile, metaFile, null)
+            showResultNotification("Recording unavailable", "$title: ${e.message ?: "Unsupported stream"}")
         } catch (e: Exception) {
             e.printStackTrace()
-            if (!mediaFile.exists() || mediaFile.length() == 0L) {
-                mediaFile.delete()
-                metaFile.delete()
-            }
+            cleanupPartial(activeMediaFile, metaFile, null)
+            showResultNotification("Recording failed", "$title: ${e.message ?: "Error"}")
         } finally {
-            RetentionWorker.markTransferInactive(mediaFile.absolutePath)
+            RetentionWorker.markTransferInactive(activeMediaFile.absolutePath)
+        }
+    }
+
+    private suspend fun recordLiveHls(
+        playlistUrl: String,
+        dest: File,
+        title: String,
+        userAgent: String,
+        startTime: Long,
+        deadline: Long,
+        cancelToken: AtomicBoolean,
+        recordingKey: String,
+        notifId: Int,
+        prefetchedPlaylist: String? = null
+    ) {
+        var activeUrl = playlistUrl
+        var playlistText = prefetchedPlaylist ?: fetchText(activeUrl, userAgent)
+        checkDrm(playlistText)
+
+        if (playlistText.contains("#EXT-X-STREAM-INF")) {
+            val variant = pickBestVariantUrl(activeUrl, playlistText)
+                ?: throw IllegalStateException("No playable HLS variant")
+            activeUrl = variant
+            playlistText = fetchText(activeUrl, userAgent)
+            checkDrm(playlistText)
+        }
+
+        val seenKeys = LinkedHashSet<String>()
+        val totalDuration = (deadline - startTime).coerceAtLeast(1L)
+        var lastPct = -1
+
+        FileOutputStream(dest, false).use { output ->
+            var firstPass = true
+            while (System.currentTimeMillis() < deadline && !cancelToken.get()) {
+                val currentText = if (firstPass) {
+                    firstPass = false
+                    playlistText
+                } else {
+                    try {
+                        fetchText(activeUrl, userAgent)
+                    } catch (e: IOException) {
+                        if (dest.exists() && dest.length() > 0L) {
+                            // Transient network blip during live poll: wait and retry until deadline
+                            delay(2000L)
+                            continue
+                        } else {
+                            throw e
+                        }
+                    }
+                }
+                checkDrm(currentText)
+
+                val mediaSequence = Regex("#EXT-X-MEDIA-SEQUENCE:(\\d+)")
+                    .find(currentText)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L
+                val targetDurationSec = Regex("#EXT-X-TARGETDURATION:(\\d+)")
+                    .find(currentText)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 4L
+                val segmentUrls = parseSegmentUrls(activeUrl, currentText)
+
+                segmentUrls.forEachIndexed { idx, segUrl ->
+                    if (System.currentTimeMillis() >= deadline || cancelToken.get()) return@forEachIndexed
+                    val segKey = "${mediaSequence + idx}|$segUrl"
+                    if (seenKeys.add(segKey)) {
+                        val req = Request.Builder().url(segUrl).header("User-Agent", userAgent).build()
+                        httpClient.newCall(req).execute().use { resp ->
+                            if (!resp.isSuccessful) throw IOException("Segment HTTP ${resp.code}")
+                            resp.body?.byteStream()?.use { input ->
+                                input.copyTo(output, 16384)
+                            }
+                        }
+                        if (seenKeys.size > 600) {
+                            val iter = seenKeys.iterator()
+                            repeat(200) {
+                                if (iter.hasNext()) {
+                                    iter.next()
+                                    iter.remove()
+                                }
+                            }
+                        }
+                    }
+                }
+                output.flush()
+
+                val elapsed = (System.currentTimeMillis() - startTime).coerceAtLeast(0L)
+                val pct = ((elapsed * 100) / totalDuration).toInt().coerceIn(0, 100)
+                DvrServiceState.updateBytes(recordingKey, dest.length(), "Recording ($pct%)")
+                if (pct != lastPct && (pct % 5 == 0 || pct == 100)) {
+                    lastPct = pct
+                    updateProgressNotification("Recording ($pct%): $title", pct, false, notifId, recordingKey)
+                }
+
+                if (currentText.contains("#EXT-X-ENDLIST")) break
+
+                val pollWaitMs = ((targetDurationSec * 1000L) / 2L).coerceIn(1000L, 4000L)
+                var waited = 0L
+                while (waited < pollWaitMs && System.currentTimeMillis() < deadline && !cancelToken.get()) {
+                    val step = minOf(250L, pollWaitMs - waited)
+                    delay(step)
+                    waited += step
+                }
+            }
         }
     }
 
@@ -486,23 +841,29 @@ class DvrRecorderService : Service() {
         content: String,
         progress: Int,
         indeterminate: Boolean,
-        showCancel: Boolean
+        showCancel: Boolean,
+        recordingKey: String? = null
     ): Notification {
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("DaoTV")
             .setContentText(content)
             .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
             .setOngoing(true)
             .setProgress(100, progress, indeterminate)
 
         if (showCancel) {
             val cancelIntent = Intent(this, DvrRecorderService::class.java).apply {
-                action = ACTION_CANCEL_DOWNLOAD
+                if (!recordingKey.isNullOrBlank()) {
+                    action = ACTION_STOP_JOB
+                    putExtra(EXTRA_RECORDING_KEY, recordingKey)
+                    putExtra(EXTRA_KEEP_PARTIAL, false)
+                } else {
+                    action = ACTION_CANCEL_DOWNLOAD
+                }
             }
             val cancelPi = PendingIntent.getService(
                 this,
-                1,
+                recordingKey?.hashCode() ?: 1,
                 cancelIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
@@ -511,12 +872,22 @@ class DvrRecorderService : Service() {
         return builder.build()
     }
 
-    private fun updateProgressNotification(content: String, progress: Int, indeterminate: Boolean) {
+    private fun updateProgressNotification(
+        content: String,
+        progress: Int,
+        indeterminate: Boolean,
+        notifId: Int = NOTIFICATION_ID,
+        recordingKey: String? = null
+    ) {
         val manager = getSystemService(NotificationManager::class.java)
-        manager.notify(NOTIFICATION_ID, buildProgressNotification(content, progress, indeterminate, showCancel = true))
+        manager.notify(
+            notifId,
+            buildProgressNotification(content, progress, indeterminate, showCancel = true, recordingKey = recordingKey)
+        )
     }
 
     private fun showResultNotification(title: String, content: String) {
+        if (!com.frank.cleantvplayer.util.ReminderNotificationManager.areNotificationsEnabled(this)) return
         val manager = getSystemService(NotificationManager::class.java)
         val notif = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle(title)
@@ -524,7 +895,8 @@ class DvrRecorderService : Service() {
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
             .setAutoCancel(true)
             .build()
-        manager.notify(RESULT_NOTIFICATION_ID, notif)
+        val id = RESULT_NOTIFICATION_BASE_ID + (resultNotificationSeq.getAndIncrement() % 50)
+        manager.notify(id, notif)
     }
 
     override fun onDestroy() {

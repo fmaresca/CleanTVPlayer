@@ -14,11 +14,16 @@ object ProviderConfigLoader {
 
     private val gson = Gson()
 
+    fun parseConfigJson(rawJson: String): ProviderConfig {
+        val clean = rawJson.trimStart('\uFEFF')
+        return gson.fromJson(clean, ProviderConfig::class.java) ?: ProviderConfig()
+    }
+
     fun load(context: Context): ProviderConfig {
         val baseConfig: ProviderConfig = try {
             context.assets.open(ASSET_FILE).use { stream ->
                 InputStreamReader(stream, Charsets.UTF_8).use { reader ->
-                    gson.fromJson(reader, ProviderConfig::class.java) ?: ProviderConfig()
+                    parseConfigJson(reader.readText())
                 }
             }
         } catch (e: Exception) {

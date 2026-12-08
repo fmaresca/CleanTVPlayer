@@ -33,6 +33,17 @@
             android:textColor="@color/accent_gold"
             android:textSize="18sp"
             android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btnPhoneEpgDvr"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:text="DVR Scheduler"
+            android:textSize="12sp"
+            android:textColor="@color/background_dark"
+            android:backgroundTint="@color/accent_gold"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp" />
     </LinearLayout>
 
     <ProgressBar

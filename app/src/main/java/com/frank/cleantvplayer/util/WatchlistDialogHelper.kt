@@ -61,6 +61,7 @@ object WatchlistDialogHelper {
         val dialog = AlertDialog.Builder(context)
             .setTitle("Watchlist (${items.size})")
             .setView(scrollView)
+            .setNeutralButton("Clear All", null)
             .setNegativeButton("Close", null)
             .create()
 
@@ -161,6 +162,21 @@ object WatchlistDialogHelper {
         }
 
         populateRows()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL)?.setOnClickListener {
+                AlertDialog.Builder(context)
+                    .setTitle("Clear My Watch List?")
+                    .setMessage("Remove all ${repo.getAll().size} items from your Watch List?")
+                    .setPositiveButton("Clear All") { _, _ ->
+                        repo.clearAll()
+                        onChanged()
+                        dialog.dismiss()
+                        Toast.makeText(context, "Watchlist cleared", Toast.LENGTH_SHORT).show()
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .show()
+            }
+        }
         dialog.show()
     }
 }

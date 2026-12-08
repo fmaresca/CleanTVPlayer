@@ -6,15 +6,32 @@
     android:orientation="vertical"
     android:padding="24dp">
 
-    <TextView
-        android:id="@+id/tvEpgHeader"
-        android:layout_width="wrap_content"
+    <LinearLayout
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="Live TV - Electronic Program Guide"
-        android:textColor="@color/text_white"
-        android:textSize="24sp"
-        android:textStyle="bold"
-        android:layout_marginBottom="16dp" />
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:layout_marginBottom="16dp">
+
+        <TextView
+            android:id="@+id/tvEpgHeader"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Live TV - Electronic Program Guide"
+            android:textColor="@color/text_white"
+            android:textSize="24sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btnEpgDvrSchedule"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="DVR Schedule"
+            android:textColor="@color/background_dark"
+            android:backgroundTint="@color/accent_gold"
+            android:focusable="true" />
+    </LinearLayout>
 
     <TextView
         android:id="@+id/tvEmptyState"

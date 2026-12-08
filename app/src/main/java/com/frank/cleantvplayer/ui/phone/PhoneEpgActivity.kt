@@ -31,7 +31,23 @@ class PhoneEpgActivity : FragmentActivity() {
     private var groupedChannels: List<EpgGroup> = emptyList()
     private val collapsedHeaders = mutableSetOf<String>()
     private val notificationPermissionLauncher =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (!granted && !isFinishing && !isDestroyed) {
+                android.app.AlertDialog.Builder(this)
+                    .setTitle("Notifications Disabled")
+                    .setMessage("EPG reminders will still appear inside the app, or you can enable system notifications in Settings.")
+                    .setPositiveButton("Open Settings") { _, _ ->
+                        try {
+                            val intent = Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName)
+                            }
+                            startActivity(intent)
+                        } catch (_: Exception) {}
+                    }
+                    .setNegativeButton("OK", null)
+                    .show()
+            }
+        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -44,6 +60,9 @@ class PhoneEpgActivity : FragmentActivity() {
         authRepository = AuthRepository(this)
 
         binding.btnEpgBack.setOnClickListener { finish() }
+        binding.btnPhoneEpgDvr.setOnClickListener {
+            startActivity(Intent(this, com.frank.cleantvplayer.ui.DvrSchedulerActivity::class.java))
+        }
 
         epgAdapter = PhoneEpgAdapter(
             onHeaderClick = { headerTitle ->
@@ -125,7 +144,9 @@ class PhoneEpgActivity : FragmentActivity() {
                                     .filter { it.title.equals(progTitle, ignoreCase = true) }
                                     .map { Pair(it.startEpochMs, (it.endEpochMs - it.startEpochMs).coerceAtLeast(1800000L)) }
                                 val count = DvrScheduler.scheduleSeries(this, progTitle, channel.streamUrl, channel.streamId, seriesTimes)
-                                Toast.makeText(this, "Scheduled $count upcoming episode(s) for series: $progTitle", Toast.LENGTH_LONG).show()
+                                if (count > 0) {
+                                    Toast.makeText(this, "Scheduled $count upcoming episode(s) for series: $progTitle", Toast.LENGTH_LONG).show()
+                                }
                             }
                         }
                     }
@@ -162,6 +183,13 @@ class PhoneEpgActivity : FragmentActivity() {
                 epgAdapter.updateItems(flattened)
 
                 if (groups.isEmpty()) {
+                    val netErr = (apiClient.diagnosticsMap["getLiveChannels"]?.lastStatusCode ?: 200) !in 200..299
+                    binding.tvEpgEmpty.text = if (netErr) {
+                        "Couldn't load channels — check connection (Tap to retry)"
+                    } else {
+                        "No channels available."
+                    }
+                    binding.tvEpgEmpty.setOnClickListener { loadLiveChannels() }
                     binding.tvEpgEmpty.visibility = View.VISIBLE
                 } else {
                     binding.tvEpgEmpty.visibility = View.GONE

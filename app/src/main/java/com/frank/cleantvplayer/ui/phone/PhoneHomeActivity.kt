@@ -178,7 +178,7 @@ class PhoneHomeActivity : FragmentActivity() {
                 showOptionsDialog()
                 null
             }
-            else -> binding.heroCardContainer
+            else -> binding.portalRowsContainer
         }
 
         targetView?.let { view ->
@@ -198,21 +198,68 @@ class PhoneHomeActivity : FragmentActivity() {
             tvSectionAction.text = "View All"
             tvSectionAction.visibility = View.VISIBLE
             tvSectionAction.setOnClickListener { openContinueWatchingScreen() }
-            continueWatchingAdapter = PhoneMediaAdapter { item ->
-                val intent = Intent(this@PhoneHomeActivity, PlaybackActivity::class.java).apply {
-                    putExtra(PlaybackActivity.EXTRA_STREAM_URL, item.streamUrl)
-                    putExtra(PlaybackActivity.EXTRA_TITLE, item.title)
-                    putExtra(PlaybackActivity.EXTRA_STREAM_ID, item.streamId ?: -1)
-                    putExtra(PlaybackActivity.EXTRA_MEDIA_ID, item.id)
-                    putExtra(PlaybackActivity.EXTRA_IS_LIVE, false)
-                    putExtra(PlaybackActivity.EXTRA_MEDIA_TYPE, item.type)
-                    putExtra(PlaybackActivity.EXTRA_POSTER_URL, item.posterUrl)
-                    putExtra(PlaybackActivity.EXTRA_RESTART, false)
-                    if (item.seasonNumber != null) putExtra(PlaybackActivity.EXTRA_SEASON, item.seasonNumber)
-                    if (item.episodeNumber != null) putExtra(PlaybackActivity.EXTRA_EPISODE, item.episodeNumber)
+            continueWatchingAdapter = PhoneMediaAdapter(
+                onItemClick = { item ->
+                    val isSeries = item.type.equals("SERIES", ignoreCase = true)
+                    val isPoisonedDefault = isSeries &&
+                        item.seasonNumber == 1 && item.episodeNumber == 1 &&
+                        !Regex("\\s+-\\s+S\\d+E\\d+", RegexOption.IGNORE_CASE).containsMatchIn(item.title)
+                    val intent = Intent(this@PhoneHomeActivity, PlaybackActivity::class.java).apply {
+                        if (!isSeries) {
+                            putExtra(PlaybackActivity.EXTRA_STREAM_URL, item.streamUrl)
+                        }
+                        putExtra(PlaybackActivity.EXTRA_TITLE, item.title)
+                        putExtra(PlaybackActivity.EXTRA_STREAM_ID, item.streamId ?: -1)
+                        putExtra(PlaybackActivity.EXTRA_MEDIA_ID, item.id)
+                        putExtra(PlaybackActivity.EXTRA_IS_LIVE, false)
+                        putExtra(PlaybackActivity.EXTRA_MEDIA_TYPE, item.type)
+                        putExtra(PlaybackActivity.EXTRA_POSTER_URL, item.posterUrl)
+                        putExtra(PlaybackActivity.EXTRA_RESTART, false)
+                        if (!isPoisonedDefault) {
+                            if (item.seasonNumber != null) putExtra(PlaybackActivity.EXTRA_SEASON, item.seasonNumber)
+                            if (item.episodeNumber != null) putExtra(PlaybackActivity.EXTRA_EPISODE, item.episodeNumber)
+                        }
+                    }
+                    startActivity(intent)
+                },
+                onItemLongClick = { item ->
+                    AlertDialog.Builder(this@PhoneHomeActivity)
+                        .setTitle(item.title.ifBlank { "Continue Watching" })
+                        .setItems(arrayOf("Resume", "Remove from Continue Watching")) { _, which ->
+                            when (which) {
+                                0 -> {
+                                    val isSeries = item.type.equals("SERIES", ignoreCase = true)
+                                    val isPoisonedDefault = isSeries &&
+                                        item.seasonNumber == 1 && item.episodeNumber == 1 &&
+                                        !Regex("\\s+-\\s+S\\d+E\\d+", RegexOption.IGNORE_CASE).containsMatchIn(item.title)
+                                    val intent = Intent(this@PhoneHomeActivity, PlaybackActivity::class.java).apply {
+                                        if (!isSeries) {
+                                            putExtra(PlaybackActivity.EXTRA_STREAM_URL, item.streamUrl)
+                                        }
+                                        putExtra(PlaybackActivity.EXTRA_TITLE, item.title)
+                                        putExtra(PlaybackActivity.EXTRA_STREAM_ID, item.streamId ?: -1)
+                                        putExtra(PlaybackActivity.EXTRA_MEDIA_ID, item.id)
+                                        putExtra(PlaybackActivity.EXTRA_IS_LIVE, false)
+                                        putExtra(PlaybackActivity.EXTRA_MEDIA_TYPE, item.type)
+                                        putExtra(PlaybackActivity.EXTRA_POSTER_URL, item.posterUrl)
+                                        putExtra(PlaybackActivity.EXTRA_RESTART, false)
+                                        if (!isPoisonedDefault) {
+                                            if (item.seasonNumber != null) putExtra(PlaybackActivity.EXTRA_SEASON, item.seasonNumber)
+                                            if (item.episodeNumber != null) putExtra(PlaybackActivity.EXTRA_EPISODE, item.episodeNumber)
+                                        }
+                                    }
+                                    startActivity(intent)
+                                }
+                                1 -> {
+                                    positionRepo.clearPosition(item.id)
+                                    refreshContinueWatching()
+                                }
+                            }
+                        }
+                        .show()
+                    true
                 }
-                startActivity(intent)
-            }
+            )
             rvSectionItems.layoutManager = LinearLayoutManager(this@PhoneHomeActivity, LinearLayoutManager.HORIZONTAL, false)
             rvSectionItems.adapter = continueWatchingAdapter
             root.visibility = View.GONE
@@ -222,7 +269,7 @@ class PhoneHomeActivity : FragmentActivity() {
         favoritesSectionBinding = ItemPhoneSectionBinding.inflate(inflater, binding.sectionsContainer, true).apply {
             tvSectionTitle.text = "★ Favorites"
             tvSectionAction.visibility = View.GONE
-            favoritesAdapter = PhoneMediaAdapter { item ->
+            favoritesAdapter = PhoneMediaAdapter(onItemLongClick = onMediaLongClick) { item ->
                 openDetails(item)
             }
             rvSectionItems.layoutManager = LinearLayoutManager(this@PhoneHomeActivity, LinearLayoutManager.HORIZONTAL, false)
@@ -233,8 +280,28 @@ class PhoneHomeActivity : FragmentActivity() {
         // 0.6 Watch Later Section
         watchLaterSectionBinding = ItemPhoneSectionBinding.inflate(inflater, binding.sectionsContainer, true).apply {
             tvSectionTitle.text = "🕒 Watch Later"
-            tvSectionAction.visibility = View.GONE
-            watchLaterAdapter = PhoneMediaAdapter { item ->
+            tvSectionAction.text = "Clear All"
+            tvSectionAction.visibility = View.VISIBLE
+            tvSectionTitle.setOnClickListener { showWatchlistDialog() }
+            tvSectionAction.setOnClickListener {
+                val wlRepo = com.frank.cleantvplayer.data.WatchLaterRepository.getInstance(this@PhoneHomeActivity)
+                val count = wlRepo.getAll().size
+                if (count == 0) {
+                    Toast.makeText(this@PhoneHomeActivity, "Watchlist is already empty", Toast.LENGTH_SHORT).show()
+                } else {
+                    AlertDialog.Builder(this@PhoneHomeActivity)
+                        .setTitle("Clear My Watch List?")
+                        .setMessage("Remove all $count items from your Watch List?")
+                        .setPositiveButton("Clear All") { _, _ ->
+                            wlRepo.clearAll()
+                            refreshWatchLater()
+                            Toast.makeText(this@PhoneHomeActivity, "Watchlist cleared", Toast.LENGTH_SHORT).show()
+                        }
+                        .setNegativeButton("Cancel", null)
+                        .show()
+                }
+            }
+            watchLaterAdapter = PhoneMediaAdapter(onItemLongClick = onMediaLongClick) { item ->
                 openDetails(item)
             }
             rvSectionItems.layoutManager = LinearLayoutManager(this@PhoneHomeActivity, LinearLayoutManager.HORIZONTAL, false)
@@ -251,7 +318,28 @@ class PhoneHomeActivity : FragmentActivity() {
                 startActivity(Intent(this@PhoneHomeActivity, PhoneEpgActivity::class.java))
             }
 
-            liveAdapter = PhoneChannelAdapter { channel ->
+            liveAdapter = PhoneChannelAdapter(
+                onItemLongClick = { channel ->
+                    com.frank.cleantvplayer.dvr.DvrUiDialogs.showChannelContextDialog(
+                        activity = this@PhoneHomeActivity,
+                        channel = channel,
+                        onPlay = {
+                            val intent = Intent(this@PhoneHomeActivity, PlaybackActivity::class.java).apply {
+                                putExtra(PlaybackActivity.EXTRA_STREAM_URL, channel.streamUrl)
+                                putExtra(PlaybackActivity.EXTRA_TITLE, channel.name)
+                                putExtra(PlaybackActivity.EXTRA_STREAM_ID, channel.streamId)
+                                putExtra(PlaybackActivity.EXTRA_IS_LIVE, true)
+                            }
+                            startActivity(intent)
+                        },
+                        onDvrChanged = {
+                            refreshDvr()
+                            refreshFavorites()
+                        }
+                    )
+                    true
+                }
+            ) { channel ->
                 val intent = Intent(this@PhoneHomeActivity, PlaybackActivity::class.java).apply {
                     putExtra(PlaybackActivity.EXTRA_STREAM_URL, channel.streamUrl)
                     putExtra(PlaybackActivity.EXTRA_TITLE, channel.name)
@@ -275,7 +363,31 @@ class PhoneHomeActivity : FragmentActivity() {
                 startActivity(Intent(this@PhoneHomeActivity, com.frank.cleantvplayer.ui.ImportM3uActivity::class.java))
             }
 
-            importedAdapter = PhoneImportedChannelAdapter { channel ->
+            importedAdapter = PhoneImportedChannelAdapter(
+                onItemLongClick = { channel ->
+                    com.frank.cleantvplayer.dvr.DvrUiDialogs.showImportedChannelContextDialog(
+                        activity = this@PhoneHomeActivity,
+                        channel = channel,
+                        onPlay = {
+                            val intent = Intent(this@PhoneHomeActivity, PlaybackActivity::class.java).apply {
+                                putExtra(PlaybackActivity.EXTRA_STREAM_URL, channel.streamUrl)
+                                putExtra(PlaybackActivity.EXTRA_TITLE, channel.name)
+                                putExtra(PlaybackActivity.EXTRA_STREAM_ID, -1)
+                                putExtra(PlaybackActivity.EXTRA_MEDIA_ID, channel.id)
+                                putExtra(PlaybackActivity.EXTRA_IS_LIVE, true)
+                                putExtra(PlaybackActivity.EXTRA_MEDIA_TYPE, "LIVE")
+                                putExtra(PlaybackActivity.EXTRA_POSTER_URL, channel.logoUrl)
+                                putExtra(PlaybackActivity.EXTRA_IS_IMPORTED, true)
+                                putExtra(PlaybackActivity.EXTRA_USER_AGENT, channel.userAgent)
+                                putExtra(PlaybackActivity.EXTRA_REFERRER, channel.httpReferrer)
+                            }
+                            startActivity(intent)
+                        },
+                        onDvrChanged = { refreshDvr() }
+                    )
+                    true
+                }
+            ) { channel ->
                 val intent = Intent(this@PhoneHomeActivity, PlaybackActivity::class.java).apply {
                     putExtra(PlaybackActivity.EXTRA_STREAM_URL, channel.streamUrl)
                     putExtra(PlaybackActivity.EXTRA_TITLE, channel.name)
@@ -286,6 +398,7 @@ class PhoneHomeActivity : FragmentActivity() {
                     putExtra(PlaybackActivity.EXTRA_POSTER_URL, channel.logoUrl)
                     putExtra(PlaybackActivity.EXTRA_IS_IMPORTED, true)
                     putExtra(PlaybackActivity.EXTRA_USER_AGENT, channel.userAgent)
+                    putExtra(PlaybackActivity.EXTRA_REFERRER, channel.httpReferrer)
                 }
                 startActivity(intent)
             }
@@ -297,7 +410,7 @@ class PhoneHomeActivity : FragmentActivity() {
         // 2. Movies Section
         moviesSectionBinding = ItemPhoneSectionBinding.inflate(inflater, binding.sectionsContainer, true).apply {
             tvSectionTitle.text = "🎬 Movies & Cinema"
-            moviesAdapter = PhoneMediaAdapter { item ->
+            moviesAdapter = PhoneMediaAdapter(onItemLongClick = onMediaLongClick) { item ->
                 openDetails(item)
             }
             rvSectionItems.layoutManager = LinearLayoutManager(this@PhoneHomeActivity, LinearLayoutManager.HORIZONTAL, false)
@@ -309,7 +422,7 @@ class PhoneHomeActivity : FragmentActivity() {
         // 4. Series Section
         seriesSectionBinding = ItemPhoneSectionBinding.inflate(inflater, binding.sectionsContainer, true).apply {
             tvSectionTitle.text = "📺 TV Series & Shows"
-            seriesAdapter = PhoneMediaAdapter { item ->
+            seriesAdapter = PhoneMediaAdapter(onItemLongClick = onMediaLongClick) { item ->
                 openDetails(item)
             }
             rvSectionItems.layoutManager = LinearLayoutManager(this@PhoneHomeActivity, LinearLayoutManager.HORIZONTAL, false)
@@ -321,20 +434,89 @@ class PhoneHomeActivity : FragmentActivity() {
         // 5. DVR Section
         dvrSectionBinding = ItemPhoneSectionBinding.inflate(inflater, binding.sectionsContainer, true).apply {
             tvSectionTitle.text = "📼 DVR Recordings"
-            dvrAdapter = PhoneMediaAdapter { item ->
-                val intent = Intent(this@PhoneHomeActivity, PlaybackActivity::class.java).apply {
-                    putExtra(PlaybackActivity.EXTRA_STREAM_URL, item.streamUrl)
-                    putExtra(PlaybackActivity.EXTRA_TITLE, item.title)
-                    putExtra(PlaybackActivity.EXTRA_STREAM_ID, -1)
-                    putExtra(PlaybackActivity.EXTRA_IS_LIVE, false)
-                    putExtra(PlaybackActivity.EXTRA_MEDIA_TYPE, "DVR")
+            tvSectionAction.text = "Scheduler"
+            tvSectionAction.visibility = View.VISIBLE
+            tvSectionAction.setOnClickListener {
+                startActivity(Intent(this@PhoneHomeActivity, com.frank.cleantvplayer.ui.DvrSchedulerActivity::class.java))
+            }
+            tvSectionTitle.setOnClickListener {
+                startActivity(Intent(this@PhoneHomeActivity, com.frank.cleantvplayer.ui.DvrSchedulerActivity::class.java))
+            }
+            dvrAdapter = PhoneMediaAdapter(
+                onItemLongClick = { item ->
+                    val rec = DvrManager.getRecordings(this@PhoneHomeActivity).firstOrNull {
+                        it.filePath == item.streamUrl || it.title == item.title
+                    }
+                    if (rec != null) {
+                        com.frank.cleantvplayer.dvr.DvrUiDialogs.confirmDeleteRecording(this@PhoneHomeActivity, rec) {
+                            refreshDvr()
+                            refreshContinueWatching()
+                        }
+                        true
+                    } else if (item.streamUrl == "__dvr_scheduler_cta__") {
+                        startActivity(Intent(this@PhoneHomeActivity, com.frank.cleantvplayer.ui.DvrSchedulerActivity::class.java))
+                        true
+                    } else {
+                        false
+                    }
                 }
-                startActivity(intent)
+            ) { item ->
+                if (item.streamUrl == "__dvr_scheduler_cta__") {
+                    startActivity(Intent(this@PhoneHomeActivity, com.frank.cleantvplayer.ui.DvrSchedulerActivity::class.java))
+                } else {
+                    val rec = DvrManager.getRecordings(this@PhoneHomeActivity).firstOrNull {
+                        it.filePath == item.streamUrl || it.title == item.title
+                    }
+                    val intent = Intent(this@PhoneHomeActivity, PlaybackActivity::class.java).apply {
+                        putExtra(PlaybackActivity.EXTRA_STREAM_URL, item.streamUrl)
+                        putExtra(PlaybackActivity.EXTRA_TITLE, item.title)
+                        putExtra(PlaybackActivity.EXTRA_STREAM_ID, -1)
+                        putExtra(PlaybackActivity.EXTRA_MEDIA_ID, rec?.id ?: item.title)
+                        putExtra(PlaybackActivity.EXTRA_IS_LIVE, false)
+                        putExtra(PlaybackActivity.EXTRA_MEDIA_TYPE, "DVR")
+                    }
+                    startActivity(intent)
+                }
             }
             rvSectionItems.layoutManager = LinearLayoutManager(this@PhoneHomeActivity, LinearLayoutManager.HORIZONTAL, false)
             rvSectionItems.adapter = dvrAdapter
-            root.visibility = View.GONE
+            root.visibility = View.VISIBLE
         }
+    }
+
+    private val onMediaLongClick: (MediaItem) -> Boolean = { item ->
+        val wlRepo = com.frank.cleantvplayer.data.WatchLaterRepository.getInstance(this)
+        val extras = mutableListOf<Pair<String, () -> Unit>>()
+        if (wlRepo.isWatchLater(item.id)) {
+            extras.add("Remove from Watch List" to {
+                wlRepo.remove(item.id)
+                refreshWatchLater()
+                Toast.makeText(this, "Removed ${item.title} from Watch List", Toast.LENGTH_SHORT).show()
+            })
+            extras.add("Clear My Watch List" to {
+                AlertDialog.Builder(this)
+                    .setTitle("Clear My Watch List?")
+                    .setMessage("Remove all ${wlRepo.getAll().size} items from your Watch List?")
+                    .setPositiveButton("Clear All") { _, _ ->
+                        wlRepo.clearAll()
+                        refreshWatchLater()
+                        Toast.makeText(this, "Watchlist cleared", Toast.LENGTH_SHORT).show()
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .show()
+            })
+        } else {
+            extras.add("+ Add to Watch List" to {
+                wlRepo.add(item)
+                refreshWatchLater()
+                Toast.makeText(this, "Added ${item.title} to Watch List", Toast.LENGTH_SHORT).show()
+            })
+        }
+        com.frank.cleantvplayer.dvr.DvrUiDialogs.showMediaItemContextDialog(this, item, extras) {
+            refreshDvr()
+            refreshContinueWatching()
+        }
+        true
     }
 
     private fun openDetails(item: MediaItem) {
@@ -352,7 +534,7 @@ class PhoneHomeActivity : FragmentActivity() {
 
     private fun loadAllData() {
         binding.homeLoading.visibility = View.VISIBLE
-        loadFeatured()
+        loadPortalRows()
         refreshFavorites()
         refreshWatchLater()
         loadLiveChannels()
@@ -363,33 +545,16 @@ class PhoneHomeActivity : FragmentActivity() {
         refreshImportedChannels()
     }
 
-    private fun loadFeatured() {
+    private fun loadPortalRows() {
         lifecycleScope.launch(Dispatchers.IO) {
             val homeCats = try {
                 apiClient.getHome(authRepository.token)
             } catch (e: Exception) {
                 emptyList()
             }
-            val featuredItem = homeCats.flatMap { it.items }.firstOrNull { !it.backdropUrl.isNullOrBlank() }
-                ?: homeCats.firstOrNull()?.items?.firstOrNull()
 
             withContext(Dispatchers.Main) {
                 binding.homeLoading.visibility = View.GONE
-                if (featuredItem != null) {
-                    binding.heroCardContainer.visibility = View.VISIBLE
-                    binding.tvHeroTitle.text = featuredItem.title
-                    val userAgent = ProviderConfig.load(this@PhoneHomeActivity).userAgent
-                    val bg = featuredItem.backdropUrl ?: featuredItem.posterUrl
-                    if (!bg.isNullOrBlank()) {
-                        val model = if (bg.startsWith("http://", true) || bg.startsWith("https://", true)) {
-                            GlideUrl(bg, LazyHeaders.Builder().addHeader("User-Agent", userAgent).build())
-                        } else bg
-                        Glide.with(this@PhoneHomeActivity).load(model).into(binding.ivHeroBackdrop)
-                    }
-                    binding.btnHeroPlay.setOnClickListener { openDetails(featuredItem) }
-                    binding.heroCardContainer.setOnClickListener { openDetails(featuredItem) }
-                }
-
                 // Render dynamic portal rows (D6)
                 renderPortalRows(homeCats)
             }
@@ -447,7 +612,7 @@ class PhoneHomeActivity : FragmentActivity() {
                 }
             }
 
-            val adapter = PhoneMediaAdapter(category.items.toMutableList(), isWide = isWide) { item ->
+            val adapter = PhoneMediaAdapter(category.items.toMutableList(), isWide = isWide, onItemLongClick = onMediaLongClick) { item ->
                 openDetails(item)
             }
             sectionBinding.rvSectionItems.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
@@ -464,7 +629,7 @@ class PhoneHomeActivity : FragmentActivity() {
         val spanCount = if (isWide) 2 else 3
         val recyclerView = RecyclerView(this).apply {
             layoutManager = androidx.recyclerview.widget.GridLayoutManager(this@PhoneHomeActivity, spanCount)
-            adapter = PhoneMediaAdapter(items.toMutableList(), isWide = isWide) { item ->
+            adapter = PhoneMediaAdapter(items.toMutableList(), isWide = isWide, onItemLongClick = onMediaLongClick) { item ->
                 openDetails(item)
             }
             val pad = (resources.displayMetrics.density * 12).toInt()
@@ -486,6 +651,8 @@ class PhoneHomeActivity : FragmentActivity() {
             try {
                 val rawChannels = apiClient.getLiveChannels(authRepository.token)
                 com.frank.cleantvplayer.data.GlobalSearchHelper.updateCachedProviderChannels(rawChannels)
+                com.frank.cleantvplayer.dvr.DvrScheduler.syncSeriesRulesWithEpg(this@PhoneHomeActivity, rawChannels)
+                com.frank.cleantvplayer.dvr.DvrSeriesSyncWorker.schedule(this@PhoneHomeActivity)
                 val chanPrefs = com.frank.cleantvplayer.data.ChannelPreferencesRepository.getInstance(this@PhoneHomeActivity)
                 val favRepo = com.frank.cleantvplayer.data.FavoritesRepository.getInstance(this@PhoneHomeActivity)
                 val channels = chanPrefs.filterAndSort(rawChannels, favRepo)
@@ -545,8 +712,14 @@ class PhoneHomeActivity : FragmentActivity() {
         com.frank.cleantvplayer.util.ContinueWatchingDialogHelper.show(
             context = this,
             onResume = { pos ->
+                val isSeries = pos.type.equals("SERIES", ignoreCase = true)
+                val isPoisonedDefault = isSeries &&
+                    pos.season == 1 && pos.episode == 1 &&
+                    !Regex("\\s+-\\s+S\\d+E\\d+", RegexOption.IGNORE_CASE).containsMatchIn(pos.title)
                 val intent = Intent(this, PlaybackActivity::class.java).apply {
-                    putExtra(PlaybackActivity.EXTRA_STREAM_URL, pos.streamUrl)
+                    if (!isSeries) {
+                        putExtra(PlaybackActivity.EXTRA_STREAM_URL, pos.streamUrl)
+                    }
                     putExtra(PlaybackActivity.EXTRA_TITLE, pos.title)
                     putExtra(PlaybackActivity.EXTRA_STREAM_ID, pos.streamId)
                     putExtra(PlaybackActivity.EXTRA_MEDIA_ID, pos.id)
@@ -554,8 +727,10 @@ class PhoneHomeActivity : FragmentActivity() {
                     putExtra(PlaybackActivity.EXTRA_MEDIA_TYPE, pos.type)
                     putExtra(PlaybackActivity.EXTRA_POSTER_URL, pos.posterUrl)
                     putExtra(PlaybackActivity.EXTRA_RESTART, false)
-                    if (pos.season != null) putExtra(PlaybackActivity.EXTRA_SEASON, pos.season)
-                    if (pos.episode != null) putExtra(PlaybackActivity.EXTRA_EPISODE, pos.episode)
+                    if (!isPoisonedDefault) {
+                        if (pos.season != null) putExtra(PlaybackActivity.EXTRA_SEASON, pos.season)
+                        if (pos.episode != null) putExtra(PlaybackActivity.EXTRA_EPISODE, pos.episode)
+                    }
                 }
                 startActivity(intent)
             },
@@ -589,6 +764,11 @@ class PhoneHomeActivity : FragmentActivity() {
 
     private fun refreshDvr() {
         val recordings = DvrManager.getRecordings(this)
+        val scheduledCount = com.frank.cleantvplayer.dvr.DvrScheduler.getScheduledJobs(this).size
+        val activeCount = com.frank.cleantvplayer.dvr.DvrServiceState.getSnapshot().size
+        dvrSectionBinding?.tvSectionTitle?.text = "📼 DVR Recordings (${recordings.size})"
+        dvrSectionBinding?.tvSectionAction?.text = "Scheduler"
+        dvrSectionBinding?.tvSectionAction?.visibility = View.VISIBLE
         if (recordings.isNotEmpty()) {
             val items = recordings.map { rec ->
                 MediaItem(
@@ -601,10 +781,15 @@ class PhoneHomeActivity : FragmentActivity() {
                 )
             }
             dvrAdapter.updateItems(items)
-            dvrSectionBinding?.root?.visibility = View.VISIBLE
         } else {
-            dvrSectionBinding?.root?.visibility = View.GONE
+            val ctaItem = MediaItem(
+                title = "Open DVR Scheduler",
+                streamUrl = "__dvr_scheduler_cta__",
+                explicitType = "$activeCount active • $scheduledCount scheduled"
+            )
+            dvrAdapter.updateItems(listOf(ctaItem))
         }
+        dvrSectionBinding?.root?.visibility = View.VISIBLE
     }
 
     private fun refreshFavorites() {
@@ -650,6 +835,7 @@ class PhoneHomeActivity : FragmentActivity() {
             "Browse by Category",
             "Customer Support",
             "Live TV Guide",
+            "DVR Scheduler",
             "Channel Options (Sort & Hide)",
             "Import channels (M3U)",
             "Backup & Restore Settings",
@@ -670,15 +856,16 @@ class PhoneHomeActivity : FragmentActivity() {
                     2 -> showCategoryDialog()
                     3 -> showSupportDialog()
                     4 -> startActivity(Intent(this, PhoneEpgActivity::class.java))
-                    5 -> showChannelManagementDialog()
-                    6 -> startActivity(Intent(this, com.frank.cleantvplayer.ui.ImportM3uActivity::class.java))
-                    7 -> showBackupRestoreDialog()
-                    8 -> showClearCacheDialog()
-                    9 -> showLabsDialog()
-                    10 -> showInterfaceModeDialog()
-                    11 -> showDiagnosticsDialog()
-                    12 -> showServerSettingsDialog()
-                    13 -> {
+                    5 -> startActivity(Intent(this, com.frank.cleantvplayer.ui.DvrSchedulerActivity::class.java))
+                    6 -> showChannelManagementDialog()
+                    7 -> startActivity(Intent(this, com.frank.cleantvplayer.ui.ImportM3uActivity::class.java))
+                    8 -> showBackupRestoreDialog()
+                    9 -> showClearCacheDialog()
+                    10 -> showLabsDialog()
+                    11 -> showInterfaceModeDialog()
+                    12 -> showDiagnosticsDialog()
+                    13 -> showServerSettingsDialog()
+                    14 -> {
                         authRepository.logout()
                         startActivity(Intent(this, LoginActivity::class.java))
                         finish()
@@ -695,7 +882,8 @@ class PhoneHomeActivity : FragmentActivity() {
         AlertDialog.Builder(this)
             .setTitle("Clear Cache")
             .setMessage("Current cache size: $sizeText\n\nThis clears cached artwork and temporary playback data. Recordings, downloads, favorites, watch history, and your login session will NOT be deleted.")
-            .setPositiveButton("Clear Cache") { _, _ ->
+            .setPositiveButton("Clear Cache") { _, which ->
+                if (which != android.content.DialogInterface.BUTTON_POSITIVE) return@setPositiveButton
                 lifecycleScope.launch {
                     val freed = com.frank.cleantvplayer.util.CacheClearHelper.clearAllCache(this@PhoneHomeActivity)
                     val freedStr = com.frank.cleantvplayer.util.CacheClearHelper.formatBytes(freed)
@@ -1047,6 +1235,7 @@ class PhoneHomeActivity : FragmentActivity() {
             .setView(layout)
             .setPositiveButton("Save") { _, _ ->
                 ProviderConfig.saveOverrides(this, etBaseUrl.text.toString().trim(), etUserAgent.text.toString().trim())
+                MediaApiClient.getInstance(this).reloadConfig()
                 Toast.makeText(this, "Settings saved", Toast.LENGTH_SHORT).show()
                 loadAllData()
             }

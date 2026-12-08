@@ -5,7 +5,7 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -54,6 +54,11 @@
             android:exported="false"
             android:screenOrientation="unspecified" />
         <activity
+            android:name=".ui.DvrSchedulerActivity"
+            android:exported="false"
+            android:theme="@style/Theme.DaoTV.Phone"
+            android:screenOrientation="unspecified" />
+        <activity
             android:name=".ui.VideoDetailsActivity"
             android:exported="false"
             android:screenOrientation="unspecified" />
@@ -99,7 +104,7 @@
             android:screenOrientation="unspecified" />
         <activity
             android:name=".ui.ImportM3uActivity"
-            android:exported="true"
+            android:exported="false"
             android:theme="@style/Theme.DaoTV.Phone"
             android:screenOrientation="unspecified">
             <intent-filter>
@@ -111,7 +116,7 @@
         <service
             android:name=".dvr.DvrRecorderService"
             android:exported="false"
-            android:foregroundServiceType="mediaPlayback" />
+            android:foregroundServiceType="dataSync" />
 
         <receiver
             android:name=".dvr.DvrAlarmReceiver"

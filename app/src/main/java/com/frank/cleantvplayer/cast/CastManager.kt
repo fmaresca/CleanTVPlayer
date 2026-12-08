@@ -116,6 +116,19 @@ object CastManager {
      * Iron Rule R2: Uses exact same media URL as local player.
      * Iron Rule R3: Never transmits session token to receiver.
      */
+    fun detectContentType(streamUrl: String, isLive: Boolean): String {
+        val clean = streamUrl.substringBefore('?').substringBefore('#').lowercase()
+        return when {
+            clean.endsWith(".m3u8") -> "application/x-mpegURL"
+            clean.endsWith(".mpd") -> "application/dash+xml"
+            clean.endsWith(".mp4") || clean.endsWith(".m4v") -> "video/mp4"
+            clean.endsWith(".mkv") -> "video/x-matroska"
+            clean.endsWith(".webm") -> "video/webm"
+            clean.endsWith(".ts") -> "video/mp2t"
+            else -> if (isLive) "application/x-mpegURL" else "video/mp4"
+        }
+    }
+
     fun loadMedia(
         streamUrl: String,
         title: String,
@@ -145,10 +158,17 @@ object CastManager {
         subtitles.forEach { sub ->
             if (sub.URL.isNotBlank()) {
                 try {
+                    val cleanSubUrl = sub.URL.substringBefore('?').substringBefore('#').lowercase()
+                    val subMime = when {
+                        cleanSubUrl.endsWith(".vtt") -> "text/vtt"
+                        cleanSubUrl.endsWith(".ass") || cleanSubUrl.endsWith(".ssa") -> "text/x-ssa"
+                        else -> "application/x-subrip"
+                    }
                     val track = MediaTrack.Builder(trackId.toLong(), MediaTrack.TYPE_TEXT)
                         .setName(sub.display_language.ifBlank { "Subtitle $trackId" })
                         .setSubtype(MediaTrack.SUBTYPE_SUBTITLES)
                         .setContentId(sub.URL)
+                        .setContentType(subMime)
                         .setLanguage(sub.iso_lang.ifBlank { "en" })
                         .build()
                     mediaTracks.add(track)
@@ -159,7 +179,7 @@ object CastManager {
 
         val mediaInfo = MediaInfo.Builder(streamUrl)
             .setStreamType(if (isLive) MediaInfo.STREAM_TYPE_LIVE else MediaInfo.STREAM_TYPE_BUFFERED)
-            .setContentType("application/x-mpegURL") // Standard HLS
+            .setContentType(detectContentType(streamUrl, isLive))
             .setMetadata(metadata)
             .apply {
                 if (mediaTracks.isNotEmpty()) {
@@ -176,6 +196,12 @@ object CastManager {
 
         client.load(requestData)
         return true
+    }
+
+    fun stopRemotePlayback() {
+        try {
+            getRemoteMediaClient()?.stop()
+        } catch (_: Exception) {}
     }
 
     fun getApproximateStreamPosition(): Long {

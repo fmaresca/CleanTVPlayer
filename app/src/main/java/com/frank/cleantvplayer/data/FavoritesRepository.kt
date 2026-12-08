@@ -62,12 +62,14 @@ class FavoritesRepository private constructor(context: Context) {
 
     @Synchronized
     fun getAllFavoriteRecords(): List<FavoriteRecord> {
-        return favoritesMap.values.toList().sortedByDescending { it.addedTimestamp }
+        return favoritesMap.values.toList().sortedByDescending {
+            if (it.addedTimestamp > 0L) it.addedTimestamp else Long.MIN_VALUE
+        }
     }
 
     @Synchronized
     fun getAllFavoriteMediaItems(): List<MediaItem> {
-        return favoritesMap.values.map { rec ->
+        return getAllFavoriteRecords().map { rec ->
             MediaItem(
                 code = rec.streamId,
                 rawId = rec.id,
@@ -77,15 +79,6 @@ class FavoritesRepository private constructor(context: Context) {
                 streamUrl = rec.streamUrl,
                 explicitType = rec.type
             )
-        }.sortedWith { a, b ->
-            val aNum = a.id.toLongOrNull()
-            val bNum = b.id.toLongOrNull()
-            when {
-                aNum != null && bNum != null -> bNum.compareTo(aNum)
-                aNum != null -> -1
-                bNum != null -> 1
-                else -> 0
-            }
         }
     }
 
@@ -97,7 +90,8 @@ class FavoritesRepository private constructor(context: Context) {
             streamId = item.streamId,
             posterUrl = item.posterUrl,
             backdropUrl = item.backdropUrl,
-            streamUrl = item.streamUrl
+            streamUrl = item.streamUrl,
+            addedTimestamp = System.currentTimeMillis()
         )
         synchronized(this) {
             favoritesMap[record.id] = record
@@ -114,7 +108,8 @@ class FavoritesRepository private constructor(context: Context) {
             streamId = channel.streamId,
             posterUrl = channel.logoUrl,
             backdropUrl = channel.logoUrl,
-            streamUrl = channel.streamUrl
+            streamUrl = channel.streamUrl,
+            addedTimestamp = System.currentTimeMillis()
         )
         synchronized(this) {
             favoritesMap[record.id] = record
@@ -157,7 +152,15 @@ class FavoritesRepository private constructor(context: Context) {
     }
 
     private fun syncToProvider(record: FavoriteRecord, action: Int, token: String?) {
-        if (token.isNullOrBlank() || record.streamId == null || record.streamId <= 0) return
+        if (com.frank.cleantvplayer.util.FallbackPreferences.isLocalFavoritesCacheEnabled(appContext)) {
+            return
+        }
+        val sId = record.streamId
+        if (sId == null || sId <= 0) {
+            android.util.Log.w("FavoritesRepository", "Skipping provider favorite sync for ${record.id}: missing streamId")
+            return
+        }
+        if (token.isNullOrBlank()) return
         coroutineScope.launch {
             try {
                 val client = MediaApiClient.getInstance(appContext)
@@ -167,14 +170,23 @@ class FavoritesRepository private constructor(context: Context) {
                     else -> 0 // MOVIE
                 }
                 val req = FavoriteRequest(
-                    stream_id = if (record.type.uppercase() == "LIVE") record.streamId else 0,
-                    title_id = if (record.type.uppercase() != "LIVE") record.streamId else 0,
+                    stream_id = if (record.type.uppercase() == "LIVE") sId else 0,
+                    title_id = if (record.type.uppercase() != "LIVE") sId else 0,
                     title_type = typeCode
                 )
-                client.saveOrRemoveFavorite(token, req, action)
+                val resp = client.saveOrRemoveFavorite(token, req, action)
+                if (resp == null || resp.result == 0) {
+                    android.util.Log.w("FavoritesRepository", "Provider favorite sync failed for ${record.id}: ${resp?.message ?: "null response"}")
+                    kotlinx.coroutines.withContext(Dispatchers.Main) {
+                        android.widget.Toast.makeText(
+                            appContext,
+                            "Favorites saved locally; server sync failed",
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
             } catch (e: Exception) {
-                // Provider-first with graceful offline fallback
-                e.printStackTrace()
+                android.util.Log.w("FavoritesRepository", "Provider favorite sync error for ${record.id}: ${e.message}")
             }
         }
     }

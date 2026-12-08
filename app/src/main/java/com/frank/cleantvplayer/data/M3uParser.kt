@@ -32,6 +32,7 @@ object M3uParser {
         var currentLogo: String? = null
         var currentGroup: String? = null
         var currentUserAgent: String? = null
+        var currentReferrer: String? = null
         var currentTitle: String? = null
         var hasExtInf = false
 
@@ -45,6 +46,7 @@ object M3uParser {
                 currentLogo = null
                 currentGroup = null
                 currentUserAgent = null
+                currentReferrer = null
                 currentTitle = null
 
                 // Extract attributes
@@ -57,6 +59,7 @@ object M3uParser {
                         "tvg-logo" -> currentLogo = value
                         "group-title" -> currentGroup = value
                         "http-user-agent" -> currentUserAgent = value
+                        "http-referrer" -> currentReferrer = value
                     }
                 }
 
@@ -69,6 +72,8 @@ object M3uParser {
                 val opt = trimmed.substring("#EXTVLCOPT:".length).trim()
                 if (opt.startsWith("http-user-agent=", ignoreCase = true)) {
                     currentUserAgent = opt.substring("http-user-agent=".length).trim()
+                } else if (opt.startsWith("http-referrer=", ignoreCase = true)) {
+                    currentReferrer = opt.substring("http-referrer=".length).trim()
                 }
             } else if (trimmed.startsWith("#EXTGRP:", ignoreCase = true)) {
                 if (currentGroup.isNullOrBlank()) {
@@ -101,6 +106,7 @@ object M3uParser {
                                 logoUrl = currentLogo?.ifBlank { null },
                                 groupTitle = group,
                                 userAgent = currentUserAgent?.ifBlank { null },
+                                httpReferrer = currentReferrer?.ifBlank { null },
                                 tvgId = currentTvgId?.ifBlank { null },
                                 sourceUrl = sourceUrl,
                                 importedAt = System.currentTimeMillis()

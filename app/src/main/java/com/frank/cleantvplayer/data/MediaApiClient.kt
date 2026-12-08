@@ -23,8 +23,13 @@ data class EndpointDiagnostics(
 
 class MediaApiClient private constructor(context: Context) {
     private val appContext = context.applicationContext
-    private val config = ProviderConfig.load(appContext)
+    @Volatile
+    private var config = ProviderConfig.load(appContext)
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+
+    fun reloadConfig() {
+        config = ProviderConfig.load(appContext)
+    }
 
     val diagnosticsMap = ConcurrentHashMap<String, EndpointDiagnostics>()
 
@@ -288,12 +293,26 @@ class MediaApiClient private constructor(context: Context) {
     }
 
     fun search(query: String, token: String): List<MediaItem> {
-        val raw = get(searchUrl(query, token)) ?: return emptyList()
-        return try {
-            gson.fromJson(raw, object : TypeToken<List<MediaItem>>() {}.type) ?: emptyList()
-        } catch (e: Exception) {
+        val url = searchUrl(query, token)
+        val resp = executeGet(url)
+        val items: List<MediaItem> = if (resp.body != null) {
+            try {
+                gson.fromJson(resp.body, object : TypeToken<List<MediaItem>>() {}.type) ?: emptyList()
+            } catch (e: Exception) {
+                emptyList()
+            }
+        } else {
             emptyList()
         }
+        diagnosticsMap["search"] = EndpointDiagnostics(
+            endpointName = "Search",
+            url = url,
+            lastStatusCode = resp.statusCode,
+            lastErrorMessage = resp.errorMessage,
+            lastTimestampMs = System.currentTimeMillis(),
+            itemCount = items.size
+        )
+        return items
     }
 
     fun getAccountInfo(token: String): AccountInfo? {
@@ -449,6 +468,12 @@ class MediaApiClient private constructor(context: Context) {
         fun getInstance(context: Context): MediaApiClient {
             return instance ?: synchronized(this) {
                 instance ?: MediaApiClient(context).also { instance = it }
+            }
+        }
+
+        fun resetInstance() {
+            synchronized(this) {
+                instance = null
             }
         }
 

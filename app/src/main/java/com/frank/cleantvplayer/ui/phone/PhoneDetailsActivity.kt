@@ -314,8 +314,11 @@ class PhoneDetailsActivity : FragmentActivity() {
 
     private fun launchPlayback(restart: Boolean) {
         val item = mediaItem ?: return
+        val isSeries = item.type.equals("SERIES", ignoreCase = true)
         val intent = Intent(this, PlaybackActivity::class.java).apply {
-            putExtra(PlaybackActivity.EXTRA_STREAM_URL, item.streamUrl)
+            if (!isSeries) {
+                putExtra(PlaybackActivity.EXTRA_STREAM_URL, item.streamUrl)
+            }
             putExtra(PlaybackActivity.EXTRA_TITLE, item.title)
             putExtra(PlaybackActivity.EXTRA_STREAM_ID, item.streamId ?: -1)
             putExtra(PlaybackActivity.EXTRA_IS_LIVE, item.isLive)
@@ -323,9 +326,9 @@ class PhoneDetailsActivity : FragmentActivity() {
             putExtra(PlaybackActivity.EXTRA_MEDIA_ID, getItemId())
             putExtra(PlaybackActivity.EXTRA_POSTER_URL, item.posterUrl)
             putExtra(PlaybackActivity.EXTRA_RESTART, restart)
-            if (item.type.equals("SERIES", ignoreCase = true)) {
-                putExtra(PlaybackActivity.EXTRA_SEASON, item.seasonNumber ?: 1)
-                putExtra(PlaybackActivity.EXTRA_EPISODE, item.episodeNumber ?: 1)
+            if (isSeries && item.seasonNumber != null && item.episodeNumber != null) {
+                putExtra(PlaybackActivity.EXTRA_SEASON, item.seasonNumber)
+                putExtra(PlaybackActivity.EXTRA_EPISODE, item.episodeNumber)
             }
         }
         startActivity(intent)
@@ -398,7 +401,7 @@ class PhoneDetailsActivity : FragmentActivity() {
                 if (index == defaultIdx) {
                     backgroundTintList = ColorStateList.valueOf(goldColor)
                     setTextColor(navyColor)
-                    episodeAdapter.updateEpisodes(season.episodes)
+                    episodeAdapter.updateEpisodes(season.episodes.map { it.copy(season = season.seasonNumber) })
                 } else {
                     backgroundTintList = ColorStateList.valueOf(cardColor)
                     setTextColor(whiteColor)
@@ -412,7 +415,7 @@ class PhoneDetailsActivity : FragmentActivity() {
                     }
                     backgroundTintList = ColorStateList.valueOf(goldColor)
                     setTextColor(navyColor)
-                    episodeAdapter.updateEpisodes(season.episodes)
+                    episodeAdapter.updateEpisodes(season.episodes.map { it.copy(season = season.seasonNumber) })
                 }
             }
             binding.seasonChipsContainer.addView(button)
@@ -506,7 +509,7 @@ class PhoneDetailsActivity : FragmentActivity() {
             putExtra(com.frank.cleantvplayer.dvr.DvrRecorderService.EXTRA_TOKEN, authRepository.token)
         }
         androidx.core.content.ContextCompat.startForegroundService(this, intent)
-        Toast.makeText(this, "Download started: $title", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "Downloading starting…", Toast.LENGTH_SHORT).show()
     }
 
     private fun updateClearCacheButton() {

@@ -223,7 +223,11 @@ class PhoneSearchActivity : FragmentActivity() {
 
                 if (results.isEmpty) {
                     binding.tvSearchEmpty.visibility = View.VISIBLE
-                    binding.tvSearchEmpty.text = "No results for '$query'"
+                    binding.tvSearchEmpty.text = if (results.hasNetworkError) {
+                        "Couldn't load results — check connection"
+                    } else {
+                        "No results for '$query'"
+                    }
                 } else {
                     binding.tvSearchEmpty.visibility = View.GONE
                 }

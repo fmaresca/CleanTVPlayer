@@ -15,6 +15,7 @@ import com.frank.cleantvplayer.databinding.ItemPhoneCardBinding
 class PhoneMediaAdapter(
     private val items: MutableList<MediaItem> = mutableListOf(),
     private val isWide: Boolean = false,
+    private val onItemLongClick: ((MediaItem) -> Boolean)? = null,
     private val onItemClick: (MediaItem) -> Unit
 ) : RecyclerView.Adapter<PhoneMediaAdapter.ViewHolder>() {
 
@@ -96,6 +97,11 @@ class PhoneMediaAdapter(
 
         holder.itemView.setOnClickListener {
             onItemClick(item)
+        }
+        if (onItemLongClick != null) {
+            holder.itemView.setOnLongClickListener { onItemLongClick.invoke(item) }
+        } else {
+            holder.itemView.setOnLongClickListener(null)
         }
     }
 

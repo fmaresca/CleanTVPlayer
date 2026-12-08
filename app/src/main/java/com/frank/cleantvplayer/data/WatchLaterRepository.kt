@@ -54,9 +54,14 @@ class WatchLaterRepository private constructor(context: Context) {
     fun isWatchLater(id: String): Boolean = itemsMap.containsKey(id)
 
     @Synchronized
-    fun getAll(): List<MediaItem> {
+    fun getAllRecords(): List<WatchLaterRecord> {
         return itemsMap.values
-            .sortedByDescending { it.addedTimestamp }
+            .sortedByDescending { if (it.addedTimestamp > 0L) it.addedTimestamp else Long.MIN_VALUE }
+    }
+
+    @Synchronized
+    fun getAll(): List<MediaItem> {
+        return getAllRecords()
             .map { rec ->
                 MediaItem(
                     code = rec.streamId,
@@ -70,7 +75,7 @@ class WatchLaterRepository private constructor(context: Context) {
             }
     }
 
-    fun add(item: MediaItem) {
+    fun add(item: MediaItem, addedTimestamp: Long = System.currentTimeMillis()) {
         val record = WatchLaterRecord(
             id = item.id,
             title = item.title,
@@ -78,7 +83,8 @@ class WatchLaterRepository private constructor(context: Context) {
             streamId = item.streamId,
             posterUrl = item.posterUrl,
             backdropUrl = item.backdropUrl,
-            streamUrl = item.streamUrl
+            streamUrl = item.streamUrl,
+            addedTimestamp = addedTimestamp
         )
         synchronized(this) {
             itemsMap[record.id] = record
@@ -89,6 +95,15 @@ class WatchLaterRepository private constructor(context: Context) {
     fun remove(id: String) {
         synchronized(this) {
             if (itemsMap.remove(id) != null) {
+                persistToFile()
+            }
+        }
+    }
+
+    fun clearAll() {
+        synchronized(this) {
+            if (itemsMap.isNotEmpty()) {
+                itemsMap.clear()
                 persistToFile()
             }
         }

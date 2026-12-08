@@ -13,6 +13,7 @@ import com.frank.cleantvplayer.databinding.ItemPhoneChannelBinding
 
 class PhoneChannelAdapter(
     private val channels: MutableList<Channel> = mutableListOf(),
+    private val onItemLongClick: ((Channel) -> Boolean)? = null,
     private val onChannelClick: (Channel) -> Unit
 ) : RecyclerView.Adapter<PhoneChannelAdapter.ViewHolder>() {
 
@@ -58,6 +59,9 @@ class PhoneChannelAdapter(
         }
 
         holder.itemView.setOnLongClickListener {
+            if (onItemLongClick != null) {
+                return@setOnLongClickListener onItemLongClick.invoke(channel)
+            }
             val ctx = holder.itemView.context
             val isFav = favRepo.isFavorite(channel.id)
             val options = arrayOf(

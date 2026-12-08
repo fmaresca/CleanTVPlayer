@@ -32,7 +32,8 @@ object ThaiSubtitleManager {
         context: Context,
         scope: CoroutineScope,
         videoTitle: String,
-        callback: SubtitleCallback
+        callback: SubtitleCallback,
+        onPickDocument: (() -> Unit)? = null
     ) {
         val options = arrayOf(
             "Scan Local Downloads (/sdcard/Download)",
@@ -45,7 +46,7 @@ object ThaiSubtitleManager {
             .setTitle("Import Thai Subtitles")
             .setItems(options) { dialog, which ->
                 when (which) {
-                    0 -> scanLocalFolder(context, Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), callback)
+                    0 -> scanLocalFolder(context, Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), callback, onPickDocument)
                     1 -> scanLocalFolder(context, context.getExternalFilesDir("Subtitles"), callback)
                     2 -> searchOnlineSubtitles(context, scope, videoTitle, callback)
                     else -> dialog.dismiss()
@@ -54,16 +55,31 @@ object ThaiSubtitleManager {
             .show()
     }
 
-    private fun scanLocalFolder(context: Context, dir: File?, callback: SubtitleCallback) {
+    private fun scanLocalFolder(
+        context: Context,
+        dir: File?,
+        callback: SubtitleCallback,
+        onPickDocument: (() -> Unit)? = null
+    ) {
         if (dir == null || !dir.exists()) {
-            Toast.makeText(context, "Directory not found", Toast.LENGTH_SHORT).show()
+            if (onPickDocument != null) {
+                onPickDocument()
+            } else {
+                Toast.makeText(context, "Directory not found", Toast.LENGTH_SHORT).show()
+            }
             return
         }
 
-        val subtitleFiles = dir.listFiles { file ->
+        val listed = dir.listFiles { file ->
             val ext = file.extension.lowercase()
             ext == "srt" || ext == "vtt"
-        } ?: emptyArray()
+        }
+        if (listed == null) {
+            Toast.makeText(context, "Unable to read ${dir.name} (storage permission required)", Toast.LENGTH_SHORT).show()
+            onPickDocument?.invoke()
+            return
+        }
+        val subtitleFiles = listed
 
         if (subtitleFiles.isEmpty()) {
             Toast.makeText(context, "No .srt or .vtt subtitles found in ${dir.name}", Toast.LENGTH_SHORT).show()

@@ -46,6 +46,34 @@ object ReminderNotificationManager {
         val triggerAtMs = (reminder.startEpochMs - ReminderRepository.LEAD_TIME_MS)
             .coerceAtLeast(System.currentTimeMillis())
 
+        val canExact = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            alarmManager.canScheduleExactAlarms()
+        } else {
+            true
+        }
+        if (!canExact) {
+            try {
+                alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pendingIntent)
+            } catch (_: Exception) {
+            }
+            if (context is Activity && !context.isFinishing && !context.isDestroyed) {
+                AlertDialog.Builder(context)
+                    .setTitle("Exact Alarm Permission")
+                    .setMessage("Exact alarms are disabled for DaoTV. Allow exact alarms in Settings for on-time EPG reminders.")
+                    .setPositiveButton("Open Settings") { _, _ ->
+                        try {
+                            val settingsIntent = Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                                data = android.net.Uri.parse("package:${context.packageName}")
+                            }
+                            context.startActivity(settingsIntent)
+                        } catch (_: Exception) {}
+                    }
+                    .setNegativeButton("OK", null)
+                    .show()
+            }
+            return
+        }
+
         try {
             alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pendingIntent)
         } catch (_: SecurityException) {

@@ -14,13 +14,15 @@ import com.frank.cleantvplayer.databinding.ActivityImportM3uBinding
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import java.io.BufferedReader
+import java.io.ByteArrayOutputStream
 import java.io.InputStreamReader
-import java.net.HttpURLConnection
-import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 
 class ImportM3uActivity : AppCompatActivity() {
 
@@ -186,26 +188,46 @@ class ImportM3uActivity : AppCompatActivity() {
         setLoading(true)
         lifecycleScope.launch(Dispatchers.IO) {
             try {
-                val url = URL(urlString)
-                val conn = url.openConnection() as HttpURLConnection
-                conn.connectTimeout = 15000
-                conn.readTimeout = 20000
-                conn.requestMethod = "GET"
-                conn.setRequestProperty("User-Agent", "Mozilla/5.0 DaoTV")
-
-                val responseCode = conn.responseCode
-                if (responseCode != HttpURLConnection.HTTP_OK) {
-                    withContext(Dispatchers.Main) {
-                        setLoading(false)
-                        showErrorDialog("HTTP Error", "Server responded with HTTP $responseCode")
+                val maxBytes = 15L * 1024L * 1024L
+                val client = OkHttpClient.Builder()
+                    .connectTimeout(15, TimeUnit.SECONDS)
+                    .readTimeout(20, TimeUnit.SECONDS)
+                    .followRedirects(true)
+                    .followSslRedirects(true)
+                    .build()
+                val request = Request.Builder()
+                    .url(urlString)
+                    .header("User-Agent", "Mozilla/5.0 DaoTV")
+                    .build()
+                val content = client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        withContext(Dispatchers.Main) {
+                            setLoading(false)
+                            showErrorDialog("HTTP Error", "Server responded with HTTP ${response.code}")
+                        }
+                        return@launch
                     }
-                    return@launch
+                    val body = response.body ?: throw IllegalStateException("Empty response body")
+                    val contentLength = body.contentLength()
+                    if (contentLength > maxBytes) {
+                        throw IllegalStateException("Playlist exceeds 15 MB size limit")
+                    }
+                    val out = ByteArrayOutputStream()
+                    body.byteStream().use { input ->
+                        val buffer = ByteArray(16384)
+                        var totalRead = 0L
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read == -1) break
+                            totalRead += read
+                            if (totalRead > maxBytes) {
+                                throw IllegalStateException("Playlist exceeds 15 MB size limit")
+                            }
+                            out.write(buffer, 0, read)
+                        }
+                    }
+                    out.toString(Charsets.UTF_8.name())
                 }
-
-                val reader = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8))
-                val content = reader.readText()
-                reader.close()
-                conn.disconnect()
 
                 val result = M3uParser.parse(content, sourceUrl = tag, requireHttps = true)
                 repository.saveOrUpdatePlaylist(result.imported, playlistTag = tag)
@@ -329,6 +351,7 @@ class ImportM3uActivity : AppCompatActivity() {
                             putExtra(PlaybackActivity.EXTRA_POSTER_URL, channel.logoUrl)
                             putExtra(PlaybackActivity.EXTRA_IS_IMPORTED, true)
                             putExtra(PlaybackActivity.EXTRA_USER_AGENT, channel.userAgent)
+                            putExtra(PlaybackActivity.EXTRA_REFERRER, channel.httpReferrer)
                         }
                         startActivity(intent)
                     }

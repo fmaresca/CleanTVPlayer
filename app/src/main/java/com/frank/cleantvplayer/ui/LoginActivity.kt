@@ -261,6 +261,7 @@ class LoginActivity : FragmentActivity() {
                 val newUrl = etBaseUrl.text.toString().trim()
                 val newUa = etUserAgent.text.toString().trim()
                 ProviderConfig.saveOverrides(this, newUrl, newUa)
+                com.frank.cleantvplayer.data.MediaApiClient.getInstance(this).reloadConfig()
                 Toast.makeText(this, "Settings saved", Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("Cancel", null)

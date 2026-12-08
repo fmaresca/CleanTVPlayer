@@ -11,6 +11,7 @@ data class ImportedChannel(
     @SerializedName("logo_url") val logoUrl: String? = null,
     @SerializedName("group_title") val groupTitle: String = "General",
     @SerializedName("user_agent") val userAgent: String? = null,
+    @SerializedName("http_referrer") val httpReferrer: String? = null,
     @SerializedName("tvg_id") val tvgId: String? = null,
     @SerializedName("source_url") val sourceUrl: String? = null,
     @SerializedName("imported_at") val importedAt: Long = System.currentTimeMillis()

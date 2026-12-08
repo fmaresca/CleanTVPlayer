@@ -22,8 +22,6 @@ object DvrManager {
                 val mediaFile = File(record.filePath)
                 if (mediaFile.exists() && mediaFile.length() > 0) {
                     list.add(record)
-                } else {
-                    jsonFile.delete()
                 }
             } catch (_: Exception) {
                 // Skip invalid JSON

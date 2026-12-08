@@ -174,7 +174,12 @@ class TvSearchFragment : SearchSupportFragment(), SearchSupportFragment.SearchRe
 
                 if (results.isEmpty) {
                     val emptyAdapter = ArrayObjectAdapter(cardPresenter)
-                    rowsAdapter.add(ListRow(HeaderItem(0, "No results for '$query'"), emptyAdapter))
+                    val msg = if (results.hasNetworkError) {
+                        "Couldn't load results — check connection"
+                    } else {
+                        "No results for '$query'"
+                    }
+                    rowsAdapter.add(ListRow(HeaderItem(0, msg), emptyAdapter))
                 }
             }
         }

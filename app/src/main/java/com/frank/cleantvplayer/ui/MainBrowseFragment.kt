@@ -79,6 +79,8 @@ class MainBrowseFragment : BrowseSupportFragment() {
                         onResume = { pos -> resumePlaybackPosition(pos) },
                         onChanged = { refreshContinueWatchingRow() }
                     )
+                } else if (row?.headerItem?.id == 500L) {
+                    startActivity(Intent(requireContext(), DvrSchedulerActivity::class.java))
                 } else if (com.frank.cleantvplayer.util.NewEpisodesDialogHelper.isRecentEpisodesHeader(row?.headerItem?.name)) {
                     com.frank.cleantvplayer.util.NewEpisodesDialogHelper.show(
                         context = requireContext(),
@@ -161,11 +163,15 @@ class MainBrowseFragment : BrowseSupportFragment() {
                         putExtra(PlaybackActivity.EXTRA_POSTER_URL, item.logoUrl)
                         putExtra(PlaybackActivity.EXTRA_IS_IMPORTED, true)
                         putExtra(PlaybackActivity.EXTRA_USER_AGENT, item.userAgent)
+                        putExtra(PlaybackActivity.EXTRA_REFERRER, item.httpReferrer)
                     }
                     startActivity(intent)
                 }
                 is DvrRecording -> {
                     showDvrActionDialog(item)
+                }
+                is com.frank.cleantvplayer.data.DvrSchedulerActionItem -> {
+                    startActivity(Intent(requireContext(), DvrSchedulerActivity::class.java))
                 }
                 is RetryActionItem -> {
                     Toast.makeText(requireContext(), "Retrying ${item.tag}...", Toast.LENGTH_SHORT).show()
@@ -203,7 +209,7 @@ class MainBrowseFragment : BrowseSupportFragment() {
     private fun loadData() {
         lifecycleScope.launch(Dispatchers.IO) {
             val token = authRepository.token
-            val cardPresenter = CardPresenter()
+            val cardPresenter = CardPresenter(createCardLongClickHandler())
 
             // 0. Continue Watching (if any)
             withContext(Dispatchers.Main) {
@@ -224,6 +230,22 @@ class MainBrowseFragment : BrowseSupportFragment() {
                                 val rowAdapter = ArrayObjectAdapter(cardPresenter)
                                 category.items.forEach { rowAdapter.add(it) }
                                 rowsAdapter.add(ListRow(HeaderItem((index + 100).toLong(), category.title), rowAdapter))
+                            }
+                        }
+                        if (latestEpisodesItems.isEmpty()) {
+                            lifecycleScope.launch(Dispatchers.IO) {
+                                val fallback = try {
+                                    apiClient.getSeries("ALL", token).take(30)
+                                } catch (_: Exception) {
+                                    emptyList()
+                                }
+                                if (fallback.isNotEmpty()) {
+                                    withContext(Dispatchers.Main) {
+                                        if (latestEpisodesItems.isEmpty()) {
+                                            latestEpisodesItems = fallback
+                                        }
+                                    }
+                                }
                             }
                         }
                         refreshContinueWatchingRow()
@@ -289,11 +311,11 @@ class MainBrowseFragment : BrowseSupportFragment() {
                 val chanPrefs = com.frank.cleantvplayer.data.ChannelPreferencesRepository.getInstance(requireContext())
                 val favRepo = com.frank.cleantvplayer.data.FavoritesRepository.getInstance(requireContext())
                 val channels = chanPrefs.filterAndSort(rawChannels, favRepo)
+                com.frank.cleantvplayer.dvr.DvrScheduler.syncSeriesRulesWithEpg(requireContext(), rawChannels)
+                com.frank.cleantvplayer.dvr.DvrSeriesSyncWorker.schedule(requireContext())
                 com.frank.cleantvplayer.tv.HomeScreenSyncManager.triggerSync(requireContext().applicationContext, "in_app_refresh")
                 withContext(Dispatchers.Main) {
-                    val channelCardPresenter = CardPresenter { item ->
-                        item?.let { showChannelOptionsDialog(it); true } ?: false
-                    }
+                    val channelCardPresenter = CardPresenter(createCardLongClickHandler())
                     val rowAdapter = ArrayObjectAdapter(channelCardPresenter)
                     if (channels.isNotEmpty()) {
                         channels.forEach { rowAdapter.add(it) }
@@ -330,6 +352,7 @@ class MainBrowseFragment : BrowseSupportFragment() {
                 settingsAdapter.add("Browse by Category")
                 settingsAdapter.add("Customer Support")
                 settingsAdapter.add("Live TV EPG Guide")
+                settingsAdapter.add("DVR Scheduler & Manager")
                 settingsAdapter.add("Channel Options (Sort & Hide)")
                 settingsAdapter.add("Import channels (M3U)")
                 settingsAdapter.add("Backup & Restore Settings")
@@ -345,24 +368,138 @@ class MainBrowseFragment : BrowseSupportFragment() {
     }
 
     private fun resumePlaybackPosition(pos: PlaybackPosition) {
+        val isSeries = pos.type.equals("SERIES", ignoreCase = true)
+        val isPoisonedDefault = isSeries &&
+            pos.season == 1 && pos.episode == 1 &&
+            !Regex("\\s+-\\s+S\\d+E\\d+", RegexOption.IGNORE_CASE).containsMatchIn(pos.title)
         val intent = Intent(requireContext(), PlaybackActivity::class.java).apply {
-            putExtra(PlaybackActivity.EXTRA_STREAM_URL, pos.streamUrl)
+            if (!isSeries) {
+                putExtra(PlaybackActivity.EXTRA_STREAM_URL, pos.streamUrl)
+            }
             putExtra(PlaybackActivity.EXTRA_TITLE, pos.title)
             putExtra(PlaybackActivity.EXTRA_STREAM_ID, pos.streamId)
             putExtra(PlaybackActivity.EXTRA_MEDIA_ID, pos.id)
             putExtra(PlaybackActivity.EXTRA_IS_LIVE, false)
             putExtra(PlaybackActivity.EXTRA_MEDIA_TYPE, pos.type)
             putExtra(PlaybackActivity.EXTRA_POSTER_URL, pos.posterUrl)
-            if (pos.season != null) putExtra(PlaybackActivity.EXTRA_SEASON, pos.season)
-            if (pos.episode != null) putExtra(PlaybackActivity.EXTRA_EPISODE, pos.episode)
+            if (!isPoisonedDefault) {
+                if (pos.season != null) putExtra(PlaybackActivity.EXTRA_SEASON, pos.season)
+                if (pos.episode != null) putExtra(PlaybackActivity.EXTRA_EPISODE, pos.episode)
+            }
         }
         startActivity(intent)
+    }
+
+    private fun createCardLongClickHandler(): (Any?) -> Boolean = { item ->
+        val act = activity
+        if (act == null || item == null) {
+            false
+        } else {
+            when (item) {
+                is DvrRecording -> {
+                    com.frank.cleantvplayer.dvr.DvrUiDialogs.confirmDeleteRecording(act, item) {
+                        refreshDvrRow()
+                        refreshContinueWatchingRow()
+                    }
+                    true
+                }
+                is MediaItem -> {
+                    val wlRepo = com.frank.cleantvplayer.data.WatchLaterRepository.getInstance(act)
+                    val extras = mutableListOf<Pair<String, () -> Unit>>()
+                    if (wlRepo.isWatchLater(item.id)) {
+                        extras.add("Remove from Watch List" to {
+                            wlRepo.remove(item.id)
+                            refreshWatchLaterRow()
+                            Toast.makeText(act, "Removed ${item.title} from Watch List", Toast.LENGTH_SHORT).show()
+                        })
+                        extras.add("Clear My Watch List" to {
+                            android.app.AlertDialog.Builder(act)
+                                .setTitle("Clear My Watch List?")
+                                .setMessage("Remove all ${wlRepo.getAll().size} items from your Watch List?")
+                                .setPositiveButton("Clear All") { _, _ ->
+                                    wlRepo.clearAll()
+                                    refreshWatchLaterRow()
+                                    Toast.makeText(act, "Watchlist cleared", Toast.LENGTH_SHORT).show()
+                                }
+                                .setNegativeButton("Cancel", null)
+                                .show()
+                        })
+                    }
+                    com.frank.cleantvplayer.dvr.DvrUiDialogs.showMediaItemContextDialog(act, item, extras) {
+                        refreshDvrRow()
+                        refreshContinueWatchingRow()
+                    }
+                    true
+                }
+                is Channel -> {
+                    com.frank.cleantvplayer.dvr.DvrUiDialogs.showChannelContextDialog(
+                        activity = act,
+                        channel = item,
+                        onPlay = {
+                            val intent = Intent(requireContext(), PlaybackActivity::class.java).apply {
+                                putExtra(PlaybackActivity.EXTRA_STREAM_URL, item.streamUrl)
+                                putExtra(PlaybackActivity.EXTRA_TITLE, item.name)
+                                putExtra(PlaybackActivity.EXTRA_STREAM_ID, item.streamId)
+                                putExtra(PlaybackActivity.EXTRA_IS_LIVE, true)
+                                putExtra(PlaybackActivity.EXTRA_MEDIA_TYPE, "LIVE")
+                            }
+                            startActivity(intent)
+                        },
+                        onDvrChanged = {
+                            refreshDvrRow()
+                            refreshFavoritesRow()
+                        }
+                    )
+                    true
+                }
+                is com.frank.cleantvplayer.data.ImportedChannel -> {
+                    com.frank.cleantvplayer.dvr.DvrUiDialogs.showImportedChannelContextDialog(
+                        activity = act,
+                        channel = item,
+                        onPlay = {
+                            val intent = Intent(requireContext(), PlaybackActivity::class.java).apply {
+                                putExtra(PlaybackActivity.EXTRA_STREAM_URL, item.streamUrl)
+                                putExtra(PlaybackActivity.EXTRA_TITLE, item.name)
+                                putExtra(PlaybackActivity.EXTRA_STREAM_ID, -1)
+                                putExtra(PlaybackActivity.EXTRA_MEDIA_ID, item.id)
+                                putExtra(PlaybackActivity.EXTRA_IS_LIVE, true)
+                                putExtra(PlaybackActivity.EXTRA_MEDIA_TYPE, "LIVE")
+                                putExtra(PlaybackActivity.EXTRA_POSTER_URL, item.logoUrl)
+                                putExtra(PlaybackActivity.EXTRA_IS_IMPORTED, true)
+                                putExtra(PlaybackActivity.EXTRA_USER_AGENT, item.userAgent)
+                                putExtra(PlaybackActivity.EXTRA_REFERRER, item.httpReferrer)
+                            }
+                            startActivity(intent)
+                        },
+                        onDvrChanged = { refreshDvrRow() }
+                    )
+                    true
+                }
+                is PlaybackPosition -> {
+                    val repo = PlaybackPositionRepository.getInstance(requireContext())
+                    android.app.AlertDialog.Builder(requireContext())
+                        .setTitle(item.title.ifBlank { "Continue Watching" })
+                        .setItems(arrayOf("Resume", "Remove from Continue Watching")) { _, which ->
+                            when (which) {
+                                0 -> resumePlaybackPosition(item)
+                                1 -> {
+                                    repo.clearPosition(item.id)
+                                    refreshContinueWatchingRow()
+                                }
+                            }
+                        }
+                        .show()
+                    true
+                }
+                else -> false
+            }
+        }
     }
 
     private fun refreshContinueWatchingRow() {
         val repo = PlaybackPositionRepository.getInstance(requireContext())
         val cwItems = repo.getAllContinueWatching()
-        val cardPresenter = CardPresenter()
+        val cardPresenter = CardPresenter(createCardLongClickHandler())
         val cwRowAdapter = ArrayObjectAdapter(cardPresenter)
         cwItems.forEach { cwRowAdapter.add(it) }
 
@@ -398,9 +535,19 @@ class MainBrowseFragment : BrowseSupportFragment() {
     }
 
     private fun refreshDvrRow() {
-        val recordings = DvrManager.getRecordings(requireContext())
-        val cardPresenter = CardPresenter()
+        val ctx = requireContext()
+        val recordings = DvrManager.getRecordings(ctx)
+        val activeCount = com.frank.cleantvplayer.dvr.DvrServiceState.getSnapshot().size
+        val scheduledCount = com.frank.cleantvplayer.dvr.DvrScheduler.getScheduledJobs(ctx).size
+        val cardPresenter = CardPresenter(createCardLongClickHandler())
         val dvrRowAdapter = ArrayObjectAdapter(cardPresenter)
+        dvrRowAdapter.add(
+            com.frank.cleantvplayer.data.DvrSchedulerActionItem(
+                activeCount = activeCount,
+                scheduledCount = scheduledCount,
+                recordedCount = recordings.size
+            )
+        )
         recordings.forEach { dvrRowAdapter.add(it) }
 
         var existingIndex = -1
@@ -463,8 +610,7 @@ class MainBrowseFragment : BrowseSupportFragment() {
                             startActivity(intent)
                         }
                         2 -> {
-                            if (DvrManager.deleteRecording(recording)) {
-                                repo.clearPosition(recording.id)
+                            if (DvrManager.deleteRecording(recording, requireContext())) {
                                 Toast.makeText(requireContext(), "Deleted recording", Toast.LENGTH_SHORT).show()
                                 refreshDvrRow()
                                 refreshContinueWatchingRow()
@@ -485,8 +631,7 @@ class MainBrowseFragment : BrowseSupportFragment() {
                             startActivity(intent)
                         }
                         1 -> {
-                            if (DvrManager.deleteRecording(recording)) {
-                                repo.clearPosition(recording.id)
+                            if (DvrManager.deleteRecording(recording, requireContext())) {
                                 Toast.makeText(requireContext(), "Deleted recording", Toast.LENGTH_SHORT).show()
                                 refreshDvrRow()
                                 refreshContinueWatchingRow()
@@ -529,6 +674,9 @@ class MainBrowseFragment : BrowseSupportFragment() {
             }
             "Live TV EPG Guide" -> {
                 startActivity(Intent(requireContext(), EpgActivity::class.java))
+            }
+            "DVR Scheduler & Manager" -> {
+                startActivity(Intent(requireContext(), DvrSchedulerActivity::class.java))
             }
             "Import channels (M3U)" -> {
                 startActivity(Intent(requireContext(), ImportM3uActivity::class.java))
@@ -578,7 +726,7 @@ class MainBrowseFragment : BrowseSupportFragment() {
     private fun refreshFavoritesRow() {
         val favRepo = com.frank.cleantvplayer.data.FavoritesRepository.getInstance(requireContext())
         val favItems = favRepo.getAllFavoriteMediaItems()
-        val cardPresenter = CardPresenter()
+        val cardPresenter = CardPresenter(createCardLongClickHandler())
         val favRowAdapter = ArrayObjectAdapter(cardPresenter)
         favItems.forEach { favRowAdapter.add(it) }
 
@@ -610,7 +758,7 @@ class MainBrowseFragment : BrowseSupportFragment() {
     private fun refreshWatchLaterRow() {
         val wlRepo = com.frank.cleantvplayer.data.WatchLaterRepository.getInstance(requireContext())
         val wlItems = wlRepo.getAll()
-        val cardPresenter = CardPresenter()
+        val cardPresenter = CardPresenter(createCardLongClickHandler())
         val wlRowAdapter = ArrayObjectAdapter(cardPresenter)
         wlItems.forEach { wlRowAdapter.add(it) }
 
@@ -747,9 +895,7 @@ class MainBrowseFragment : BrowseSupportFragment() {
     private fun refreshImportedChannelsRow() {
         val repo = com.frank.cleantvplayer.data.ImportedChannelRepository.getInstance(requireContext())
         val channels = repo.getChannels()
-        val channelCardPresenter = CardPresenter { item ->
-            item?.let { showChannelOptionsDialog(it); true } ?: false
-        }
+        val channelCardPresenter = CardPresenter(createCardLongClickHandler())
         val importedRowAdapter = ArrayObjectAdapter(channelCardPresenter)
         channels.forEach { importedRowAdapter.add(it) }
 
@@ -813,6 +959,7 @@ class MainBrowseFragment : BrowseSupportFragment() {
                                 putExtra(PlaybackActivity.EXTRA_POSTER_URL, item.logoUrl)
                                 putExtra(PlaybackActivity.EXTRA_IS_IMPORTED, true)
                                 putExtra(PlaybackActivity.EXTRA_USER_AGENT, item.userAgent)
+                                putExtra(PlaybackActivity.EXTRA_REFERRER, item.httpReferrer)
                             }
                             startActivity(intent)
                         }
@@ -839,6 +986,7 @@ class MainBrowseFragment : BrowseSupportFragment() {
                                 putExtra(PlaybackActivity.EXTRA_POSTER_URL, item.logoUrl)
                                 putExtra(PlaybackActivity.EXTRA_IS_IMPORTED, true)
                                 putExtra(PlaybackActivity.EXTRA_USER_AGENT, item.userAgent)
+                                putExtra(PlaybackActivity.EXTRA_REFERRER, item.httpReferrer)
                                 putExtra(PlaybackActivity.EXTRA_START_MULTIVIEW, true)
                             }
                             startActivity(intent)
@@ -1040,7 +1188,7 @@ class MainBrowseFragment : BrowseSupportFragment() {
 
             withContext(Dispatchers.Main) {
                 if (isDetached || !isAdded) return@withContext
-                val cardPresenter = CardPresenter()
+                val cardPresenter = CardPresenter(createCardLongClickHandler())
 
                 if (tagMovies.isNotEmpty()) {
                     val mAdapter = ArrayObjectAdapter(cardPresenter)
@@ -1166,6 +1314,7 @@ class MainBrowseFragment : BrowseSupportFragment() {
                 val newUrl = etBaseUrl.text.toString().trim()
                 val newUa = etUserAgent.text.toString().trim()
                 ProviderConfig.saveOverrides(requireContext(), newUrl, newUa)
+                MediaApiClient.getInstance(requireContext()).reloadConfig()
                 Toast.makeText(requireContext(), "Settings saved. Refreshing...", Toast.LENGTH_SHORT).show()
                 rowsAdapter.clear()
                 loadData()

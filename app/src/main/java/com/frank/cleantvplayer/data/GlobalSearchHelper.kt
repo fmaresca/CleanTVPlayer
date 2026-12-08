@@ -13,7 +13,8 @@ data class LiveSearchResult(
 data class MergedSearchResults(
     val movies: List<MediaItem>,
     val series: List<MediaItem>,
-    val liveChannels: List<LiveSearchResult>
+    val liveChannels: List<LiveSearchResult>,
+    val hasNetworkError: Boolean = false
 ) {
     val isEmpty: Boolean
         get() = movies.isEmpty() && series.isEmpty() && liveChannels.isEmpty()
@@ -85,7 +86,13 @@ object GlobalSearchHelper {
         }
 
         val sortedLive = sortExactFirst(liveMatches, trimmed) { it.name }
-        return MergedSearchResults(movies, series, sortedLive)
+        val searchStatus = apiClient.diagnosticsMap["search"]?.lastStatusCode ?: 200
+        return MergedSearchResults(
+            movies = movies,
+            series = series,
+            liveChannels = sortedLive,
+            hasNetworkError = searchStatus !in 200..299
+        )
     }
 
     fun <T> sortExactFirst(items: List<T>, query: String, nameSelector: (T) -> String): List<T> {

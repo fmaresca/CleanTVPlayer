@@ -137,7 +137,10 @@ data class DvrRecording(
     @SerializedName("metaFilePath") val metaFilePath: String? = null,
     @SerializedName("source") val source: String = "RECORDED",
     @SerializedName("quality") val quality: String? = null,
-    @SerializedName("subtitlePath") val subtitlePath: String? = null
+    @SerializedName("subtitlePath") val subtitlePath: String? = null,
+    @SerializedName("seriesRuleId") val seriesRuleId: String? = null,
+    @SerializedName("keepPolicy") val keepPolicy: String? = null,
+    @SerializedName("mediaType") val mediaType: String? = null
 ) : Serializable
 
 data class StreamLinksResponse(
@@ -158,6 +161,12 @@ data class StreamLinksResponse(
 data class RetryActionItem(
     val tag: String,
     val message: String
+) : Serializable
+
+data class DvrSchedulerActionItem(
+    val activeCount: Int,
+    val scheduledCount: Int,
+    val recordedCount: Int
 ) : Serializable
 
 data class AccountInfo(

@@ -71,9 +71,9 @@ class FeatureGapTest {
         assertTrue(json.contains("A_TO_Z"))
 
         val restored = gson.fromJson(json, SettingsBackup::class.java)
-        assertEquals(1, restored.favorites.size)
-        assertEquals("Test Movie", restored.favorites[0].title)
-        assertEquals(1, restored.reminders.size)
+        assertEquals(1, restored.favorites?.size)
+        assertEquals("Test Movie", restored.favorites?.get(0)?.title)
+        assertEquals(1, restored.reminders?.size)
         assertEquals("A_TO_Z", restored.sortMode)
         assertEquals("Large", restored.bufferPreset)
     }

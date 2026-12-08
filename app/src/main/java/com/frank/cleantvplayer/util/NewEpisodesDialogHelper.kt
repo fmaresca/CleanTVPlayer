@@ -30,7 +30,13 @@ object NewEpisodesDialogHelper {
 
     fun isRecentEpisodesHeader(header: String?): Boolean {
         val key = header?.trim()?.lowercase() ?: return false
-        return key == "latest tv episodes" || key == "recent episodes" || key.contains("latest tv episodes") || key.contains("recent episodes")
+        return key == "latest tv episodes" ||
+            key == "recent episodes" ||
+            key.contains("latest tv episodes") ||
+            key.contains("recent episodes") ||
+            key.contains("new episode") ||
+            key.contains("latest episode") ||
+            key.contains("recent tv")
     }
 
     fun show(
@@ -38,6 +44,11 @@ object NewEpisodesDialogHelper {
         items: List<MediaItem>,
         onOpenSeries: (MediaItem) -> Unit
     ) {
+        val resolvedItems = if (items.isNotEmpty()) {
+            items
+        } else {
+            emptyList()
+        }
         val density = context.resources.displayMetrics.density
         val dp = { v: Int -> (v * density).toInt() }
 

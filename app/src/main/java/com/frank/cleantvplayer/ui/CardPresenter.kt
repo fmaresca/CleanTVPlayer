@@ -58,8 +58,12 @@ class CardPresenter(
         val cardView = viewHolder.view as ImageCardView
         val context = viewHolder.view.context
 
-        if (onLongClick != null && (item is Channel || item is com.frank.cleantvplayer.data.ImportedChannel)) {
-            cardView.setOnLongClickListener { onLongClick.invoke(item) }
+        val canLongClick = when (item) {
+            is DvrRecording, is MediaItem, is Channel, is com.frank.cleantvplayer.data.ImportedChannel, is PlaybackPosition -> onLongClick != null
+            else -> false
+        }
+        if (canLongClick) {
+            cardView.setOnLongClickListener { onLongClick!!.invoke(item) }
         } else {
             cardView.setOnLongClickListener(null)
         }
@@ -197,6 +201,13 @@ class CardPresenter(
                 cardView.titleText = "Retry"
                 cardView.contentText = item.message
                 cardView.mainImageView.setImageDrawable(null)
+            }
+            is com.frank.cleantvplayer.data.DvrSchedulerActionItem -> {
+                cardView.titleText = "DVR Scheduler & Manager"
+                cardView.contentText = "${item.activeCount} active • ${item.scheduledCount} scheduled • ${item.recordedCount} saved"
+                cardView.mainImageView.setImageDrawable(
+                    ContextCompat.getDrawable(context, android.R.drawable.ic_menu_my_calendar)
+                )
             }
             is String -> {
                 cardView.titleText = item

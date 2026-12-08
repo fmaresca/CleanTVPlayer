@@ -1,4 +1,4 @@
-﻿{
+{
   "baseUrl": "https://api.viu.rs/api",
   "userAgent": "viutvapp/1.12 LH",
   "loginPath": "/4/authenticate",

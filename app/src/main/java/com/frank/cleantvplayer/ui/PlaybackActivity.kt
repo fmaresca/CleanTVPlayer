@@ -76,6 +76,9 @@ class PlaybackActivity : FragmentActivity() {
     private var liveReconnectBufferMs: Long = 3000L
     private var isImported: Boolean = false
     private var customUserAgent: String? = null
+    private var customReferrer: String? = null
+    private var customUserAgent2: String? = null
+    private var customReferrer2: String? = null
     private var bufferingTimeoutRunnable: Runnable? = null
     private var currentSubtitleOffsetMs: Long = 0L
 
@@ -89,6 +92,8 @@ class PlaybackActivity : FragmentActivity() {
 
     // F15: Reconnection tracking
     private var reconnectAttempt = 0
+    private var lastReplayedUrl: String? = null
+    private var consecutiveUrlErrors = 0
     private var connectivityManager: ConnectivityManager? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
@@ -97,6 +102,21 @@ class PlaybackActivity : FragmentActivity() {
 
     // F16: Multi-View Split Screen
     private var isMultiView: Boolean = false
+
+    private val subtitleSafPicker = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            val subConfig = MediaItem.SubtitleConfiguration.Builder(uri)
+                .setMimeType(deriveSubtitleMime(uri.toString()))
+                .setLanguage("th")
+                .setLabel("Local Subtitle")
+                .setSelectionFlags(androidx.media3.common.C.SELECTION_FLAG_DEFAULT)
+                .build()
+            applySubtitleConfiguration(subConfig)
+            Toast.makeText(this, "Loaded subtitle file", Toast.LENGTH_SHORT).show()
+        }
+    }
     private var focusedPane: Int = 1 // 1 = Left / Top, 2 = Right / Bottom
     private var player2: ExoPlayer? = null
     private var activeStreamUrl2: String? = null
@@ -121,6 +141,7 @@ class PlaybackActivity : FragmentActivity() {
         const val EXTRA_BASE_TITLE = "extra_base_title"
         const val EXTRA_IS_IMPORTED = "extra_is_imported"
         const val EXTRA_USER_AGENT = "extra_user_agent"
+        const val EXTRA_REFERRER = "extra_referrer"
 
         // F16 Intent extras
         const val EXTRA_START_MULTIVIEW = "extra_start_multiview"
@@ -129,7 +150,29 @@ class PlaybackActivity : FragmentActivity() {
         const val EXTRA_SECOND_STREAM_ID = "extra_second_stream_id"
         const val EXTRA_SECOND_IS_IMPORTED = "extra_second_is_imported"
         const val EXTRA_SECOND_POSTER_URL = "extra_second_poster_url"
+        const val EXTRA_SECOND_USER_AGENT = "extra_second_user_agent"
+        const val EXTRA_SECOND_REFERRER = "extra_second_referrer"
         private const val ACTION_PIP_TOGGLE_PLAY = "com.frank.cleantvplayer.ACTION_PIP_TOGGLE_PLAY"
+
+        data class ClampedBufferConfig(
+            val minBufferMs: Int,
+            val maxBufferMs: Int,
+            val bufferForPlaybackMs: Int,
+            val bufferForPlaybackAfterRebufferMs: Int
+        )
+
+        fun clampBufferDurations(
+            minBufferMs: Int,
+            maxBufferMs: Int,
+            bufferForPlaybackMs: Int,
+            bufferForPlaybackAfterRebufferMs: Int
+        ): ClampedBufferConfig {
+            val safePlayback = bufferForPlaybackMs.coerceAtLeast(0)
+            val safeAfterRebuffer = bufferForPlaybackAfterRebufferMs.coerceAtLeast(0)
+            val safeMin = maxOf(minBufferMs, safePlayback, safeAfterRebuffer)
+            val safeMax = maxOf(maxBufferMs, safeMin)
+            return ClampedBufferConfig(safeMin, safeMax, safePlayback, safeAfterRebuffer)
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -173,8 +216,12 @@ class PlaybackActivity : FragmentActivity() {
                 hasKnownEpisodeIdentity = !mediaType.equals("SERIES", ignoreCase = true)
             }
         }
+        if (mediaType.equals("SERIES", ignoreCase = true) && !hasKnownEpisodeIdentity) {
+            activeStreamUrl = null
+        }
         isImported = intent.getBooleanExtra(EXTRA_IS_IMPORTED, false) || (streamId <= 0 && isLive)
         customUserAgent = intent.getStringExtra(EXTRA_USER_AGENT)
+        customReferrer = intent.getStringExtra(EXTRA_REFERRER)
 
         val dataUri = intent.data
         if (dataUri != null && dataUri.scheme == "daotv") {
@@ -182,7 +229,6 @@ class PlaybackActivity : FragmentActivity() {
             dataUri.getQueryParameter("title")?.let { if (it.isNotBlank()) videoTitle = it }
             dataUri.getQueryParameter("isLive")?.let { isLive = it.toBoolean() }
             dataUri.getQueryParameter("mediaType")?.let { if (it.isNotBlank()) mediaType = it }
-            dataUri.getQueryParameter("streamUrl")?.let { if (it.isNotBlank()) activeStreamUrl = it }
         }
 
         mediaId = intent.getStringExtra(EXTRA_MEDIA_ID) ?: run {
@@ -228,10 +274,12 @@ class PlaybackActivity : FragmentActivity() {
         val secondId = intent.getIntExtra(EXTRA_SECOND_STREAM_ID, -1)
         val secondImported = intent.getBooleanExtra(EXTRA_SECOND_IS_IMPORTED, false)
         val secondPoster = intent.getStringExtra(EXTRA_SECOND_POSTER_URL)
+        val secondUserAgent = intent.getStringExtra(EXTRA_SECOND_USER_AGENT)
+        val secondReferrer = intent.getStringExtra(EXTRA_SECOND_REFERRER)
 
         if (startMultiViewRequested && !secondTitle.isNullOrBlank()) {
             binding.root.post {
-                startMultiView(secondTitle, secondUrl, secondId, secondImported, secondPoster)
+                startMultiView(secondTitle, secondUrl, secondId, secondImported, secondPoster, secondUserAgent, secondReferrer)
             }
         } else if (startMultiViewRequested) {
             binding.root.post {
@@ -475,7 +523,7 @@ class PlaybackActivity : FragmentActivity() {
 
         if (!streamUrl.isNullOrBlank()) {
             val subs = latestStreamLinks?.subtitles ?: emptyList()
-            com.frank.cleantvplayer.cast.CastManager.loadMedia(
+            val loaded = com.frank.cleantvplayer.cast.CastManager.loadMedia(
                 streamUrl = streamUrl,
                 title = videoTitle,
                 isLive = isLive,
@@ -483,6 +531,15 @@ class PlaybackActivity : FragmentActivity() {
                 startPositionMs = currentPos,
                 subtitles = subs
             )
+            if (!loaded) {
+                binding.layoutCastingOverlay.visibility = View.GONE
+                Toast.makeText(this, "Couldn't start casting", Toast.LENGTH_SHORT).show()
+                player?.play()
+            }
+        } else {
+            binding.layoutCastingOverlay.visibility = View.GONE
+            Toast.makeText(this, "Couldn't start casting", Toast.LENGTH_SHORT).show()
+            player?.play()
         }
     }
 
@@ -503,6 +560,9 @@ class PlaybackActivity : FragmentActivity() {
             .setConnectTimeoutMs(8000)
             .setReadTimeoutMs(12000)
             .setAllowCrossProtocolRedirects(true)
+        if (!customReferrer.isNullOrBlank()) {
+            httpDataSourceFactory.setDefaultRequestProperties(mapOf("Referer" to customReferrer!!))
+        }
         val dataSourceFactory = androidx.media3.datasource.DefaultDataSource.Factory(this, httpDataSourceFactory)
 
         val isAggressive = com.frank.cleantvplayer.util.FallbackPreferences.isAggressiveRetryEnabled(this)
@@ -527,19 +587,26 @@ class PlaybackActivity : FragmentActivity() {
                 .setBufferDurationsMs(minBuf, maxBuf, 2500, 5000)
                 .build()
         } else {
+            val rawMin = if ((latestStreamLinks?.bufferTime ?: 0) > 0) latestStreamLinks!!.bufferTime * 1000 else androidx.media3.exoplayer.DefaultLoadControl.DEFAULT_MIN_BUFFER_MS
+            val rawMax = if ((latestStreamLinks?.maxbufferTime ?: 0) > 0) latestStreamLinks!!.maxbufferTime * 1000 else androidx.media3.exoplayer.DefaultLoadControl.DEFAULT_MAX_BUFFER_MS
+            val rawPlayback = if ((latestStreamLinks?.rebufferTime ?: 0) > 0) latestStreamLinks!!.rebufferTime * 1000 else androidx.media3.exoplayer.DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_MS
+            val rawAfterRebuffer = if ((latestStreamLinks?.reconnectbufferTime ?: 0) > 0) latestStreamLinks!!.reconnectbufferTime * 1000 else androidx.media3.exoplayer.DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS
+            val clamped = clampBufferDurations(rawMin, rawMax, rawPlayback, rawAfterRebuffer)
             androidx.media3.exoplayer.DefaultLoadControl.Builder()
                 .setBufferDurationsMs(
-                    if ((latestStreamLinks?.bufferTime ?: 0) > 0) latestStreamLinks!!.bufferTime * 1000 else androidx.media3.exoplayer.DefaultLoadControl.DEFAULT_MIN_BUFFER_MS,
-                    if ((latestStreamLinks?.maxbufferTime ?: 0) > 0) latestStreamLinks!!.maxbufferTime * 1000 else androidx.media3.exoplayer.DefaultLoadControl.DEFAULT_MAX_BUFFER_MS,
-                    if ((latestStreamLinks?.rebufferTime ?: 0) > 0) latestStreamLinks!!.rebufferTime * 1000 else androidx.media3.exoplayer.DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_MS,
-                    if ((latestStreamLinks?.rebufferTime ?: 0) > 0) latestStreamLinks!!.rebufferTime * 1000 else androidx.media3.exoplayer.DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS
+                    clamped.minBufferMs,
+                    clamped.maxBufferMs,
+                    clamped.bufferForPlaybackMs,
+                    clamped.bufferForPlaybackAfterRebufferMs
                 )
                 .build()
         }
 
+        val w = resources.displayMetrics.widthPixels
+        val h = resources.displayMetrics.heightPixels
         val trackSelector = androidx.media3.exoplayer.trackselection.DefaultTrackSelector(this).apply {
             parameters = buildUponParameters()
-                .setMaxVideoSize(resources.displayMetrics.widthPixels, resources.displayMetrics.heightPixels)
+                .setMaxVideoSize(maxOf(w, h), minOf(w, h))
                 .build()
         }
         val bandwidthMeter = androidx.media3.exoplayer.upstream.DefaultBandwidthMeter.getSingletonInstance(this)
@@ -580,10 +647,15 @@ class PlaybackActivity : FragmentActivity() {
 
                     if (playbackState == Player.STATE_READY) {
                         reconnectAttempt = 0
+                        consecutiveUrlErrors = 0
+                        lastReplayedUrl = null
                         startPeriodicSave()
                     } else if (playbackState == Player.STATE_ENDED) {
                         saveJob?.cancel()
                         if (stopAtEpisodeEnd) {
+                            if (com.frank.cleantvplayer.cast.CastManager.isConnected()) {
+                                com.frank.cleantvplayer.cast.CastManager.stopRemotePlayback()
+                            }
                             player?.pause()
                             finish()
                             return
@@ -665,6 +737,13 @@ class PlaybackActivity : FragmentActivity() {
             }
         }
 
+        if (activeStreamUrl != null && activeStreamUrl == lastReplayedUrl) {
+            consecutiveUrlErrors++
+        } else {
+            lastReplayedUrl = activeStreamUrl
+            consecutiveUrlErrors = 1
+        }
+
         if (isAggressive && reconnectAttempt < 5) {
             reconnectAttempt++
             val backoffMs = (1L shl (reconnectAttempt - 1)).coerceAtMost(15L) * 1000L
@@ -676,7 +755,9 @@ class PlaybackActivity : FragmentActivity() {
 
             binding.root.postDelayed({
                 if (!isFinishing && !isDestroyed) {
-                    if (!activeStreamUrl.isNullOrBlank()) {
+                    if (consecutiveUrlErrors >= 2 && streamId > 0) {
+                        resolveStreamUrlAndPlay()
+                    } else if (!activeStreamUrl.isNullOrBlank()) {
                         playMedia(activeStreamUrl!!)
                     } else if (streamId > 0) {
                         resolveStreamUrlAndPlay()
@@ -688,13 +769,15 @@ class PlaybackActivity : FragmentActivity() {
 
         reconnectAttempt = 0
         val reconnectWait = if (liveReconnectBufferMs > 0) liveReconnectBufferMs else 3000L
-        if (!isAggressive && isLive) {
+        if (!isAggressive && isLive && consecutiveUrlErrors < 3) {
             binding.layoutBuffering.visibility = View.VISIBLE
             binding.playerBuffering.visibility = View.VISIBLE
             Toast.makeText(this, "Stream interrupted. Reconnecting in ${reconnectWait / 1000}s...", Toast.LENGTH_SHORT).show()
             binding.root.postDelayed({
                 if (!isFinishing && !isDestroyed) {
-                    if (!activeStreamUrl.isNullOrBlank()) {
+                    if (consecutiveUrlErrors >= 2 && streamId > 0) {
+                        resolveStreamUrlAndPlay()
+                    } else if (!activeStreamUrl.isNullOrBlank()) {
                         playMedia(activeStreamUrl!!)
                     } else if (streamId > 0) {
                         resolveStreamUrlAndPlay()
@@ -709,10 +792,10 @@ class PlaybackActivity : FragmentActivity() {
             .setMessage("Unable to play stream (${error.localizedMessage ?: "Network or codec error"}).")
             .setPositiveButton("Retry") { _, _ ->
                 reconnectAttempt = 0
-                if (!activeStreamUrl.isNullOrBlank()) {
-                    playMedia(activeStreamUrl!!)
-                } else if (streamId > 0) {
+                if (streamId > 0) {
                     resolveStreamUrlAndPlay()
+                } else if (!activeStreamUrl.isNullOrBlank()) {
+                    playMedia(activeStreamUrl!!)
                 }
             }
             .setNeutralButton("External Player") { _, _ ->
@@ -851,6 +934,9 @@ class PlaybackActivity : FragmentActivity() {
             delay(durationMs)
             if (!isFinishing && !isDestroyed) {
                 Toast.makeText(this@PlaybackActivity, "Sleep timer expired. Stopping playback.", Toast.LENGTH_SHORT).show()
+                if (com.frank.cleantvplayer.cast.CastManager.isConnected()) {
+                    com.frank.cleantvplayer.cast.CastManager.stopRemotePlayback()
+                }
                 player?.pause()
                 finish()
             }
@@ -1058,7 +1144,9 @@ class PlaybackActivity : FragmentActivity() {
         lifecycleScope.launch(Dispatchers.IO) {
             val client = MediaApiClient.getInstance(this@PlaybackActivity)
             val details = client.getSeriesDetails(streamId, token) ?: return@launch
-            val allEpisodes = details.seasons.flatMap { it.episodes }
+            val allEpisodes = details.seasons.flatMap { season ->
+                season.episodes.map { it.copy(season = season.seasonNumber) }
+            }
 
             val nextEp = allEpisodes.firstOrNull {
                 it.season == seriesSeason && it.episodeNumber == seriesEpisode + 1
@@ -1285,7 +1373,7 @@ class PlaybackActivity : FragmentActivity() {
                         which in (embeddedTracks.size + 1)..(embeddedTracks.size + providerSubs.size) -> {
                             val sub = providerSubs[which - 1 - embeddedTracks.size]
                             val subConfig = MediaItem.SubtitleConfiguration.Builder(Uri.parse(sub.URL))
-                                .setMimeType(androidx.media3.common.MimeTypes.APPLICATION_SUBRIP)
+                                .setMimeType(deriveSubtitleMime(sub.URL))
                                 .setLanguage(sub.iso_lang.ifBlank { "und" })
                                 .setLabel(sub.display_language.ifBlank { "Subtitles" })
                                 .setSelectionFlags(androidx.media3.common.C.SELECTION_FLAG_DEFAULT)
@@ -1306,6 +1394,9 @@ class PlaybackActivity : FragmentActivity() {
                                     ) {
                                         applySubtitleConfiguration(config)
                                     }
+                                },
+                                onPickDocument = {
+                                    subtitleSafPicker.launch(arrayOf("application/x-subrip", "text/vtt", "text/plain", "*/*"))
                                 }
                             )
                         }
@@ -1476,6 +1567,15 @@ class PlaybackActivity : FragmentActivity() {
         return super.dispatchKeyEvent(event)
     }
 
+    private fun deriveSubtitleMime(url: String): String {
+        val clean = url.substringBefore('?').substringBefore('#').lowercase()
+        return when {
+            clean.endsWith(".vtt") -> androidx.media3.common.MimeTypes.TEXT_VTT
+            clean.endsWith(".ass") || clean.endsWith(".ssa") -> androidx.media3.common.MimeTypes.TEXT_SSA
+            else -> androidx.media3.common.MimeTypes.APPLICATION_SUBRIP
+        }
+    }
+
     private fun startPeriodicSave() {
         saveJob?.cancel()
         if (isLive) return
@@ -1628,7 +1728,26 @@ class PlaybackActivity : FragmentActivity() {
             val apiClient = MediaApiClient.getInstance(this@PlaybackActivity)
             val authRepo = AuthRepository(this@PlaybackActivity)
             val streamLinks = if (mediaType.equals("SERIES", ignoreCase = true)) {
-                apiClient.getSeriesLinks(streamId, seriesSeason, seriesEpisode, authRepo.token)
+                if (!hasKnownEpisodeIdentity && streamId > 0) {
+                    val details = apiClient.getSeriesDetails(streamId, authRepo.token)
+                    val latestSeason = details?.seasons?.maxByOrNull { it.seasonNumber }
+                    val latestEp = latestSeason?.episodes?.maxByOrNull { it.episodeNumber }
+                    if (latestSeason != null && latestEp != null) {
+                        seriesSeason = latestSeason.seasonNumber
+                        seriesEpisode = latestEp.episodeNumber
+                        hasKnownEpisodeIdentity = true
+                        withContext(Dispatchers.Main) {
+                            if (!isFinishing && !isDestroyed) {
+                                videoTitle = "$baseSeriesTitle - S${seriesSeason}E${seriesEpisode}: ${latestEp.name}"
+                            }
+                        }
+                    }
+                }
+                if (hasKnownEpisodeIdentity) {
+                    apiClient.getSeriesLinks(streamId, seriesSeason, seriesEpisode, authRepo.token)
+                } else {
+                    null
+                }
             } else if (mediaType.equals("LIVE", ignoreCase = true)) {
                 apiClient.getLiveLinks(streamId, authRepo.token)
             } else {
@@ -1780,25 +1899,40 @@ class PlaybackActivity : FragmentActivity() {
                     streamUrl2 = item.streamUrl,
                     streamId2 = item.streamId,
                     isImported2 = item.isImported,
-                    logoUrl2 = item.logoUrl
+                    logoUrl2 = item.logoUrl,
+                    userAgent2 = item.userAgent,
+                    referrer2 = item.httpReferrer
                 )
             }
         )
         picker.show()
     }
 
-    private fun initPlayer2() {
+    private fun initPlayer2(userAgent2: String? = customUserAgent2, referrer2: String? = customReferrer2) {
         val defaultUserAgent = ProviderConfig.load(this).userAgent
-        val resolvedUserAgent = if (!customUserAgent.isNullOrBlank()) customUserAgent!! else defaultUserAgent
+        val resolvedUserAgent = if (!userAgent2.isNullOrBlank()) userAgent2 else defaultUserAgent
         val httpDataSourceFactory = androidx.media3.datasource.DefaultHttpDataSource.Factory()
             .setUserAgent(resolvedUserAgent)
             .setConnectTimeoutMs(8000)
             .setReadTimeoutMs(12000)
             .setAllowCrossProtocolRedirects(true)
+        if (!referrer2.isNullOrBlank()) {
+            httpDataSourceFactory.setDefaultRequestProperties(mapOf("Referer" to referrer2))
+        }
         val dataSourceFactory = androidx.media3.datasource.DefaultDataSource.Factory(this, httpDataSourceFactory)
+
+        val isAggressive = com.frank.cleantvplayer.util.FallbackPreferences.isAggressiveRetryEnabled(this)
+        val maxRetries = if (isAggressive) 6 else 3
+        val errorHandlingPolicy = object : androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy(maxRetries) {
+            override fun getRetryDelayMsFor(loadErrorInfo: androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+                val normalDelay = super.getRetryDelayMsFor(loadErrorInfo)
+                return if (normalDelay == androidx.media3.common.C.TIME_UNSET) normalDelay else Math.min(normalDelay, 15000L)
+            }
+        }
 
         val mediaSourceFactory = androidx.media3.exoplayer.source.DefaultMediaSourceFactory(this)
             .setDataSourceFactory(dataSourceFactory)
+            .setLoadErrorHandlingPolicy(errorHandlingPolicy)
 
         val loadControl = androidx.media3.exoplayer.DefaultLoadControl.Builder()
             .setBufferDurationsMs(30000, 60000, 2500, 5000)
@@ -1843,7 +1977,9 @@ class PlaybackActivity : FragmentActivity() {
         streamUrl2: String?,
         streamId2: Int,
         isImported2: Boolean,
-        logoUrl2: String?
+        logoUrl2: String?,
+        userAgent2: String? = null,
+        referrer2: String? = null
     ) {
         if (isFinishing || isDestroyed) return
         isMultiView = true
@@ -1853,6 +1989,8 @@ class PlaybackActivity : FragmentActivity() {
         this.streamId2 = streamId2
         this.isImported2 = isImported2
         posterUrl2 = logoUrl2
+        customUserAgent2 = userAgent2
+        customReferrer2 = referrer2
 
         val mv = ActivityPlaybackMultiviewBinding.inflate(layoutInflater)
         multiViewBinding = mv
@@ -1865,7 +2003,7 @@ class PlaybackActivity : FragmentActivity() {
 
         // Init player 2 and attach to mv.playerView2
         if (player2 == null) {
-            initPlayer2()
+            initPlayer2(userAgent2, referrer2)
         }
         mv.playerView2.player = player2
         player2?.volume = 0.0f

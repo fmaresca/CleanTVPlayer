@@ -31,7 +31,9 @@ data class MultiViewPickerItem(
     val streamId: Int,
     val isImported: Boolean,
     val logoUrl: String?,
-    val epgNow: String?
+    val epgNow: String?,
+    val userAgent: String? = null,
+    val httpReferrer: String? = null
 )
 
 class MultiViewChannelPicker(
@@ -111,7 +113,9 @@ class MultiViewChannelPicker(
                                 streamId = -1,
                                 isImported = true,
                                 logoUrl = imp.logoUrl,
-                                epgNow = imp.groupTitle.takeIf { !it.isNullOrBlank() } ?: "Imported"
+                                epgNow = imp.groupTitle.takeIf { !it.isNullOrBlank() } ?: "Imported",
+                                userAgent = imp.userAgent,
+                                httpReferrer = imp.httpReferrer
                             )
                         )
                     }

@@ -46,7 +46,22 @@ class AuthRepository(private val context: Context) {
         }
     }
 
-    fun getToken(): String = prefs.getString("tokenkey", "") ?: ""
+    fun getToken(): String {
+        val ep = encryptedPrefs
+        if (ep != null) {
+            val secureToken = ep.getString("tokenkey", null)
+            if (!secureToken.isNullOrEmpty()) return secureToken
+            // One-time migration from legacy plain SharedPreferences
+            val legacy = prefs.getString("tokenkey", null)
+            if (!legacy.isNullOrEmpty()) {
+                ep.edit().putString("tokenkey", legacy).apply()
+                prefs.edit().remove("tokenkey").apply()
+                return legacy
+            }
+            return ""
+        }
+        return prefs.getString("tokenkey", "") ?: ""
+    }
 
     @get:JvmName("getAuthToken")
     val token: String get() = getToken()
@@ -57,13 +72,20 @@ class AuthRepository(private val context: Context) {
     val isLoggedIn: Boolean get() = isLoggedIn()
 
     fun saveSession(token: String) {
-        prefs.edit()
-            .putString("tokenkey", token)
-            .putBoolean("islogged", true)
-            .apply()
+        val ep = encryptedPrefs
+        if (ep != null) {
+            ep.edit().putString("tokenkey", token).apply()
+            prefs.edit().remove("tokenkey").putBoolean("islogged", true).apply()
+        } else {
+            prefs.edit()
+                .putString("tokenkey", token)
+                .putBoolean("islogged", true)
+                .apply()
+        }
     }
 
     fun clearSession(clearSavedCreds: Boolean = false) {
+        encryptedPrefs?.edit()?.remove("tokenkey")?.apply()
         prefs.edit()
             .remove("tokenkey")
             .putBoolean("islogged", false)
