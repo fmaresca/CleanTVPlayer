@@ -48,6 +48,9 @@
                 android:minHeight="56dp"
                 android:hint="@string/username_hint"
                 android:inputType="textEmailAddress"
+                android:imeOptions="actionNext"
+                android:autofillHints="username"
+                android:importantForAutofill="yes"
                 android:padding="16dp"
                 android:textSize="18sp"
                 android:background="@drawable/edittext_bg"
@@ -73,6 +76,9 @@
                     android:minHeight="56dp"
                     android:hint="@string/password_hint"
                     android:inputType="textPassword"
+                    android:imeOptions="actionDone"
+                    android:autofillHints="password"
+                    android:importantForAutofill="yes"
                     android:padding="16dp"
                     android:textSize="18sp"
                     android:background="@android:color/transparent"
@@ -97,11 +103,11 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:minHeight="44dp"
-                android:text="@string/remember_me"
+                android:text="Remember password on this device"
                 android:textColor="@color/text_white"
                 android:textSize="16sp"
                 android:buttonTint="@color/accent_gold"
-                android:checked="true"
+                android:checked="false"
                 android:focusable="true"
                 android:layout_marginBottom="12dp" />
 
@@ -141,6 +147,20 @@
                 android:padding="12dp"
                 android:focusable="true" />
 
+            <Button
+                android:id="@+id/btnClearSavedLogin"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="44dp"
+                android:layout_marginTop="10dp"
+                android:backgroundTint="#3A2330"
+                android:text="Clear Saved Login"
+                android:textColor="@color/text_white"
+                android:textSize="15sp"
+                android:padding="10dp"
+                android:visibility="gone"
+                android:focusable="true" />
+
             <ProgressBar
                 android:id="@+id/progressBar"
                 android:layout_width="wrap_content"
@@ -148,6 +168,22 @@
                 android:visibility="gone"
                 android:indeterminateTint="@color/accent_gold"
                 android:layout_marginTop="16dp" />
+
+            <TextView
+                android:id="@+id/tvVersionFooter"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="20dp"
+                android:paddingStart="14dp"
+                android:paddingEnd="14dp"
+                android:paddingTop="8dp"
+                android:paddingBottom="8dp"
+                android:textColor="@color/text_muted"
+                android:textSize="13sp"
+                android:gravity="center"
+                android:focusable="true"
+                android:clickable="true"
+                android:background="?android:attr/selectableItemBackground" />
 
         </LinearLayout>
     </LinearLayout>

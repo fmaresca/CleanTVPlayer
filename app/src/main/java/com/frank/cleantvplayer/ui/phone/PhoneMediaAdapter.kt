@@ -1,5 +1,6 @@
 package com.frank.cleantvplayer.ui.phone
 
+import android.view.HapticFeedbackConstants
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -88,6 +89,8 @@ class PhoneMediaAdapter(
             }
             Glide.with(holder.itemView.context)
                 .load(model)
+                .override(if (isWide) 640 else 360, if (isWide) 360 else 540)
+                .diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.AUTOMATIC)
                 .placeholder(R.color.card_background)
                 .error(R.color.card_background)
                 .into(holder.binding.ivPoster)
@@ -99,7 +102,11 @@ class PhoneMediaAdapter(
             onItemClick(item)
         }
         if (onItemLongClick != null) {
-            holder.itemView.setOnLongClickListener { onItemLongClick.invoke(item) }
+            holder.itemView.setOnLongClickListener { view ->
+                view.isHapticFeedbackEnabled = true
+                view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                onItemLongClick.invoke(item)
+            }
         } else {
             holder.itemView.setOnLongClickListener(null)
         }
@@ -108,12 +115,40 @@ class PhoneMediaAdapter(
     override fun getItemCount(): Int = items.size
 
     fun updateItems(newItems: List<MediaItem>) {
+        val oldList = items.toList()
+        val diff = androidx.recyclerview.widget.DiffUtil.calculateDiff(object : androidx.recyclerview.widget.DiffUtil.Callback() {
+            override fun getOldListSize(): Int = oldList.size
+            override fun getNewListSize(): Int = newItems.size
+            override fun areItemsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean =
+                oldList[oldItemPosition].id == newItems[newItemPosition].id
+            override fun areContentsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean =
+                oldList[oldItemPosition] == newItems[newItemPosition]
+            override fun getChangePayload(oldItemPosition: Int, newItemPosition: Int): Any? =
+                if (oldList[oldItemPosition].id == newItems[newItemPosition].id) PAYLOAD_REFRESH else null
+        })
         items.clear()
         items.addAll(newItems)
-        notifyDataSetChanged()
+        diff.dispatchUpdatesTo(this)
+    }
+
+    fun removeItemById(id: String): Int {
+        val idx = items.indexOfFirst { it.id == id }
+        if (idx >= 0) {
+            items.removeAt(idx)
+            notifyItemRemoved(idx)
+        }
+        return items.size
     }
 
     companion object {
+        private val PAYLOAD_REFRESH = Any()
+        private val isoFormatThreadLocal = object : ThreadLocal<java.text.SimpleDateFormat>() {
+            override fun initialValue(): java.text.SimpleDateFormat =
+                java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", java.util.Locale.US).apply {
+                    timeZone = java.util.TimeZone.getTimeZone("UTC")
+                }
+        }
+
         fun formatRecency(raw: String?): String? {
             if (raw.isNullOrBlank()) return null
             try {
@@ -124,9 +159,7 @@ class PhoneMediaAdapter(
                         if (num < 10000000000L) num * 1000L else num
                     }
                     else -> {
-                        val sdf = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", java.util.Locale.US)
-                        sdf.timeZone = java.util.TimeZone.getTimeZone("UTC")
-                        sdf.parse(raw)?.time ?: return null
+                        isoFormatThreadLocal.get()?.parse(raw)?.time ?: return null
                     }
                 }
                 val diffSec = (now - epochMs) / 1000

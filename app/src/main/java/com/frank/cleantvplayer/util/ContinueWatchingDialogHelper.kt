@@ -202,6 +202,7 @@ object ContinueWatchingDialogHelper {
                     }
                     Glide.with(context)
                         .load(model)
+                        .override(240, 360)
                         .placeholder(R.color.primary_dark)
                         .error(R.color.primary_dark)
                         .into(poster)

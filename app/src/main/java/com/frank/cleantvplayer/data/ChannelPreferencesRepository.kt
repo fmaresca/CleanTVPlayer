@@ -7,7 +7,8 @@ enum class ChannelSortMode(val displayName: String) {
     DEFAULT("Default (Provider Order)"),
     A_TO_Z("Name (A to Z)"),
     FAVORITES_FIRST("Favorites First"),
-    CATEGORY("Category / Group")
+    CATEGORY("Category / Group"),
+    HEALTHY_FIRST("Healthy First")
 }
 
 class ChannelPreferencesRepository private constructor(context: Context) {
@@ -33,12 +34,6 @@ class ChannelPreferencesRepository private constructor(context: Context) {
             current.remove(channelId)
         }
         prefs.edit().putStringSet(KEY_HIDDEN_CHANNELS, current).apply()
-    }
-
-    fun toggleChannelHidden(channelId: String): Boolean {
-        val nowHidden = !isChannelHidden(channelId)
-        setChannelHidden(channelId, nowHidden)
-        return nowHidden
     }
 
     fun unhideAllChannels() {
@@ -67,13 +62,14 @@ class ChannelPreferencesRepository private constructor(context: Context) {
             ChannelSortMode.FAVORITES_FIRST -> {
                 if (favoritesRepo == null) visible
                 else {
-                    visible.sortedWith(compareByDescending<Channel> { favoritesRepo.isFavorite(it.id) }
+                    visible.sortedWith(compareByDescending<Channel> { favoritesRepo.isFavorite("LIVE", it.id) }
                         .thenBy { it.name.lowercase() })
                 }
             }
             ChannelSortMode.CATEGORY -> visible.sortedWith(
                 compareBy<Channel> { it.streamType ?: "Other" }.thenBy { it.name.lowercase() }
             )
+            ChannelSortMode.HEALTHY_FIRST -> StreamHealthAndAlternateHelper.sortChannelsHealthyFirst(visible)
         }
     }
 

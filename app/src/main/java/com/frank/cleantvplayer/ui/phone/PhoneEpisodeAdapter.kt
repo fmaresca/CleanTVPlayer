@@ -47,6 +47,8 @@ class PhoneEpisodeAdapter(
             }
             Glide.with(holder.itemView.context)
                 .load(model)
+                .override(480, 270)
+                .diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.AUTOMATIC)
                 .placeholder(R.color.card_background)
                 .error(R.color.card_background)
                 .into(holder.binding.ivEpisodeThumb)
@@ -67,8 +69,18 @@ class PhoneEpisodeAdapter(
     override fun getItemCount(): Int = episodes.size
 
     fun updateEpisodes(newEpisodes: List<EpisodeDetail>) {
+        val oldList = episodes.toList()
+        val diff = androidx.recyclerview.widget.DiffUtil.calculateDiff(object : androidx.recyclerview.widget.DiffUtil.Callback() {
+            override fun getOldListSize(): Int = oldList.size
+            override fun getNewListSize(): Int = newEpisodes.size
+            override fun areItemsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean =
+                oldList[oldItemPosition].episodeNumber == newEpisodes[newItemPosition].episodeNumber &&
+                    oldList[oldItemPosition].displayTitle == newEpisodes[newItemPosition].displayTitle
+            override fun areContentsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean =
+                oldList[oldItemPosition] == newEpisodes[newItemPosition]
+        })
         episodes.clear()
         episodes.addAll(newEpisodes)
-        notifyDataSetChanged()
+        diff.dispatchUpdatesTo(this)
     }
 }

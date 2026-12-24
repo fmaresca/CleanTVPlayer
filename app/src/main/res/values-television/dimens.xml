@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Step 3 (vc103): 10-foot readability floor on Android TV -->
+    <dimen name="daotv_text_badge">12sp</dimen>
+    <dimen name="daotv_text_caption">13sp</dimen>
+    <dimen name="daotv_text_body">14sp</dimen>
+    <dimen name="daotv_text_row_title">16sp</dimen>
+    <dimen name="daotv_text_button">15sp</dimen>
+    <dimen name="daotv_text_section_header">19sp</dimen>
+    <dimen name="daotv_text_screen_title">24sp</dimen>
+</resources>

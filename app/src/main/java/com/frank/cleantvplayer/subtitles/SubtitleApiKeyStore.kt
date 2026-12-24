@@ -1,0 +1,179 @@
+package com.frank.cleantvplayer.subtitles
+
+import android.app.AlertDialog
+import android.content.Context
+import android.content.SharedPreferences
+import android.text.InputType
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
+import com.frank.cleantvplayer.BuildConfig
+
+object SubtitleApiKeyStore {
+    private const val PREFS_NAME = "daotv_subtitle_api_keys"
+    private const val KEY_SUBDL = "subdl_api_key"
+    private const val KEY_OPENSUBTITLES = "opensubtitles_api_key"
+    private const val KEY_GEMINI = "gemini_api_key"
+
+    private fun createEncryptedPrefs(appCtx: Context): SharedPreferences {
+        val masterKey = MasterKey.Builder(appCtx)
+            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+            .build()
+        return EncryptedSharedPreferences.create(
+            appCtx,
+            PREFS_NAME,
+            masterKey,
+            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+        )
+    }
+
+    private fun getEncryptedPrefs(context: Context): SharedPreferences? {
+        val appCtx = context.applicationContext
+        return try {
+            createEncryptedPrefs(appCtx)
+        } catch (e: java.security.GeneralSecurityException) {
+            // Keystore corruption / AEADBadTagException recovery: delete corrupt prefs & retry once.
+            runCatching {
+                android.util.Log.w("SubtitleApiKeyStore", "Recovering corrupt encrypted prefs", e)
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N) {
+                    appCtx.deleteSharedPreferences(PREFS_NAME)
+                } else {
+                    appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().clear().commit()
+                }
+            }
+            runCatching { createEncryptedPrefs(appCtx) }.getOrNull()
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun getSubdlApiKey(context: Context): String {
+        val stored = getEncryptedPrefs(context)?.getString(KEY_SUBDL, null)?.trim()
+        return if (!stored.isNullOrEmpty()) stored else BuildConfig.DEFAULT_SUBDL_API_KEY
+    }
+
+    fun getOpenSubtitlesApiKey(context: Context): String {
+        val stored = getEncryptedPrefs(context)?.getString(KEY_OPENSUBTITLES, null)?.trim()
+        return if (!stored.isNullOrEmpty()) stored else BuildConfig.DEFAULT_OPENSUBTITLES_API_KEY
+    }
+
+    fun getGeminiApiKey(context: Context): String {
+        val stored = getEncryptedPrefs(context)?.getString(KEY_GEMINI, null)?.trim()
+        return if (!stored.isNullOrEmpty()) stored else BuildConfig.DEFAULT_GEMINI_API_KEY
+    }
+
+    fun buildConfig(context: Context): SubtitlePipelineConfig {
+        return SubtitlePipelineConfig(
+            subdlApiKey = getSubdlApiKey(context),
+            openSubtitlesApiKey = getOpenSubtitlesApiKey(context),
+            geminiApiKey = getGeminiApiKey(context)
+        )
+    }
+
+    fun saveKeys(context: Context, subdl: String, openSubtitles: String, gemini: String): Boolean {
+        val prefs = getEncryptedPrefs(context) ?: return false
+        prefs.edit()
+            .putString(KEY_SUBDL, subdl.trim())
+            .putString(KEY_OPENSUBTITLES, openSubtitles.trim())
+            .putString(KEY_GEMINI, gemini.trim())
+            .apply()
+        return true
+    }
+
+    fun showApiKeysDialog(context: Context) {
+        val prefs = getEncryptedPrefs(context)
+        val currentSubdl = prefs?.getString(KEY_SUBDL, "") ?: ""
+        val currentOpenSubtitles = prefs?.getString(KEY_OPENSUBTITLES, "") ?: ""
+        val currentGemini = prefs?.getString(KEY_GEMINI, "") ?: ""
+
+        val layout = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            val pad = (16 * context.resources.displayMetrics.density).toInt()
+            setPadding(pad, pad / 2, pad, pad / 2)
+        }
+
+        val helperText = TextView(context).apply {
+            text = "Family defaults are pre-configured. Optional personal override keys from SubDL, OpenSubtitles, or Google AI Studio stay on this device only."
+            textSize = 12f
+            setPadding(0, 0, 0, (8 * context.resources.displayMetrics.density).toInt())
+        }
+        layout.addView(helperText)
+
+        fun addField(label: String, initialValue: String, hint: String): EditText {
+            val tv = TextView(context).apply {
+                text = label
+                textSize = 13f
+            }
+            val et = EditText(context).apply {
+                setText(initialValue)
+                this.hint = hint
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                isSingleLine = true
+            }
+            layout.addView(tv)
+            layout.addView(et)
+            return et
+        }
+
+        val etSubdl = addField(
+            "SubDL API Key (Tier 1 — optional)",
+            currentSubdl,
+            if (BuildConfig.DEFAULT_SUBDL_API_KEY.isNotBlank()) "Pre-configured (optional override)" else "Enter SubDL API key (optional)"
+        )
+        val etOpenSubs = addField(
+            "OpenSubtitles API Key (Tier 2 — optional)",
+            currentOpenSubtitles,
+            if (BuildConfig.DEFAULT_OPENSUBTITLES_API_KEY.isNotBlank()) "Pre-configured (optional override)" else "Enter OpenSubtitles API key (optional)"
+        )
+        val etGemini = addField(
+            "Gemini API Key (Tier 3 AI Translation — optional)",
+            currentGemini,
+            if (BuildConfig.DEFAULT_GEMINI_API_KEY.isNotBlank()) "Pre-configured (optional override)" else "Enter Gemini API key (optional)"
+        )
+
+        val currentTmdb = com.frank.cleantvplayer.util.ByokKeyStore.getTmdbApiKey(context).orEmpty()
+        val etTmdb = addField(
+            "TMDB API Key (BYOK Metadata — optional, no built-in key)",
+            currentTmdb,
+            "Enter personal TMDB API key (optional)"
+        )
+
+        com.frank.cleantvplayer.util.TvActionBarDialogHelper.showWithStickyActionBar(
+            context = context,
+            title = "API Keys (Subtitles / TMDB BYOK)",
+            bodyView = layout,
+            wrapInScrollView = true,
+            syncLabel = "Clear",
+            saveLabel = "Save",
+            cancelLabel = "Cancel",
+            isDirty = {
+                etSubdl.text.toString() != currentSubdl ||
+                    etOpenSubs.text.toString() != currentOpenSubtitles ||
+                    etGemini.text.toString() != currentGemini ||
+                    etTmdb.text.toString() != currentTmdb
+            },
+            onSync = { handle ->
+                saveKeys(context, "", "", "")
+                com.frank.cleantvplayer.util.ByokKeyStore.setTmdbApiKey(context, null)
+                Toast.makeText(context, "Cleared custom API keys", Toast.LENGTH_SHORT).show()
+                handle.dialog.dismiss()
+            },
+            onSave = { handle ->
+                val ok = saveKeys(
+                    context,
+                    etSubdl.text.toString(),
+                    etOpenSubs.text.toString(),
+                    etGemini.text.toString()
+                )
+                com.frank.cleantvplayer.util.ByokKeyStore.setTmdbApiKey(context, etTmdb.text.toString())
+                val msg = if (ok) "API keys saved securely" else "Encrypted storage unavailable"
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                handle.dialog.dismiss()
+            }
+        )
+    }
+}

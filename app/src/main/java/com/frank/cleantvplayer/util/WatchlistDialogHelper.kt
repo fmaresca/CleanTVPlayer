@@ -28,16 +28,25 @@ object WatchlistDialogHelper {
     fun show(
         context: Context,
         onOpenDetails: (MediaItem) -> Unit,
-        onChanged: () -> Unit
+        onChanged: () -> Unit,
+        onRestoreHiddenPortal: (() -> Unit)? = null
     ) {
         val repo = WatchLaterRepository.getInstance(context)
         val items = repo.getAll()
+        val dismissedCount = repo.getDismissedPortalWatchlistCount()
         if (items.isEmpty()) {
-            AlertDialog.Builder(context)
-                .setTitle("Watchlist")
-                .setMessage("Your Watchlist is empty.\n\nUse \"+ Watch later\" on any movie or series detail page to save it here.")
+            val emptyBuilder = AlertDialog.Builder(context)
+                .setTitle("My Watch List")
+                .setMessage("Your Watch List is empty.\n\nUse \"+ Watch later\" on any movie or series detail page to save it here.")
                 .setPositiveButton("OK", null)
-                .show()
+            if (dismissedCount > 0 && onRestoreHiddenPortal != null) {
+                emptyBuilder.setNeutralButton("Restore Hidden Portal Items ($dismissedCount)") { _, _ ->
+                    repo.clearDismissedPortalWatchlist()
+                    onRestoreHiddenPortal()
+                    Toast.makeText(context, "Restored $dismissedCount hidden portal item(s)", Toast.LENGTH_SHORT).show()
+                }
+            }
+            emptyBuilder.show()
             return
         }
 
@@ -58,12 +67,19 @@ object WatchlistDialogHelper {
         }
         scrollView.addView(listContainer)
 
-        val dialog = AlertDialog.Builder(context)
-            .setTitle("Watchlist (${items.size})")
+        val dialogBuilder = AlertDialog.Builder(context)
+            .setTitle("My Watch List (${items.size})")
             .setView(scrollView)
             .setNeutralButton("Clear All", null)
             .setNegativeButton("Close", null)
-            .create()
+        if (dismissedCount > 0 && onRestoreHiddenPortal != null) {
+            dialogBuilder.setPositiveButton("Restore Hidden Portal Items ($dismissedCount)") { _, _ ->
+                repo.clearDismissedPortalWatchlist()
+                onRestoreHiddenPortal()
+                Toast.makeText(context, "Restored $dismissedCount hidden portal item(s)", Toast.LENGTH_SHORT).show()
+            }
+        }
+        val dialog = dialogBuilder.create()
 
         fun populateRows() {
             listContainer.removeAllViews()
@@ -73,7 +89,7 @@ object WatchlistDialogHelper {
                 Toast.makeText(context, "Watchlist is now empty", Toast.LENGTH_SHORT).show()
                 return
             }
-            dialog.setTitle("Watchlist (${currentItems.size})")
+            dialog.setTitle("My Watch List (${currentItems.size})")
 
             currentItems.forEach { item ->
                 val row = LinearLayout(context).apply {
@@ -107,6 +123,7 @@ object WatchlistDialogHelper {
                     }
                     Glide.with(context)
                         .load(model)
+                        .override(144, 210)
                         .placeholder(R.color.primary_dark)
                         .error(R.color.primary_dark)
                         .into(poster)

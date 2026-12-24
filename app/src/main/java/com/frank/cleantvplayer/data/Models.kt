@@ -21,7 +21,9 @@ data class MediaItem(
     @SerializedName("imdb", alternate = ["rating", "imdb_vote"]) val imdb: String? = null,
     @SerializedName("episode_name", alternate = ["episode_title", "episodeName"]) val episodeName: String? = null,
     @SerializedName("episode_number", alternate = ["episode", "episodeNumber"]) val episodeNumber: Int? = null,
-    @SerializedName("season_number", alternate = ["season", "seasonNumber"]) val seasonNumber: Int? = null
+    @SerializedName("season_number", alternate = ["season", "seasonNumber"]) val seasonNumber: Int? = null,
+    @SerializedName("tmdb_id", alternate = ["tmdbId", "tmdb"]) val tmdbId: String? = null,
+    @SerializedName("imdb_id", alternate = ["imdbId"]) val imdbId: String? = null
 ) : Serializable {
     val id: String
         get() = rawId ?: code?.toString() ?: title.hashCode().toString()
@@ -52,7 +54,7 @@ data class MediaItem(
         val parts = mutableListOf<String>()
         year?.trim()?.takeIf { it.isNotEmpty() && !it.equals("null", true) && !it.equals("NA", true) }?.let { parts.add(it) }
         durationText?.trim()?.takeIf { it.isNotEmpty() && !it.equals("null", true) }?.let { parts.add(it) }
-        imdb?.trim()?.takeIf { it.isNotEmpty() && !it.equals("null", true) && !it.equals("NA", true) && it != "0" }?.let { parts.add("★ $it") }
+        imdb?.trim()?.takeIf { it.isNotEmpty() && !it.equals("null", true) && !it.equals("NA", true) && it != "0" }?.let { parts.add("IMDb $it") }
         return if (parts.isEmpty()) null else parts.joinToString(" • ")
     }
 }
@@ -75,14 +77,42 @@ data class Channel(
     @SerializedName("stream_icon", alternate = ["logoUrl", "logo", "icon"]) val logoUrl: String? = null,
     @SerializedName("stream_type", alternate = ["type", "category", "category_name", "group", "region"]) val streamType: String? = null,
     @SerializedName("tags") val tags: String? = null,
+    @SerializedName("channel_id", alternate = ["channelId", "callsign"]) val channelId: String? = null,
     @SerializedName("live_url", alternate = ["streamUrl", "url"]) val streamUrl: String? = null,
     @SerializedName("schedule", alternate = ["programs"]) val programs: List<EpgProgram> = emptyList(),
     @SerializedName("schedules") val schedules: List<Schedule> = emptyList(),
     @SerializedName("tv_archive") val tv_archive: Int = 0,
-    @SerializedName("tv_archive_duration") val tv_archive_duration: Int = 0
+    @SerializedName("tv_archive_duration") val tv_archive_duration: Int = 0,
+    @SerializedName("is_favorite", alternate = ["isFavorite", "favorite", "fav"]) val isFavorite: Boolean? = null
 ) : Serializable {
     val id: String
         get() = streamId.toString()
+
+    /**
+     * Step 2.1 (vc101): Unified view combining Channel.programs and Channel.schedules
+     * (converting Schedule.timestart/timeend via EpgTimestampNormalizer).
+     */
+    fun allRawPrograms(): List<EpgProgram> {
+        if (schedules.isEmpty()) return programs
+        val converted = schedules.mapNotNull { s ->
+            val title = s.name.trim()
+            if (title.isEmpty()) return@mapNotNull null
+            EpgProgram(
+                id = "",
+                title = title,
+                description = s.description,
+                startEpochMs = EpgTimestampNormalizer.parseEpochMs(s.timestart, s.timezone),
+                endEpochMs = EpgTimestampNormalizer.parseEpochMs(s.timeend, s.timezone)
+            )
+        }
+        if (programs.isEmpty()) return converted
+        return (programs + converted)
+            .distinctBy { p ->
+                val pid = p.id.trim()
+                if (pid.isNotEmpty()) "id:$pid" else "${p.startEpochMs}|${p.title.trim().lowercase()}"
+            }
+            .sortedBy { it.startEpochMs }
+    }
 }
 
 data class Schedule(
@@ -100,9 +130,38 @@ data class FavoriteRequest(
 ) : Serializable
 
 data class FavoritesResponse(
-    @SerializedName("result") val result: Int = 0,
+    @SerializedName("result") val result: Int? = null,
+    @SerializedName("error") val error: Int? = null,
+    @SerializedName("success") val success: Boolean? = null,
     @SerializedName("message") val message: String? = null
+) : Serializable {
+    fun isExplicitFailure(): Boolean = result == 0 || error == 1 || success == false
+}
+
+data class PendingFavoriteOp(
+    @SerializedName("id") val id: String,
+    @SerializedName("streamId") val streamId: Int,
+    @SerializedName("type") val type: String, // "LIVE", "MOVIE", "SERIES"
+    @SerializedName("action") val action: Int, // 1 = add, 2 = remove
+    @SerializedName("timestampMs") val timestampMs: Long = System.currentTimeMillis()
 ) : Serializable
+
+data class ServerFavoriteEntry(
+    val id: String,
+    val streamId: Int,
+    val type: String, // "LIVE", "MOVIE", "SERIES"
+    val title: String? = null,
+    val posterUrl: String? = null,
+    val backdropUrl: String? = null,
+    val streamUrl: String? = null
+)
+
+data class ServerFavoritesResult(
+    val isAuthoritative: Boolean,
+    val entries: List<ServerFavoriteEntry>,
+    val statusCode: Int = -1,
+    val errorMessage: String? = null
+)
 
 data class LiveStreamError(
     @SerializedName("stream_id") val stream_id: Int = 0,
@@ -121,7 +180,7 @@ typealias SubtitleTrack = ProviderSubtitle
 
 data class EpgProgram(
     @SerializedName("id") val id: String = "",
-    @SerializedName("title") val title: String = "",
+    @SerializedName("title", alternate = ["name"]) val title: String = "",
     @SerializedName("description") val description: String? = null,
     @SerializedName("startEpochMs", alternate = ["start", "start_epoch"]) val startEpochMs: Long = 0L,
     @SerializedName("endEpochMs", alternate = ["end", "end_epoch"]) val endEpochMs: Long = 0L
@@ -140,7 +199,8 @@ data class DvrRecording(
     @SerializedName("subtitlePath") val subtitlePath: String? = null,
     @SerializedName("seriesRuleId") val seriesRuleId: String? = null,
     @SerializedName("keepPolicy") val keepPolicy: String? = null,
-    @SerializedName("mediaType") val mediaType: String? = null
+    @SerializedName("mediaType") val mediaType: String? = null,
+    @SerializedName("sizeBytes") val sizeBytes: Long = 0L
 ) : Serializable
 
 data class StreamLinksResponse(
@@ -167,6 +227,10 @@ data class DvrSchedulerActionItem(
     val activeCount: Int,
     val scheduledCount: Int,
     val recordedCount: Int
+) : Serializable
+
+data class FavoriteLiveManageActionItem(
+    val favoriteCount: Int
 ) : Serializable
 
 data class AccountInfo(
@@ -196,11 +260,24 @@ data class StatusServices(
 
 data class ListSeason(
     @SerializedName("serie_name", alternate = ["name", "title"]) val name: String = "",
-    @SerializedName("serie_overview", alternate = ["overview", "description"]) val overview: String? = null,
+    @SerializedName("serie_overview", alternate = ["overview"]) val overview: String? = null,
+    @SerializedName("plot") val plot: String? = null,
+    @SerializedName("description") val description: String? = null,
+    @SerializedName("synopsis") val synopsis: String? = null,
     @SerializedName("serie_backdrop", alternate = ["backdrop", "background"]) val backdrop: String? = null,
     @SerializedName("trailer") val trailer: String? = null,
+    @SerializedName("tmdb_id", alternate = ["tmdbId", "tmdb"]) val tmdbId: String? = null,
+    @SerializedName("imdb_id", alternate = ["imdbId"]) val imdbId: String? = null,
     @SerializedName("seasons") val seasons: List<SeriesSeason> = emptyList()
-) : Serializable
+) : Serializable {
+    fun resolveOverview(fallback: String?): String {
+        val candidates = listOf(overview, plot, description, synopsis, fallback)
+        return candidates
+            .mapNotNull { it?.trim() }
+            .firstOrNull { it.isNotEmpty() && !it.equals("null", true) && !it.equals("NA", true) }
+            ?: "No description available."
+    }
+}
 
 data class SeriesSeason(
     @SerializedName("season_number", alternate = ["season", "seasonNumber"]) val seasonNumber: Int = 1,
@@ -234,7 +311,9 @@ data class MovieDetailResponse(
     @SerializedName("release", alternate = ["year"]) val releaseYear: String? = null,
     @SerializedName("rating") val rating: String? = null,
     @SerializedName("imdb_vote") val imdbVote: String? = null,
-    @SerializedName("trailer") val trailer: String? = null
+    @SerializedName("trailer") val trailer: String? = null,
+    @SerializedName("tmdb_id", alternate = ["tmdbId", "tmdb"]) val tmdbId: String? = null,
+    @SerializedName("imdb_id", alternate = ["imdbId"]) val imdbId: String? = null
 ) : Serializable {
     fun bestRating(): String? {
         val r = rating?.trim()?.takeIf { it.isNotEmpty() && !it.equals("NA", true) && !it.equals("null", true) && it != "0" }
@@ -255,3 +334,13 @@ fun String?.toPlayableTrailerUrl(): String? {
     }
     return trimmed
 }
+
+data class CategorySearchActionItem(
+    val category: String,
+    val label: String
+) : Serializable
+
+data class AllChannelsActionItem(
+    val label: String = "TV Guide",
+    val subtitle: String = "Live TV"
+) : Serializable

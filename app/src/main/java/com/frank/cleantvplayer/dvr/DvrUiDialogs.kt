@@ -127,7 +127,7 @@ object DvrUiDialogs {
         onDvrChanged: () -> Unit
     ) {
         val favRepo = FavoritesRepository.getInstance(activity)
-        val isFav = favRepo.isFavorite(channel.id)
+        val isFav = favRepo.isFavorite("LIVE", channel.id)
         val extras = listOf(
             "Play ${channel.name}" to onPlay,
             "Watch with another channel (Split Screen)" to {

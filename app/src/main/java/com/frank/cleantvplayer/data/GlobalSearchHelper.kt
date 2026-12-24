@@ -49,8 +49,11 @@ object GlobalSearchHelper {
             trimmed
         ) { it.title }
 
-        // 2. Client-side live channel search (provider live list + imported M3U)
-        val providerChannels = cachedProviderChannels ?: run {
+        // 2. Client-side live channel search (provider live list + imported M3U + provider-search live hits)
+        val existingCache = cachedProviderChannels
+        val providerChannels = if (!existingCache.isNullOrEmpty()) {
+            existingCache
+        } else {
             val fetched = apiClient.getLiveChannels(token)
             if (fetched.isNotEmpty()) {
                 cachedProviderChannels = fetched
@@ -60,9 +63,16 @@ object GlobalSearchHelper {
         val importedChannels = ImportedChannelRepository.getInstance(context).getChannels()
 
         val liveMatches = mutableListOf<LiveSearchResult>()
-        providerChannels.forEach { ch ->
-            if (ch.name.contains(trimmed, ignoreCase = true)) {
-                liveMatches.add(
+        val seenLiveKeys = HashSet<String>()
+        fun addUniqueLive(res: LiveSearchResult) {
+            val key = "${res.isImported}:${res.channel?.streamId ?: res.importedChannel?.id ?: ""}:${res.name.trim().lowercase()}"
+            if (seenLiveKeys.add(key)) {
+                liveMatches.add(res)
+            }
+        }
+        providerChannels.forEachIndexed { idx, ch ->
+            if (SearchMatcher.matchesChannel(ch, trimmed, idx + 1)) {
+                addUniqueLive(
                     LiveSearchResult(
                         name = ch.name,
                         category = ch.streamType?.takeIf { it.isNotBlank() } ?: "Live TV",
@@ -72,9 +82,26 @@ object GlobalSearchHelper {
                 )
             }
         }
-        importedChannels.forEach { imp ->
-            if (imp.name.contains(trimmed, ignoreCase = true)) {
-                liveMatches.add(
+        // Map any live items returned directly by provider search (never drop them)
+        vodResults.filter { it.isLive }.forEach { item ->
+            val ch = Channel(
+                streamId = item.streamId ?: item.id.toIntOrNull() ?: 0,
+                name = item.title,
+                logoUrl = item.posterUrl ?: item.backdropUrl,
+                streamUrl = item.streamUrl
+            )
+            addUniqueLive(
+                LiveSearchResult(
+                    name = item.title,
+                    category = "Live TV",
+                    isImported = false,
+                    channel = ch
+                )
+            )
+        }
+        importedChannels.forEachIndexed { idx, imp ->
+            if (SearchMatcher.matchesImportedChannel(imp, trimmed, idx + 1)) {
+                addUniqueLive(
                     LiveSearchResult(
                         name = imp.name,
                         category = imp.groupTitle.ifBlank { "Imported M3U" },
@@ -87,11 +114,13 @@ object GlobalSearchHelper {
 
         val sortedLive = sortExactFirst(liveMatches, trimmed) { it.name }
         val searchStatus = apiClient.diagnosticsMap["search"]?.lastStatusCode ?: 200
+        val liveStatus = apiClient.diagnosticsMap["getLiveChannels"]?.lastStatusCode ?: 200
+        val liveFetchFailed = providerChannels.isEmpty() && liveStatus !in 200..299
         return MergedSearchResults(
             movies = movies,
             series = series,
             liveChannels = sortedLive,
-            hasNetworkError = searchStatus !in 200..299
+            hasNetworkError = (searchStatus !in 200..299) || liveFetchFailed
         )
     }
 

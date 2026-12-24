@@ -1,10 +1,8 @@
 package com.frank.cleantvplayer.ui
 
-import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.os.Bundle
-import android.speech.RecognizerIntent
-import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.leanback.app.SearchSupportFragment
 import androidx.leanback.widget.ArrayObjectAdapter
 import androidx.leanback.widget.HeaderItem
@@ -17,6 +15,7 @@ import com.frank.cleantvplayer.data.GlobalSearchHelper
 import com.frank.cleantvplayer.data.LiveSearchResult
 import com.frank.cleantvplayer.data.MediaItem
 import com.frank.cleantvplayer.data.SearchHistoryRepository
+import com.frank.cleantvplayer.ui.search.VoiceSearchHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -27,9 +26,17 @@ class TvSearchFragment : SearchSupportFragment(), SearchSupportFragment.SearchRe
     private lateinit var rowsAdapter: ArrayObjectAdapter
     private lateinit var authRepository: AuthRepository
     private var debounceJob: Job? = null
+    private var lastFocusedRowPos: Int = 0
+    private var lastFocusedCardPos: Int = 0
+    private var pendingRestoreSearchFocus: Boolean = false
 
-    companion object {
-        private const val REQUEST_SPEECH = 9001
+    private val voiceSearchLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val topQuery = VoiceSearchHelper.extractQuery(result)
+        if (!topQuery.isNullOrBlank()) {
+            setSearchQuery(topQuery, true)
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -39,7 +46,8 @@ class TvSearchFragment : SearchSupportFragment(), SearchSupportFragment.SearchRe
         rowsAdapter = ArrayObjectAdapter(ListRowPresenter())
         setSearchResultProvider(this)
 
-        setOnItemViewClickedListener { _, item, _, _ ->
+        setOnItemViewClickedListener { _, item, _, row ->
+            captureSearchFocus(row)
             when (item) {
                 is MediaItem -> {
                     val intent = Intent(requireContext(), VideoDetailsActivity::class.java).apply {
@@ -80,6 +88,70 @@ class TvSearchFragment : SearchSupportFragment(), SearchSupportFragment.SearchRe
         showRecentSearchesRow()
     }
 
+    private fun captureSearchFocus(clickedRow: androidx.leanback.widget.Row? = null) {
+        pendingRestoreSearchFocus = false
+        val vGrid = rowsSupportFragment?.verticalGridView ?: return
+        val rowPos = if (clickedRow != null) {
+            (0 until rowsAdapter.size()).firstOrNull { rowsAdapter.get(it) === clickedRow }
+                ?: vGrid.selectedPosition
+        } else {
+            vGrid.selectedPosition
+        }
+        if (rowPos !in 0 until rowsAdapter.size()) return
+        val rowVh = vGrid.findViewHolderForAdapterPosition(rowPos)
+        val hGrid = findHorizontalGrid(rowVh?.itemView)
+        val cardPos = hGrid?.selectedPosition ?: 0
+        if (cardPos >= 0) {
+            lastFocusedRowPos = rowPos
+            lastFocusedCardPos = cardPos
+            pendingRestoreSearchFocus = true
+        }
+    }
+
+    private fun findHorizontalGrid(root: android.view.View?): androidx.leanback.widget.HorizontalGridView? {
+        if (root == null) return null
+        if (root is androidx.leanback.widget.HorizontalGridView) return root
+        if (root is android.view.ViewGroup) {
+            for (i in 0 until root.childCount) {
+                val found = findHorizontalGrid(root.getChildAt(i))
+                if (found != null) return found
+            }
+        }
+        return null
+    }
+
+    override fun onPause() {
+        val focused = activity?.currentFocus ?: view?.findFocus()
+        if (focused != null && findHorizontalGrid(rowsSupportFragment?.verticalGridView) != null) {
+            captureSearchFocus()
+        } else {
+            pendingRestoreSearchFocus = false
+        }
+        super.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (pendingRestoreSearchFocus && rowsAdapter.size() > 0) {
+            pendingRestoreSearchFocus = false
+            val targetRow = lastFocusedRowPos.coerceIn(0, rowsAdapter.size() - 1)
+            val rowAdapter = (rowsAdapter.get(targetRow) as? ListRow)?.adapter
+            val rowSize = rowAdapter?.size() ?: 0
+            val targetCard = if (rowSize > 0) lastFocusedCardPos.coerceIn(0, rowSize - 1) else 0
+            val vGrid = rowsSupportFragment?.verticalGridView ?: return
+            vGrid.selectedPosition = targetRow
+            vGrid.post {
+                val rowVh = vGrid.findViewHolderForAdapterPosition(targetRow)
+                val hGrid = findHorizontalGrid(rowVh?.itemView)
+                if (hGrid != null && rowSize > 0) {
+                    hGrid.selectedPosition = targetCard
+                    hGrid.findViewHolderForAdapterPosition(targetCard)?.itemView?.requestFocus()
+                        ?: hGrid.requestFocus()
+                }
+            }
+        }
+    }
+
     private fun showRecentSearchesRow() {
         rowsAdapter.clear()
         val recents = SearchHistoryRepository.getInstance(requireContext()).getRecentSearches()
@@ -91,34 +163,11 @@ class TvSearchFragment : SearchSupportFragment(), SearchSupportFragment.SearchRe
     }
 
     private fun startBilingualVoiceSearch() {
-        try {
-            val isThaiEnabled = com.frank.cleantvplayer.util.FallbackPreferences.isThaiVoiceSearchEnabled(requireContext())
-            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                if (isThaiEnabled) {
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, "th-TH")
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "th-TH")
-                    putExtra(RecognizerIntent.EXTRA_SUPPORTED_LANGUAGES, arrayListOf("th-TH", "en-US"))
-                    putExtra(RecognizerIntent.EXTRA_PROMPT, "Search movies, shows, or channels (Thai/English)...")
-                } else {
-                    putExtra(RecognizerIntent.EXTRA_PROMPT, "Search movies, shows, or channels...")
-                }
-            }
-            startActivityForResult(intent, REQUEST_SPEECH)
-        } catch (e: ActivityNotFoundException) {
-            Toast.makeText(requireContext(), "Voice recognition service not available on this device", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == REQUEST_SPEECH && data != null) {
-            val results = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
-            val topQuery = results?.firstOrNull()
-            if (!topQuery.isNullOrBlank()) {
-                setSearchQuery(topQuery, true)
-            }
-        }
+        VoiceSearchHelper.launch(
+            context = requireContext(),
+            launcher = voiceSearchLauncher,
+            prompt = "Search movies, shows, or channels..."
+        )
     }
 
     override fun getResultsAdapter(): ObjectAdapter = rowsAdapter
@@ -152,7 +201,38 @@ class TvSearchFragment : SearchSupportFragment(), SearchSupportFragment.SearchRe
             withContext(Dispatchers.Main) {
                 if (!isAdded) return@withContext
                 rowsAdapter.clear()
-                val cardPresenter = CardPresenter()
+                val cardPresenter = CardPresenter(
+                    onFavoriteToggle = { item, triggerView ->
+                        val ctx = context ?: return@CardPresenter false
+                        when (item) {
+                            is com.frank.cleantvplayer.data.Channel -> {
+                                com.frank.cleantvplayer.util.FavoriteToggleHelper.toggleChannel(ctx, item, triggerView) { nowFav ->
+                                    (triggerView as? android.view.ViewGroup)?.let {
+                                        com.frank.cleantvplayer.util.FavoriteToggleHelper.bindStarBadge(it, nowFav, animate = true)
+                                    }
+                                }
+                                true
+                            }
+                            is com.frank.cleantvplayer.data.ImportedChannel -> {
+                                com.frank.cleantvplayer.util.FavoriteToggleHelper.toggleImportedChannel(ctx, item, triggerView) { nowFav ->
+                                    (triggerView as? android.view.ViewGroup)?.let {
+                                        com.frank.cleantvplayer.util.FavoriteToggleHelper.bindStarBadge(it, nowFav, animate = true)
+                                    }
+                                }
+                                true
+                            }
+                            is MediaItem -> {
+                                com.frank.cleantvplayer.util.FavoriteToggleHelper.toggleMedia(ctx, item, triggerView = triggerView) { nowFav ->
+                                    (triggerView as? android.view.ViewGroup)?.let {
+                                        com.frank.cleantvplayer.util.FavoriteToggleHelper.bindStarBadge(it, nowFav, animate = true)
+                                    }
+                                }
+                                true
+                            }
+                            else -> false
+                        }
+                    }
+                )
 
                 if (results.movies.isNotEmpty()) {
                     val moviesAdapter = ArrayObjectAdapter(cardPresenter)

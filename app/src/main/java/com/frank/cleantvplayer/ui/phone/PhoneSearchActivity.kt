@@ -1,18 +1,16 @@
 package com.frank.cleantvplayer.ui.phone
 
-import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.ColorStateList
 import android.os.Bundle
-import android.speech.RecognizerIntent
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.LinearLayout
-import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
@@ -27,6 +25,7 @@ import com.frank.cleantvplayer.data.SearchHistoryRepository
 import com.frank.cleantvplayer.databinding.ActivityPhoneSearchBinding
 import com.frank.cleantvplayer.ui.PlaybackActivity
 import com.frank.cleantvplayer.ui.VideoDetailsActivity
+import com.frank.cleantvplayer.ui.search.VoiceSearchHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -41,8 +40,16 @@ class PhoneSearchActivity : FragmentActivity() {
     private lateinit var liveAdapter: PhoneLiveSearchAdapter
     private var searchJob: Job? = null
 
-    companion object {
-        private const val REQUEST_SPEECH = 9002
+    private val voiceSearchLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val topQuery = VoiceSearchHelper.extractQuery(result)
+        if (!topQuery.isNullOrBlank()) {
+            binding.etSearchQuery.setText(topQuery)
+            binding.etSearchQuery.setSelection(topQuery.length)
+            searchJob?.cancel()
+            performSearch(topQuery)
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -51,10 +58,38 @@ class PhoneSearchActivity : FragmentActivity() {
 
         binding = ActivityPhoneSearchBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        val rootGroup = binding.root as? android.view.ViewGroup
+        com.frank.cleantvplayer.util.WindowInsetsHelper.applyEdgeToEdge(
+            this,
+            binding.root,
+            rootGroup?.getChildAt(0),
+            rootGroup?.getChildAt(rootGroup.childCount - 1)
+        )
 
         authRepository = AuthRepository(this)
         setupUI()
         showRecentSearches()
+        com.frank.cleantvplayer.data.FavoritesRepository.getInstance(this).addChangeListener(favoritesChangeListener)
+    }
+
+    private val favoritesChangeListener: () -> Unit = {
+        runOnUiThread {
+            if (!isFinishing && !isDestroyed && ::liveAdapter.isInitialized) {
+                liveAdapter.notifyDataSetChanged()
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::liveAdapter.isInitialized) {
+            liveAdapter.notifyDataSetChanged()
+        }
+    }
+
+    override fun onDestroy() {
+        com.frank.cleantvplayer.data.FavoritesRepository.getInstance(this).removeChangeListener(favoritesChangeListener)
+        super.onDestroy()
     }
 
     private fun setupUI() {
@@ -236,36 +271,11 @@ class PhoneSearchActivity : FragmentActivity() {
     }
 
     private fun startVoiceSearch() {
-        try {
-            val isThaiEnabled = com.frank.cleantvplayer.util.FallbackPreferences.isThaiVoiceSearchEnabled(this)
-            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                if (isThaiEnabled) {
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, "th-TH")
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "th-TH")
-                    putExtra(RecognizerIntent.EXTRA_SUPPORTED_LANGUAGES, arrayListOf("th-TH", "en-US"))
-                    putExtra(RecognizerIntent.EXTRA_PROMPT, "Search DaoTV (Thai/English)...")
-                } else {
-                    putExtra(RecognizerIntent.EXTRA_PROMPT, "Search DaoTV...")
-                }
-            }
-            startActivityForResult(intent, REQUEST_SPEECH)
-        } catch (e: ActivityNotFoundException) {
-            Toast.makeText(this, "Voice search unavailable on this device", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == REQUEST_SPEECH && data != null) {
-            val results = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
-            val topQuery = results?.firstOrNull()
-            if (!topQuery.isNullOrBlank()) {
-                binding.etSearchQuery.setText(topQuery)
-                binding.etSearchQuery.setSelection(topQuery.length)
-                searchJob?.cancel()
-                performSearch(topQuery)
-            }
-        }
+        VoiceSearchHelper.launch(
+            context = this,
+            launcher = voiceSearchLauncher,
+            prompt = "Search DaoTV...",
+            fallbackFocusView = binding.etSearchQuery
+        )
     }
 }

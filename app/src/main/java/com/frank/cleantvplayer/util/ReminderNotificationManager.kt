@@ -41,7 +41,7 @@ object ReminderNotificationManager {
     }
 
     fun scheduleReminderAlarm(context: Context, reminder: ReminderItem) {
-        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
         val pendingIntent = buildAlarmPendingIntent(context, reminder.id)
         val triggerAtMs = (reminder.startEpochMs - ReminderRepository.LEAD_TIME_MS)
             .coerceAtLeast(System.currentTimeMillis())
@@ -85,7 +85,7 @@ object ReminderNotificationManager {
     }
 
     fun cancelReminderAlarm(context: Context, reminderId: String) {
-        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
         val pendingIntent = buildAlarmPendingIntent(context, reminderId)
         alarmManager.cancel(pendingIntent)
         pendingIntent.cancel()

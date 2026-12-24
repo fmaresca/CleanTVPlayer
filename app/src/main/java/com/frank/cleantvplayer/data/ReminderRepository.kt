@@ -23,33 +23,48 @@ class ReminderRepository private constructor(context: Context) {
     private val gson = Gson()
     private val remindersMap = LinkedHashMap<String, ReminderItem>()
 
+    @Volatile private var quarantined = false
+
     init {
         loadFromFile()
     }
 
     @Synchronized
     private fun loadFromFile() {
-        if (!file.exists()) return
-        try {
-            val json = file.readText()
-            val listType = object : TypeToken<List<ReminderItem>>() {}.type
-            val list: List<ReminderItem>? = gson.fromJson(json, listType)
+        val result = com.frank.cleantvplayer.util.AtomicFileHelper.readJsonListWithRecovery(
+            file,
+            gson,
+            ReminderItem::class.java
+        )
+        quarantined = result.quarantined && result.quarantinedFile == null
+        if (!result.quarantined) {
             remindersMap.clear()
-            list?.forEach { remindersMap[it.id] = it }
-        } catch (e: Exception) {
-            e.printStackTrace()
+            result.items.forEach { remindersMap[it.id] = it }
         }
     }
 
     @Synchronized
     private fun persistToFile() {
+        if (quarantined) return
         try {
             val list = remindersMap.values.toList()
             val json = gson.toJson(list)
-            file.writeText(json)
-        } catch (e: Exception) {
-            e.printStackTrace()
+            com.frank.cleantvplayer.util.AtomicFileHelper.writeTextAtomic(file, json)
+        } catch (t: Throwable) {
+            t.printStackTrace()
         }
+    }
+
+    @Synchronized
+    internal fun replaceAllReminders(reminders: List<ReminderItem>) {
+        quarantined = false
+        remindersMap.clear()
+        reminders.forEach { rem ->
+            if (rem.id.isNotBlank()) {
+                remindersMap[rem.id] = rem
+            }
+        }
+        persistToFile()
     }
 
     @Synchronized
@@ -63,11 +78,6 @@ class ReminderRepository private constructor(context: Context) {
         if (remindersMap.remove(id) != null) {
             persistToFile()
         }
-    }
-
-    @Synchronized
-    fun isReminderSet(id: String): Boolean {
-        return remindersMap.containsKey(id)
     }
 
     @Synchronized

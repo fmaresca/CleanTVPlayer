@@ -19,35 +19,54 @@ data class WatchLaterRecord(
 class WatchLaterRepository private constructor(context: Context) {
     private val appContext = context.applicationContext
     private val file = File(appContext.filesDir, "watch_later.json")
+    private val dismissedFile = File(appContext.filesDir, "dismissed_portal_watchlist.json")
     private val gson = Gson()
     private val itemsMap = LinkedHashMap<String, WatchLaterRecord>()
+    private val dismissedPortalIds = LinkedHashSet<String>()
+
+    @Volatile private var itemsQuarantined = false
+    @Volatile private var dismissedQuarantined = false
 
     init {
         loadFromFile()
+        loadDismissedFromFile()
     }
 
     @Synchronized
     private fun loadFromFile() {
-        if (!file.exists()) return
-        try {
-            val json = file.readText()
-            val listType = object : TypeToken<List<WatchLaterRecord>>() {}.type
-            val list: List<WatchLaterRecord>? = gson.fromJson(json, listType)
+        val result = com.frank.cleantvplayer.util.AtomicFileHelper.readJsonListWithRecovery(
+            file,
+            gson,
+            WatchLaterRecord::class.java
+        )
+        itemsQuarantined = result.quarantined && result.quarantinedFile == null
+        if (!result.quarantined) {
             itemsMap.clear()
-            list?.forEach { itemsMap[it.id] = it }
-        } catch (e: Exception) {
-            e.printStackTrace()
+            result.items.forEach { itemsMap[it.id] = it }
         }
     }
 
     @Synchronized
     private fun persistToFile() {
+        if (itemsQuarantined) return
         try {
             val json = gson.toJson(itemsMap.values.toList())
-            file.writeText(json)
-        } catch (e: Exception) {
-            e.printStackTrace()
+            com.frank.cleantvplayer.util.AtomicFileHelper.writeTextAtomic(file, json)
+        } catch (t: Throwable) {
+            t.printStackTrace()
         }
+    }
+
+    @Synchronized
+    internal fun replaceAllRecords(records: List<WatchLaterRecord>) {
+        itemsQuarantined = false
+        itemsMap.clear()
+        records.forEach { rec ->
+            if (rec.id.isNotBlank()) {
+                itemsMap[rec.id] = rec
+            }
+        }
+        persistToFile()
     }
 
     @Synchronized
@@ -89,6 +108,9 @@ class WatchLaterRepository private constructor(context: Context) {
         synchronized(this) {
             itemsMap[record.id] = record
             persistToFile()
+            if (dismissedPortalIds.remove(record.id)) {
+                persistDismissedToFile()
+            }
         }
     }
 
@@ -109,19 +131,62 @@ class WatchLaterRepository private constructor(context: Context) {
         }
     }
 
-    fun toggle(item: MediaItem): Boolean {
-        return if (isWatchLater(item.id)) {
-            remove(item.id)
-            false
-        } else {
-            add(item)
-            true
+    @Synchronized
+    private fun loadDismissedFromFile() {
+        val result = com.frank.cleantvplayer.util.AtomicFileHelper.readJsonListWithRecovery(
+            dismissedFile,
+            gson,
+            String::class.java
+        )
+        dismissedQuarantined = result.quarantined && result.quarantinedFile == null
+        if (!result.quarantined) {
+            dismissedPortalIds.clear()
+            result.items.forEach { dismissedPortalIds.add(it) }
+        }
+    }
+
+    @Synchronized
+    private fun persistDismissedToFile() {
+        if (dismissedQuarantined) return
+        try {
+            com.frank.cleantvplayer.util.AtomicFileHelper.writeTextAtomic(
+                dismissedFile,
+                gson.toJson(dismissedPortalIds.toList())
+            )
+        } catch (t: Throwable) {
+            t.printStackTrace()
+        }
+    }
+
+    @Synchronized
+    fun dismissPortalWatchlistItems(ids: Collection<String>) {
+        if (dismissedPortalIds.addAll(ids)) {
+            persistDismissedToFile()
+        }
+    }
+
+    @Synchronized
+    fun getDismissedPortalWatchlistIds(): Set<String> = dismissedPortalIds.toSet()
+
+    @Synchronized
+    fun getDismissedPortalWatchlistCount(): Int = dismissedPortalIds.size
+
+    @Synchronized
+    fun clearDismissedPortalWatchlist() {
+        if (dismissedPortalIds.isNotEmpty()) {
+            dismissedPortalIds.clear()
+            persistDismissedToFile()
         }
     }
 
     companion object {
         @Volatile
         private var instance: WatchLaterRepository? = null
+
+        fun isWatchListHeader(header: String): Boolean {
+            val h = header.trim().lowercase()
+            return h.contains("watch list") || h.contains("watchlist") || h.contains("watch later")
+        }
 
         fun getInstance(context: Context): WatchLaterRepository {
             return instance ?: synchronized(this) {

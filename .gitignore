@@ -8,3 +8,11 @@ captures/
 .externalNativeBuild/
 .cxx/
 .kotlin/
+*.jks
+*.keystore
+keystore.properties
+*.pem
+*.p12
+*.apk
+*.aab
+app/build_*/

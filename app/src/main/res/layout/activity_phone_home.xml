@@ -33,8 +33,8 @@
 
         <ImageButton
             android:id="@+id/btnSearch"
-            android:layout_width="44dp"
-            android:layout_height="44dp"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
             android:background="?android:attr/selectableItemBackgroundBorderless"
             android:src="@android:drawable/ic_menu_search"
             android:tint="@color/text_white"
@@ -42,8 +42,8 @@
 
         <ImageButton
             android:id="@+id/btnEpg"
-            android:layout_width="44dp"
-            android:layout_height="44dp"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
             android:background="?android:attr/selectableItemBackgroundBorderless"
             android:src="@android:drawable/ic_menu_today"
             android:tint="@color/text_white"
@@ -51,22 +51,22 @@
 
         <ImageButton
             android:id="@+id/btnHamburger"
-            android:layout_width="44dp"
-            android:layout_height="44dp"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
             android:background="?android:attr/selectableItemBackgroundBorderless"
             android:src="@drawable/ic_hamburger"
             android:contentDescription="Menu" />
 
         <androidx.mediarouter.app.MediaRouteButton
             android:id="@+id/mediaRouteButton"
-            android:layout_width="44dp"
-            android:layout_height="44dp"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
             android:mediaRouteTypes="user" />
 
         <ImageButton
             android:id="@+id/btnSettings"
-            android:layout_width="44dp"
-            android:layout_height="44dp"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
             android:background="?android:attr/selectableItemBackgroundBorderless"
             android:src="@android:drawable/ic_menu_manage"
             android:tint="@color/text_white"
@@ -93,13 +93,13 @@
             <Button
                 android:id="@+id/chipAll"
                 android:layout_width="wrap_content"
-                android:layout_height="34dp"
+                android:layout_height="40dp"
                 android:layout_marginEnd="8dp"
                 android:text="⭐ All"
                 android:textSize="12sp"
                 android:textColor="@color/primary_dark"
                 android:backgroundTint="@color/accent_gold"
-                android:minHeight="0dp"
+                android:minHeight="48dp"
                 android:minWidth="0dp"
                 android:paddingStart="14dp"
                 android:paddingEnd="14dp" />
@@ -107,13 +107,13 @@
             <Button
                 android:id="@+id/chipLive"
                 android:layout_width="wrap_content"
-                android:layout_height="34dp"
+                android:layout_height="40dp"
                 android:layout_marginEnd="8dp"
                 android:text="📡 Live TV"
                 android:textSize="12sp"
                 android:textColor="@color/text_white"
                 android:backgroundTint="@color/card_background"
-                android:minHeight="0dp"
+                android:minHeight="48dp"
                 android:minWidth="0dp"
                 android:paddingStart="14dp"
                 android:paddingEnd="14dp" />
@@ -121,13 +121,13 @@
             <Button
                 android:id="@+id/chipMovies"
                 android:layout_width="wrap_content"
-                android:layout_height="34dp"
+                android:layout_height="40dp"
                 android:layout_marginEnd="8dp"
                 android:text="🎬 Movies"
                 android:textSize="12sp"
                 android:textColor="@color/text_white"
                 android:backgroundTint="@color/card_background"
-                android:minHeight="0dp"
+                android:minHeight="48dp"
                 android:minWidth="0dp"
                 android:paddingStart="14dp"
                 android:paddingEnd="14dp" />
@@ -135,13 +135,13 @@
             <Button
                 android:id="@+id/chipSeries"
                 android:layout_width="wrap_content"
-                android:layout_height="34dp"
+                android:layout_height="40dp"
                 android:layout_marginEnd="8dp"
                 android:text="📺 Shows"
                 android:textSize="12sp"
                 android:textColor="@color/text_white"
                 android:backgroundTint="@color/card_background"
-                android:minHeight="0dp"
+                android:minHeight="48dp"
                 android:minWidth="0dp"
                 android:paddingStart="14dp"
                 android:paddingEnd="14dp" />
@@ -149,13 +149,13 @@
             <Button
                 android:id="@+id/chipDvr"
                 android:layout_width="wrap_content"
-                android:layout_height="34dp"
+                android:layout_height="40dp"
                 android:layout_marginEnd="8dp"
                 android:text="📼 Recordings"
                 android:textSize="12sp"
                 android:textColor="@color/text_white"
                 android:backgroundTint="@color/card_background"
-                android:minHeight="0dp"
+                android:minHeight="48dp"
                 android:minWidth="0dp"
                 android:paddingStart="14dp"
                 android:paddingEnd="14dp" />
@@ -163,24 +163,29 @@
             <Button
                 android:id="@+id/chipOptions"
                 android:layout_width="wrap_content"
-                android:layout_height="34dp"
+                android:layout_height="40dp"
                 android:text="⚙️ Options"
                 android:textSize="12sp"
                 android:textColor="@color/text_white"
                 android:backgroundTint="@color/card_background"
-                android:minHeight="0dp"
+                android:minHeight="48dp"
                 android:minWidth="0dp"
                 android:paddingStart="14dp"
                 android:paddingEnd="14dp" />
         </LinearLayout>
     </HorizontalScrollView>
 
-    <!-- Main Scrollable Content Area -->
+    <!-- Main Scrollable Content Area with Pull-to-Refresh -->
+    <androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+        android:id="@+id/swipeRefreshPhoneHome"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1">
+
     <androidx.core.widget.NestedScrollView
         android:id="@+id/phoneScrollView"
         android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"
+        android:layout_height="match_parent"
         android:fillViewport="true">
 
         <LinearLayout
@@ -212,4 +217,5 @@
                 android:indeterminateTint="@color/accent_gold" />
         </LinearLayout>
     </androidx.core.widget.NestedScrollView>
+    </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
 </LinearLayout>

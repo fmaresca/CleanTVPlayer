@@ -27,32 +27,39 @@ class PhoneChannelAdapter(
     override fun onBindViewHolder(holder: ViewHolder, position: Int) {
         val channel = channels[position]
         val favRepo = com.frank.cleantvplayer.data.FavoritesRepository.getInstance(holder.itemView.context)
-        val isFav = favRepo.isFavorite(channel.id)
+        val isFav = favRepo.isFavorite("LIVE", channel.id)
         holder.binding.tvChannelTitle.text = if (isFav) "★ ${channel.name}" else channel.name
 
-        val currentProgram = channel.programs.firstOrNull()
-        if (currentProgram != null) {
-            holder.binding.tvProgramName.text = currentProgram.title
-        } else {
-            holder.binding.tvProgramName.text = "Now Airing"
+        val info = com.frank.cleantvplayer.data.StationInfoResolver.resolve(channel)
+        val nowProg = info.nowProgram
+        val nextProg = info.nextProgram
+        val descHint = info.description.trim().take(80).takeIf { it.isNotBlank() }?.let { " — $it" }.orEmpty()
+        when {
+            nowProg != null -> {
+                holder.binding.tvProgramName.text = "${nowProg.title}$descHint"
+                holder.binding.tvProgramName.setTextColor(
+                    androidx.core.content.ContextCompat.getColor(holder.itemView.context, R.color.text_white)
+                )
+            }
+            nextProg != null -> {
+                holder.binding.tvProgramName.text = "Next: ${nextProg.title}$descHint"
+                holder.binding.tvProgramName.setTextColor(
+                    androidx.core.content.ContextCompat.getColor(holder.itemView.context, R.color.accent_gold)
+                )
+            }
+            else -> {
+                holder.binding.tvProgramName.text = "Guide unavailable"
+                holder.binding.tvProgramName.setTextColor(
+                    androidx.core.content.ContextCompat.getColor(holder.itemView.context, R.color.text_muted)
+                )
+            }
         }
 
-        val logoUrl = channel.logoUrl
-        if (!logoUrl.isNullOrBlank()) {
-            val userAgent = ProviderConfig.load(holder.itemView.context).userAgent
-            val model: Any = if (logoUrl.startsWith("http://", ignoreCase = true) || logoUrl.startsWith("https://", ignoreCase = true)) {
-                GlideUrl(logoUrl, LazyHeaders.Builder().addHeader("User-Agent", userAgent).build())
-            } else {
-                logoUrl
-            }
-            Glide.with(holder.itemView.context)
-                .load(model)
-                .placeholder(R.color.card_background)
-                .error(R.color.card_background)
-                .into(holder.binding.ivChannelLogo)
-        } else {
-            holder.binding.ivChannelLogo.setImageResource(R.color.card_background)
-        }
+        com.frank.cleantvplayer.util.ChannelLogoHelper.loadChannelLogo(
+            holder.binding.ivChannelLogo,
+            channel.logoUrl,
+            channel.name
+        )
 
         holder.itemView.setOnClickListener {
             onChannelClick(channel)
@@ -63,7 +70,7 @@ class PhoneChannelAdapter(
                 return@setOnLongClickListener onItemLongClick.invoke(channel)
             }
             val ctx = holder.itemView.context
-            val isFav = favRepo.isFavorite(channel.id)
+            val isFav = favRepo.isFavorite("LIVE", channel.id)
             val options = arrayOf(
                 "Play ${channel.name}",
                 "Watch with another channel (Split Screen)",
@@ -104,8 +111,23 @@ class PhoneChannelAdapter(
     override fun getItemCount(): Int = channels.size
 
     fun updateChannels(newChannels: List<Channel>) {
+        val oldList = channels.toList()
+        val diff = androidx.recyclerview.widget.DiffUtil.calculateDiff(object : androidx.recyclerview.widget.DiffUtil.Callback() {
+            override fun getOldListSize(): Int = oldList.size
+            override fun getNewListSize(): Int = newChannels.size
+            override fun areItemsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean =
+                oldList[oldItemPosition].id == newChannels[newItemPosition].id
+            override fun areContentsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean =
+                oldList[oldItemPosition] == newChannels[newItemPosition]
+            override fun getChangePayload(oldItemPosition: Int, newItemPosition: Int): Any? =
+                if (oldList[oldItemPosition].id == newChannels[newItemPosition].id) PAYLOAD_REFRESH else null
+        })
         channels.clear()
         channels.addAll(newChannels)
-        notifyDataSetChanged()
+        diff.dispatchUpdatesTo(this)
+    }
+
+    companion object {
+        private val PAYLOAD_REFRESH = Any()
     }
 }

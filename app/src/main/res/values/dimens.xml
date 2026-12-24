@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Compact Phone typography defaults -->
+    <dimen name="daotv_text_badge">11sp</dimen>
+    <dimen name="daotv_text_caption">12sp</dimen>
+    <dimen name="daotv_text_body">14sp</dimen>
+    <dimen name="daotv_text_row_title">15sp</dimen>
+    <dimen name="daotv_text_button">14sp</dimen>
+    <dimen name="daotv_text_section_header">17sp</dimen>
+    <dimen name="daotv_text_screen_title">20sp</dimen>
+</resources>

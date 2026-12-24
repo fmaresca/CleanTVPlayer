@@ -5,6 +5,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -26,18 +27,53 @@ class DvrFallbackWorker(
         private const val ALERTS_CHANNEL_ID = "dvr_alerts_channel"
         private const val FOREGROUND_NOTIFICATION_ID = 2004
         private const val EXACT_ALARM_WARNING_NOTIFICATION_ID = 2003
+
+        fun computeForegroundServiceType(sdkInt: Int): Int {
+            return if (sdkInt >= Build.VERSION_CODES.Q) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            } else {
+                0
+            }
+        }
+
+        fun resolveExactAlarmSettingsIntent(context: Context): Intent {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val exactIntent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                    data = Uri.parse("package:${context.packageName}")
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                if (exactIntent.resolveActivity(context.packageManager) != null) {
+                    return exactIntent
+                }
+                val detailsIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = Uri.parse("package:${context.packageName}")
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                if (detailsIntent.resolveActivity(context.packageManager) != null) {
+                    return detailsIntent
+                }
+            }
+            return Intent(context, DvrSchedulerActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
     }
 
     override suspend fun getForegroundInfo(): ForegroundInfo {
         ensureProgressChannel()
         val title = inputData.getString(DvrRecorderService.EXTRA_TITLE) ?: "Scheduled Recording"
-        val notification = NotificationCompat.Builder(applicationContext, PROGRESS_CHANNEL_ID)
+        val notif = NotificationCompat.Builder(applicationContext, PROGRESS_CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle("DaoTV DVR")
             .setContentText("Starting scheduled recording: $title")
             .setOngoing(true)
             .build()
-        return ForegroundInfo(FOREGROUND_NOTIFICATION_ID, notification)
+        val fgsType = computeForegroundServiceType(Build.VERSION.SDK_INT)
+        return if (fgsType != 0) {
+            ForegroundInfo(FOREGROUND_NOTIFICATION_ID, notif, fgsType)
+        } else {
+            ForegroundInfo(FOREGROUND_NOTIFICATION_ID, notif)
+        }
     }
 
     override suspend fun doWork(): Result {
@@ -55,7 +91,7 @@ class DvrFallbackWorker(
             putExtra(DvrRecorderService.EXTRA_SERIES_RULE_ID, inputData.getString(DvrRecorderService.EXTRA_SERIES_RULE_ID))
             putExtra(DvrRecorderService.EXTRA_KEEP_POLICY, inputData.getString(DvrRecorderService.EXTRA_KEEP_POLICY))
             putExtra(DvrRecorderService.EXTRA_KEEP_COUNT, inputData.getInt(DvrRecorderService.EXTRA_KEEP_COUNT, 5))
-            putExtra(DvrRecorderService.EXTRA_TOKEN, inputData.getString(DvrRecorderService.EXTRA_TOKEN))
+            putExtra(DvrRecorderService.EXTRA_TOKEN, com.frank.cleantvplayer.data.AuthRepository(applicationContext).token)
         }
         return try {
             ContextCompat.startForegroundService(applicationContext, serviceIntent)
@@ -97,16 +133,7 @@ class DvrFallbackWorker(
         ensureAlertsChannel()
         val manager = applicationContext.getSystemService(NotificationManager::class.java)
 
-        val tapIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
-                data = Uri.parse("package:${applicationContext.packageName}")
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-        } else {
-            Intent(applicationContext, DvrSchedulerActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-        }
+        val tapIntent = resolveExactAlarmSettingsIntent(applicationContext)
         val tapPi = PendingIntent.getActivity(
             applicationContext,
             EXACT_ALARM_WARNING_NOTIFICATION_ID,

@@ -20,6 +20,8 @@ import com.frank.cleantvplayer.util.DeviceModeManager
 import com.frank.cleantvplayer.util.FallbackPreferences
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.net.HttpURLConnection
 import java.net.URL
 
 object HomeScreenChannelPublisher {
@@ -53,13 +55,14 @@ object HomeScreenChannelPublisher {
             val sortedChannels = when (channelPrefs.getSortMode()) {
                 ChannelSortMode.A_TO_Z -> visibleChannels.sortedBy { it.name.lowercase() }
                 ChannelSortMode.FAVORITES_FIRST -> visibleChannels.sortedWith(
-                    compareByDescending<com.frank.cleantvplayer.data.Channel> { favRepo.isFavorite(it.streamId.toString()) }
+                    compareByDescending<com.frank.cleantvplayer.data.Channel> { favRepo.isFavorite("LIVE", it.streamId.toString()) }
                         .thenBy { it.name.lowercase() }
                 )
                 ChannelSortMode.CATEGORY -> visibleChannels.sortedWith(
                     compareBy<com.frank.cleantvplayer.data.Channel> { it.streamType ?: "General" }
                         .thenBy { it.name.lowercase() }
                 )
+                ChannelSortMode.HEALTHY_FIRST -> com.frank.cleantvplayer.data.StreamHealthAndAlternateHelper.sortChannelsHealthyFirst(visibleChannels)
                 ChannelSortMode.DEFAULT -> visibleChannels
             }
 
@@ -108,7 +111,7 @@ object HomeScreenChannelPublisher {
             // Insert or update each channel
             for ((index, ch) in sortedChannels.withIndex()) {
                 val displayNumber = (index + 1).toString()
-                val deepLinkUri = buildPlaybackUri(ch)
+                val deepLinkUri = buildPlaybackUri(context, ch)
 
                 val channelBuilder = Channel.Builder()
                     .setType(TvContractCompat.Channels.TYPE_PREVIEW)
@@ -168,30 +171,86 @@ object HomeScreenChannelPublisher {
         }
     }
 
-    private fun buildPlaybackUri(channel: com.frank.cleantvplayer.data.Channel): Uri {
-        return Uri.parse("daotv://playback").buildUpon()
+    private fun buildPlaybackUri(context: Context, channel: com.frank.cleantvplayer.data.Channel): Uri {
+        val rawUrl = channel.streamUrl?.trim()
+        val safeStreamUrl = rawUrl?.takeIf {
+            it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
+        }
+        val builder = Uri.parse("daotv://playback").buildUpon()
             .appendQueryParameter("streamId", channel.streamId.toString())
             .appendQueryParameter("title", channel.name)
             .appendQueryParameter("isLive", "true")
             .appendQueryParameter("mediaType", "LIVE")
-            .appendQueryParameter("streamUrl", channel.streamUrl ?: "")
-            .build()
+            .appendQueryParameter("streamUrl", rawUrl ?: "")
+        com.frank.cleantvplayer.util.DeepLinkSecurityHelper.signPlaybackUriBuilder(
+            context = context,
+            builder = builder,
+            streamUrl = safeStreamUrl,
+            mediaType = "LIVE",
+            title = channel.name,
+            streamId = channel.streamId,
+            isLive = true
+        )
+        return builder.build()
     }
 
+    private const val MAX_LOGO_BYTES = 2 * 1024 * 1024 // 2 MB
+    private const val MAX_LOGO_DIM_PX = 512
+
     private fun tryDownloadAndSetLogo(context: Context, channelId: Long, logoUrl: String) {
+        var connection: HttpURLConnection? = null
+        var bitmap: android.graphics.Bitmap? = null
         try {
             val url = URL(logoUrl)
-            val connection = url.openConnection()
+            connection = url.openConnection() as? HttpURLConnection ?: return
             connection.connectTimeout = 3000
             connection.readTimeout = 3000
-            connection.getInputStream().use { inputStream ->
-                val bitmap = BitmapFactory.decodeStream(inputStream)
-                if (bitmap != null) {
-                    ChannelLogoUtils.storeChannelLogo(context, channelId, bitmap)
+            connection.instanceFollowRedirects = true
+            val contentLength = connection.contentLengthLong
+            if (contentLength > MAX_LOGO_BYTES) return
+
+            val bytes = connection.inputStream.use { input ->
+                val baos = ByteArrayOutputStream()
+                val buf = ByteArray(8192)
+                var total = 0
+                while (true) {
+                    val read = input.read(buf)
+                    if (read <= 0) break
+                    total += read
+                    if (total > MAX_LOGO_BYTES) {
+                        return
+                    }
+                    baos.write(buf, 0, read)
                 }
+                baos.toByteArray()
+            }
+            if (bytes.isEmpty()) return
+
+            val boundsOpts = BitmapFactory.Options().apply {
+                inJustDecodeBounds = true
+            }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, boundsOpts)
+            if (boundsOpts.outWidth <= 0 || boundsOpts.outHeight <= 0) return
+
+            var sampleSize = 1
+            while ((boundsOpts.outWidth / sampleSize) > MAX_LOGO_DIM_PX ||
+                (boundsOpts.outHeight / sampleSize) > MAX_LOGO_DIM_PX
+            ) {
+                sampleSize *= 2
+            }
+
+            val decodeOpts = BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+            }
+            bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
+            if (bitmap != null) {
+                ChannelLogoUtils.storeChannelLogo(context, channelId, bitmap)
             }
         } catch (_: Exception) {
             // Logo download failures are non-blocking
+        } finally {
+            bitmap?.let { if (!it.isRecycled) it.recycle() }
+            runCatching { connection?.disconnect() }
         }
     }
 }

@@ -15,7 +15,8 @@ object DvrServiceState {
         val bytesWritten: Long,
         val isDownload: Boolean,
         val statusText: String,
-        val streamId: Int = -1
+        val streamId: Int = -1,
+        val filePath: String? = null
     )
 
     private val activeMap = ConcurrentHashMap<String, ActiveRecordingInfo>()
@@ -33,6 +34,12 @@ object DvrServiceState {
             bytesWritten = bytesWritten,
             statusText = statusText ?: current.statusText
         )
+        publish()
+    }
+
+    fun setFilePath(recordingKey: String, filePath: String) {
+        val current = activeMap[recordingKey] ?: return
+        activeMap[recordingKey] = current.copy(filePath = filePath)
         publish()
     }
 

@@ -130,6 +130,17 @@
                 android:focusable="true"
                 android:text="🇹🇭 Thailand (iptv-org)"
                 android:textColor="@color/text_white" />
+
+            <!-- All Open Playlist Presets Button -->
+            <Button
+                android:id="@+id/btnImportPresets"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:backgroundTint="@color/primary_dark"
+                android:focusable="true"
+                android:text="🌐 Open Playlist Presets (Thai / US / News / Free-TV)"
+                android:textColor="@color/accent_gold" />
         </LinearLayout>
 
         <!-- Import from URL Card -->

@@ -51,12 +51,22 @@ object HomeScreenProgramSync {
 
                 val title = schedule.name.ifBlank { "$channelName Live" }
                 val desc = schedule.description ?: "Broadcast on $channelName"
-                val deepLinkUri = Uri.parse("daotv://playback").buildUpon()
+                val deepLinkBuilder = Uri.parse("daotv://playback").buildUpon()
                     .appendQueryParameter("streamId", streamId.toString())
                     .appendQueryParameter("title", channelName)
                     .appendQueryParameter("isLive", "true")
+                    .appendQueryParameter("mediaType", "LIVE")
                     .appendQueryParameter("programTitle", title)
-                    .build()
+                com.frank.cleantvplayer.util.DeepLinkSecurityHelper.signPlaybackUriBuilder(
+                    context = context,
+                    builder = deepLinkBuilder,
+                    streamUrl = null,
+                    mediaType = "LIVE",
+                    title = channelName,
+                    streamId = streamId,
+                    isLive = true
+                )
+                val deepLinkUri = deepLinkBuilder.build()
 
                 val programBuilder = PreviewProgram.Builder()
                     .setChannelId(channelRowId)

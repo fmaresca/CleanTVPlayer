@@ -1,8 +1,16 @@
 <resources>
+    <style name="Theme.DaoTV.Dialog" parent="android:Theme.DeviceDefault.Dialog.Alert">
+        <item name="android:listSelector">@drawable/gold_list_selector</item>
+        <item name="android:colorAccent">@color/accent_gold</item>
+        <item name="android:textColorPrimary">@color/text_white</item>
+    </style>
+
     <style name="Theme.CleanTVPlayer" parent="Theme.Leanback">
         <item name="android:windowBackground">@color/background_dark</item>
         <item name="defaultBrandColor">@color/accent_gold</item>
         <item name="defaultSearchColor">@color/accent_blue</item>
+        <item name="android:alertDialogTheme">@style/Theme.DaoTV.Dialog</item>
+        <item name="android:listSelector">@drawable/gold_list_selector</item>
     </style>
 
     <style name="Theme.CleanTVPlayer.NoTitle" parent="Theme.CleanTVPlayer">
@@ -15,5 +23,7 @@
         <item name="android:colorPrimary">@color/primary_dark</item>
         <item name="android:colorAccent">@color/accent_gold</item>
         <item name="android:textColorPrimary">@color/text_white</item>
+        <item name="android:alertDialogTheme">@style/Theme.DaoTV.Dialog</item>
+        <item name="android:listSelector">@drawable/gold_list_selector</item>
     </style>
 </resources>

@@ -38,6 +38,9 @@ class VideoDetailsFragment : DetailsSupportFragment() {
     private lateinit var detailsOverview: DetailsOverviewRow
     private lateinit var actionsAdapter: ArrayObjectAdapter
     private var playableTrailerUrl: String? = null
+    private var lastDetailsRowPos: Int = 0
+    private var lastDetailsCardPos: Int = 0
+    private var pendingRestoreDetailsFocus: Boolean = false
 
     companion object {
         private const val ACTION_PLAY = 1L
@@ -66,9 +69,58 @@ class VideoDetailsFragment : DetailsSupportFragment() {
         setupAdapter()
     }
 
+    override fun onPause() {
+        pendingRestoreDetailsFocus = false
+        val vGrid = rowsSupportFragment?.verticalGridView
+        if (vGrid != null && vGrid.hasFocus()) {
+            val rowPos = vGrid.selectedPosition
+            if (rowPos >= 0) {
+                lastDetailsRowPos = rowPos
+                val rowVh = vGrid.findViewHolderForAdapterPosition(rowPos)
+                val hGrid = findHorizontalGrid(rowVh?.itemView)
+                lastDetailsCardPos = (hGrid?.selectedPosition ?: 0).coerceAtLeast(0)
+                pendingRestoreDetailsFocus = true
+            }
+        }
+        super.onPause()
+    }
+
     override fun onResume() {
         super.onResume()
         updateActions()
+        if (pendingRestoreDetailsFocus && ::rowsAdapter.isInitialized && rowsAdapter.size() > 0) {
+            pendingRestoreDetailsFocus = false
+            val targetRow = lastDetailsRowPos.coerceIn(0, rowsAdapter.size() - 1)
+            val vGrid = rowsSupportFragment?.verticalGridView ?: return
+            val targetCard = lastDetailsCardPos
+            vGrid.post {
+                if (!isAdded || isDetached) return@post
+                vGrid.selectedPosition = targetRow
+                val rowVh = vGrid.findViewHolderForAdapterPosition(targetRow)
+                val hGrid = findHorizontalGrid(rowVh?.itemView)
+                if (hGrid != null) {
+                    val count = hGrid.adapter?.itemCount ?: 0
+                    if (count > 0) {
+                        val clamped = targetCard.coerceIn(0, count - 1)
+                        hGrid.selectedPosition = clamped
+                        hGrid.findViewHolderForAdapterPosition(clamped)?.itemView?.requestFocus()
+                            ?: hGrid.requestFocus()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun findHorizontalGrid(root: android.view.View?): androidx.leanback.widget.HorizontalGridView? {
+        if (root == null) return null
+        if (root is androidx.leanback.widget.HorizontalGridView) return root
+        if (root is android.view.ViewGroup) {
+            for (i in 0 until root.childCount) {
+                val found = findHorizontalGrid(root.getChildAt(i))
+                if (found != null) return found
+            }
+        }
+        return null
     }
 
     private fun getItemId(): String {
@@ -82,10 +134,24 @@ class VideoDetailsFragment : DetailsSupportFragment() {
 
         val repo = PlaybackPositionRepository.getInstance(requireContext())
         val itemId = getItemId()
-        val pos = repo.getPosition(itemId)
+        val currentItem = mediaItem!!
+        val isSeries = currentItem.type.equals("SERIES", ignoreCase = true)
+        val sId = currentItem.streamId ?: -1
+        val pos = if (isSeries && sId > 0) {
+            repo.getLatestSeriesPosition(sId)?.let { repo.healPoisonedEntryIfNeeded(it) }
+        } else {
+            repo.getPosition(itemId)
+        }
         val hasResume = pos != null && pos.positionMs > 0 && !pos.isWatched
 
-        if (hasResume) {
+        if (isSeries) {
+            val label = com.frank.cleantvplayer.playback.SeriesPlaybackSequencer.formatPlayButtonLabel(pos)
+                .removePrefix("▶ ")
+            actionsAdapter.add(Action(ACTION_PLAY, label))
+            if (hasResume || pos?.isUpNext == true) {
+                actionsAdapter.add(Action(ACTION_RESTART, "Restart from beginning"))
+            }
+        } else if (hasResume) {
             val sec = (pos!!.positionMs / 1000) % 60
             val min = (pos.positionMs / (1000 * 60)) % 60
             val hr = pos.positionMs / (1000 * 60 * 60)
@@ -101,13 +167,8 @@ class VideoDetailsFragment : DetailsSupportFragment() {
         }
 
         val favRepo = com.frank.cleantvplayer.data.FavoritesRepository.getInstance(requireContext())
-        val isFav = favRepo.isFavorite(itemId)
+        val isFav = favRepo.isFavorite(mediaItem?.type ?: "MOVIE", itemId)
         actionsAdapter.add(Action(ACTION_FAVORITE, if (isFav) "★ Remove Favorite" else "☆ Add to Favorites"))
-        if (!mediaItem?.type.equals("LIVE", ignoreCase = true)) {
-            val wlRepo = com.frank.cleantvplayer.data.WatchLaterRepository.getInstance(requireContext())
-            val isWl = wlRepo.isWatchLater(itemId)
-            actionsAdapter.add(Action(ACTION_WATCH_LATER, if (isWl) "✓ In Watch Later" else "+ Watch Later"))
-        }
         if (mediaItem?.isSeries == true) {
             val seriesKey = mediaItem?.streamId?.takeIf { it > 0 }?.toString() ?: itemId
             val autoplayOn = com.frank.cleantvplayer.util.AutoplayPreferences.isAutoplayEnabled(requireContext(), seriesKey)
@@ -147,6 +208,58 @@ class VideoDetailsFragment : DetailsSupportFragment() {
         actionsAdapter = ArrayObjectAdapter()
         updateActions()
 
+        if (item.description.isNullOrBlank()) {
+            val ctx = requireContext().applicationContext
+            lifecycleScope.launch(Dispatchers.IO) {
+                val tvMaze = com.frank.cleantvplayer.data.TvMazeEnricher.fetchGapFill(
+                    ctx,
+                    item.title,
+                    item.description,
+                    item.posterUrl
+                )
+                val lang = if (com.frank.cleantvplayer.util.FallbackPreferences.isThaiSubtitlesEnabled(ctx)) "th-TH" else "en-US"
+                val tmdb = if (tvMaze?.summary.isNullOrBlank()) {
+                    com.frank.cleantvplayer.data.TmdbByokEnricher.fetchGapFill(
+                        ctx,
+                        item.title,
+                        language = lang,
+                        providerOverview = item.description,
+                        providerPosterUrl = item.posterUrl
+                    )
+                } else null
+                val summary = tvMaze?.summary ?: tmdb?.overview
+                val fallbackPoster = if (item.posterUrl.isNullOrBlank() && item.backdropUrl.isNullOrBlank()) {
+                    tmdb?.posterUrl ?: tvMaze?.imageUrl
+                } else null
+                if (!summary.isNullOrBlank() || !fallbackPoster.isNullOrBlank()) {
+                    withContext(Dispatchers.Main) {
+                        if (isAdded && !isDetached) {
+                            if (!summary.isNullOrBlank() && item.description.isNullOrBlank()) {
+                                detailsOverview.item = item.copy(description = summary)
+                                rowsAdapter.notifyArrayItemRangeChanged(0, 1)
+                            }
+                            if (!fallbackPoster.isNullOrBlank()) {
+                                Glide.with(this@VideoDetailsFragment)
+                                    .asBitmap()
+                                    .load(fallbackPoster)
+                                    .override(548, 822)
+                                    .centerCrop()
+                                    .into(object : CustomTarget<Bitmap>() {
+                                        override fun onResourceReady(resource: Bitmap, transition: Transition<in Bitmap>?) {
+                                            if (isAdded && !isDetached) {
+                                                detailsOverview.setImageBitmap(requireContext(), resource)
+                                                rowsAdapter.notifyArrayItemRangeChanged(0, 1)
+                                            }
+                                        }
+                                        override fun onLoadCleared(placeholder: android.graphics.drawable.Drawable?) {}
+                                    })
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         val posterUrl = item.posterUrl ?: item.backdropUrl
         if (!posterUrl.isNullOrBlank()) {
             val userAgent = ProviderConfig.load(requireContext()).userAgent
@@ -158,6 +271,7 @@ class VideoDetailsFragment : DetailsSupportFragment() {
             Glide.with(this)
                 .asBitmap()
                 .load(model)
+                .override(548, 822)
                 .centerCrop()
                 .into(object : CustomTarget<Bitmap>() {
                     override fun onResourceReady(resource: Bitmap, transition: Transition<in Bitmap>?) {
@@ -175,41 +289,76 @@ class VideoDetailsFragment : DetailsSupportFragment() {
             when (action.id) {
                 ACTION_PLAY -> {
                     val isSeries = item.type.equals("SERIES", ignoreCase = true)
+                    val sId = item.streamId ?: -1
+                    val latestSeriesPos = if (isSeries && sId > 0) {
+                        repo.getLatestSeriesPosition(sId)?.let { repo.healPoisonedEntryIfNeeded(it) }
+                    } else null
+                    val targetSeason = if (isSeries) {
+                        latestSeriesPos?.season ?: item.seasonNumber
+                    } else item.seasonNumber
+                    val targetEpisode = if (isSeries) {
+                        latestSeriesPos?.episode ?: item.episodeNumber
+                    } else item.episodeNumber
+                    val targetMediaId = if (isSeries && sId > 0 && targetSeason != null && targetEpisode != null &&
+                        targetSeason > 0 && targetEpisode > 0 &&
+                        !com.frank.cleantvplayer.playback.SeriesPlaybackSequencer.isSuspectDefaultS1E1(
+                            item.title, targetSeason, targetEpisode
+                        )
+                    ) {
+                        com.frank.cleantvplayer.playback.SeriesPlaybackSequencer.canonicalEpisodeMediaId(
+                            sId, targetSeason, targetEpisode
+                        )
+                    } else itemId
                     val intent = Intent(requireContext(), PlaybackActivity::class.java).apply {
                         if (!isSeries) {
                             putExtra(PlaybackActivity.EXTRA_STREAM_URL, item.streamUrl)
                         }
                         putExtra(PlaybackActivity.EXTRA_TITLE, item.title)
-                        putExtra(PlaybackActivity.EXTRA_STREAM_ID, item.streamId ?: -1)
-                        putExtra(PlaybackActivity.EXTRA_MEDIA_ID, itemId)
+                        putExtra(PlaybackActivity.EXTRA_STREAM_ID, sId)
+                        putExtra(PlaybackActivity.EXTRA_MEDIA_ID, targetMediaId)
                         putExtra(PlaybackActivity.EXTRA_IS_LIVE, item.type == "LIVE")
                         putExtra(PlaybackActivity.EXTRA_MEDIA_TYPE, item.type)
                         putExtra(PlaybackActivity.EXTRA_POSTER_URL, item.posterUrl ?: item.backdropUrl)
-                        if (isSeries && item.seasonNumber != null && item.episodeNumber != null) {
-                            putExtra(PlaybackActivity.EXTRA_SEASON, item.seasonNumber)
-                            putExtra(PlaybackActivity.EXTRA_EPISODE, item.episodeNumber)
-                        }
+                        putExtra(PlaybackActivity.EXTRA_TMDB_ID, item.tmdbId)
+                        putExtra(PlaybackActivity.EXTRA_IMDB_ID, item.imdbId)
+                        com.frank.cleantvplayer.playback.SeriesPlaybackSequencer.putEpisodeExtras(
+                            this, item.type, item.title, targetSeason, targetEpisode
+                        )
                     }
                     startActivity(intent)
                 }
                 ACTION_RESTART -> {
-                    repo.clearPosition(itemId)
                     val isSeries = item.type.equals("SERIES", ignoreCase = true)
+                    val sId = item.streamId ?: -1
+                    val targetSeason = if (isSeries) item.seasonNumber else null
+                    val targetEpisode = if (isSeries) item.episodeNumber else null
+                    val targetMediaId = if (isSeries && sId > 0 && targetSeason != null && targetEpisode != null &&
+                        targetSeason > 0 && targetEpisode > 0 &&
+                        !com.frank.cleantvplayer.playback.SeriesPlaybackSequencer.isSuspectDefaultS1E1(
+                            item.title, targetSeason, targetEpisode
+                        )
+                    ) {
+                        com.frank.cleantvplayer.playback.SeriesPlaybackSequencer.canonicalEpisodeMediaId(
+                            sId, targetSeason, targetEpisode
+                        )
+                    } else itemId
+                    repo.clearPosition(targetMediaId)
                     val intent = Intent(requireContext(), PlaybackActivity::class.java).apply {
                         if (!isSeries) {
                             putExtra(PlaybackActivity.EXTRA_STREAM_URL, item.streamUrl)
                         }
                         putExtra(PlaybackActivity.EXTRA_TITLE, item.title)
-                        putExtra(PlaybackActivity.EXTRA_STREAM_ID, item.streamId ?: -1)
-                        putExtra(PlaybackActivity.EXTRA_MEDIA_ID, itemId)
+                        putExtra(PlaybackActivity.EXTRA_STREAM_ID, sId)
+                        putExtra(PlaybackActivity.EXTRA_MEDIA_ID, targetMediaId)
                         putExtra(PlaybackActivity.EXTRA_IS_LIVE, item.type == "LIVE")
                         putExtra(PlaybackActivity.EXTRA_MEDIA_TYPE, item.type)
                         putExtra(PlaybackActivity.EXTRA_POSTER_URL, item.posterUrl ?: item.backdropUrl)
                         putExtra(PlaybackActivity.EXTRA_RESTART, true)
-                        if (isSeries && item.seasonNumber != null && item.episodeNumber != null) {
-                            putExtra(PlaybackActivity.EXTRA_SEASON, item.seasonNumber)
-                            putExtra(PlaybackActivity.EXTRA_EPISODE, item.episodeNumber)
-                        }
+                        putExtra(PlaybackActivity.EXTRA_TMDB_ID, item.tmdbId)
+                        putExtra(PlaybackActivity.EXTRA_IMDB_ID, item.imdbId)
+                        com.frank.cleantvplayer.playback.SeriesPlaybackSequencer.putEpisodeExtras(
+                            this, item.type, item.title, targetSeason, targetEpisode
+                        )
                     }
                     startActivity(intent)
                 }
@@ -261,16 +410,6 @@ class VideoDetailsFragment : DetailsSupportFragment() {
                         fallbackUrl = item.streamUrl
                     )
                 }
-                ACTION_WATCH_LATER -> {
-                    val wlRepo = com.frank.cleantvplayer.data.WatchLaterRepository.getInstance(requireContext())
-                    val nowAdded = wlRepo.toggle(item)
-                    android.widget.Toast.makeText(
-                        requireContext(),
-                        if (nowAdded) "Added to Watch Later" else "Removed from Watch Later",
-                        android.widget.Toast.LENGTH_SHORT
-                    ).show()
-                    updateActions()
-                }
                 ACTION_AUTOPLAY -> {
                     val seriesKey = item.streamId?.takeIf { it > 0 }?.toString()
                         ?: itemId.takeIf { it.isNotBlank() }
@@ -306,16 +445,30 @@ class VideoDetailsFragment : DetailsSupportFragment() {
                     .setTitle(clickedItem.displayTitle)
                     .setItems(options) { _, which ->
                         if (which == 0) {
-                            val epMediaId = if (clickedItem.episodeId > 0) clickedItem.episodeId.toString() else "${item.id}_s${clickedItem.season}e${clickedItem.episodeNumber}"
+                            val sId = item.streamId ?: -1
+                            val epMediaId = if (sId > 0) {
+                                com.frank.cleantvplayer.playback.SeriesPlaybackSequencer.canonicalEpisodeMediaId(
+                                    sId, clickedItem.season, clickedItem.episodeNumber
+                                )
+                            } else {
+                                com.frank.cleantvplayer.playback.SeriesPlaybackSequencer.canonicalEpisodeMediaId(
+                                    item.id, clickedItem.season, clickedItem.episodeNumber
+                                )
+                            }
                             val intent = Intent(requireContext(), PlaybackActivity::class.java).apply {
-                                putExtra(PlaybackActivity.EXTRA_STREAM_ID, item.streamId ?: -1)
-                                putExtra(PlaybackActivity.EXTRA_SEASON, clickedItem.season)
-                                putExtra(PlaybackActivity.EXTRA_EPISODE, clickedItem.episodeNumber)
+                                putExtra(PlaybackActivity.EXTRA_STREAM_ID, sId)
                                 putExtra(PlaybackActivity.EXTRA_MEDIA_ID, epMediaId)
-                                putExtra(PlaybackActivity.EXTRA_TITLE, "${item.title} - S${clickedItem.season}E${clickedItem.episodeNumber}: ${clickedItem.name}")
+                                val epTitle = "${item.title} - S${clickedItem.season}E${clickedItem.episodeNumber}: ${clickedItem.name}"
+                                putExtra(PlaybackActivity.EXTRA_TITLE, epTitle)
+                                putExtra(PlaybackActivity.EXTRA_BASE_TITLE, item.title)
                                 putExtra(PlaybackActivity.EXTRA_IS_LIVE, false)
                                 putExtra(PlaybackActivity.EXTRA_MEDIA_TYPE, "SERIES")
                                 putExtra(PlaybackActivity.EXTRA_POSTER_URL, clickedItem.cover ?: clickedItem.backdrop ?: item.posterUrl)
+                                putExtra(PlaybackActivity.EXTRA_TMDB_ID, item.tmdbId)
+                                putExtra(PlaybackActivity.EXTRA_IMDB_ID, item.imdbId)
+                                com.frank.cleantvplayer.playback.SeriesPlaybackSequencer.putEpisodeExtras(
+                                    this, "SERIES", epTitle, clickedItem.season, clickedItem.episodeNumber
+                                )
                                 if (!clickedItem.hd.isNullOrBlank()) {
                                     putExtra(PlaybackActivity.EXTRA_STREAM_URL, clickedItem.hd)
                                 } else if (!clickedItem.sd.isNullOrBlank()) {
@@ -366,7 +519,9 @@ class VideoDetailsFragment : DetailsSupportFragment() {
                             val updated = current.copy(
                                 year = detail.releaseYear?.takeIf { it.isNotBlank() } ?: current.year,
                                 imdb = detail.bestRating() ?: current.imdb,
-                                description = detail.description?.takeIf { it.isNotBlank() } ?: current.description
+                                description = detail.description?.takeIf { it.isNotBlank() } ?: current.description,
+                                tmdbId = detail.tmdbId?.takeIf { it.isNotBlank() } ?: current.tmdbId,
+                                imdbId = detail.imdbId?.takeIf { it.isNotBlank() } ?: current.imdbId
                             )
                             mediaItem = updated
                             detailsOverview.item = updated
@@ -388,24 +543,61 @@ class VideoDetailsFragment : DetailsSupportFragment() {
 
                 withContext(Dispatchers.Main) {
                     if (isDetached || !isAdded) return@withContext
+                    if (listSeason != null && ::detailsOverview.isInitialized) {
+                        val current = mediaItem ?: seriesItem
+                        val resolvedOverview = listSeason.resolveOverview(current.description)
+                        val updated = current.copy(
+                            description = resolvedOverview,
+                            tmdbId = listSeason.tmdbId?.takeIf { it.isNotBlank() } ?: current.tmdbId,
+                            imdbId = listSeason.imdbId?.takeIf { it.isNotBlank() } ?: current.imdbId
+                        )
+                        mediaItem = updated
+                        detailsOverview.item = updated
+                        rowsAdapter.notifyArrayItemRangeChanged(0, 1)
+                    } else if (::detailsOverview.isInitialized) {
+                        val current = mediaItem ?: seriesItem
+                        val resolvedOverview = com.frank.cleantvplayer.data.ListSeason().resolveOverview(current.description)
+                        val updated = current.copy(description = resolvedOverview)
+                        mediaItem = updated
+                        detailsOverview.item = updated
+                        rowsAdapter.notifyArrayItemRangeChanged(0, 1)
+                    }
                     val tUrl = listSeason?.trailer.toPlayableTrailerUrl()
                     if (tUrl != null) {
                         playableTrailerUrl = tUrl
                         updateActions()
                     }
                     val seasons = listSeason?.seasons ?: emptyList()
-                    val cardPresenter = CardPresenter()
+                    val cardPresenter = CardPresenter(
+                        onFavoriteToggle = { clicked, triggerView ->
+                            if (clicked is EpisodeDetail) {
+                                com.frank.cleantvplayer.util.FavoriteToggleHelper.toggleMedia(
+                                    context = requireContext(),
+                                    item = seriesItem,
+                                    labelOverride = "${seriesItem.title} (Series)",
+                                    triggerView = triggerView
+                                ) {
+                                    updateActions()
+                                }
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                    )
 
-                    seasons.sortedBy { it.seasonNumber }.forEach { season ->
-                        val seasonAdapter = ArrayObjectAdapter(cardPresenter)
-                        season.episodes.sortedBy { it.episodeNumber }.forEach { episode ->
-                            seasonAdapter.add(episode.copy(season = season.seasonNumber))
+                    com.frank.cleantvplayer.playback.SeriesPlaybackSequencer
+                        .sortedSeasons(listSeason)
+                        .forEach { season ->
+                            val seasonAdapter = ArrayObjectAdapter(cardPresenter)
+                            season.episodes.forEach { episode ->
+                                seasonAdapter.add(episode)
+                            }
+                            if (seasonAdapter.size() > 0) {
+                                val header = HeaderItem(season.seasonNumber.toLong(), "Season ${season.seasonNumber}")
+                                rowsAdapter.add(ListRow(header, seasonAdapter))
+                            }
                         }
-                        if (seasonAdapter.size() > 0) {
-                            val header = HeaderItem(season.seasonNumber.toLong(), "Season ${season.seasonNumber}")
-                            rowsAdapter.add(ListRow(header, seasonAdapter))
-                        }
-                    }
                 }
             } catch (e: Exception) {
                 e.printStackTrace()
@@ -421,12 +613,39 @@ class VideoDetailsFragment : DetailsSupportFragment() {
             val token = AuthRepository(requireContext()).token
             lifecycleScope.launch(Dispatchers.IO) {
                 val client = MediaApiClient.getInstance(requireContext())
+                val isSeries = item.type.equals("SERIES", ignoreCase = true)
+                val (resolvedSeason, resolvedEpisode) = if (isSeries) {
+                    val posRepo = PlaybackPositionRepository.getInstance(requireContext())
+                    val latestPos = posRepo.getLatestSeriesPosition(sId)?.let { posRepo.healPoisonedEntryIfNeeded(it) }
+                    val fromLatest = if (latestPos?.season != null && latestPos.episode != null &&
+                        latestPos.season > 0 && latestPos.episode > 0
+                    ) {
+                        latestPos.season to latestPos.episode
+                    } else null
+                    val fromItem = if (item.seasonNumber != null && item.episodeNumber != null &&
+                        item.seasonNumber > 0 && item.episodeNumber > 0 &&
+                        !com.frank.cleantvplayer.playback.SeriesPlaybackSequencer.isSuspectDefaultS1E1(
+                            item.title, item.seasonNumber, item.episodeNumber
+                        )
+                    ) {
+                        item.seasonNumber to item.episodeNumber
+                    } else null
+                    val fromTitle = com.frank.cleantvplayer.playback.SeriesPlaybackSequencer.parseEpisodeFromTitle(item.title)
+                    fromLatest ?: fromItem ?: fromTitle ?: run {
+                        val details = client.getSeriesDetails(sId, token)
+                        val target = com.frank.cleantvplayer.playback.SeriesPlaybackSequencer
+                            .resolveTargetEpisodeForSeries(details, posRepo.getPositionsForSeries(sId))
+                        if (target != null) target.season to target.episodeNumber else (1 to 1)
+                    }
+                } else {
+                    (item.seasonNumber ?: 1) to (item.episodeNumber ?: 1)
+                }
                 val links = client.getStreamLinks(
                     item.type,
                     sId,
                     token,
-                    item.seasonNumber ?: 1,
-                    item.episodeNumber ?: 1
+                    resolvedSeason,
+                    resolvedEpisode
                 )
                 val resolvedUrl = links?.url ?: links?.hdLink ?: links?.sdLink ?: links?.uhdLink
                 withContext(Dispatchers.Main) {

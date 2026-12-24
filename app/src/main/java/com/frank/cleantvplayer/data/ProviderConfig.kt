@@ -8,7 +8,6 @@ data class ProviderConfig(
     @SerializedName("baseUrl") val baseUrl: String = "https://api.viu.rs/api",
     @SerializedName("userAgent") val userAgent: String = "viutvapp/1.12 LH",
     @SerializedName("loginPath") val loginPath: String = "/4/authenticate",
-    @SerializedName("logoutPath") val logoutPath: String = "/4/logout/",
     @SerializedName("homePath") val homePath: String = "/4/home/",
     @SerializedName("moviesListPath") val moviesListPath: String = "/4/list/movies/",
     @SerializedName("seriesListPath") val seriesListPath: String = "/4/list/series/",
@@ -19,6 +18,7 @@ data class ProviderConfig(
     @SerializedName("seriesLinksPath") val seriesLinksPath: String = "/4/series/links/",
     @SerializedName("liveLinksPath") val liveLinksPath: String = "/4/live-tv/links/",
     @SerializedName("searchPath") val searchPath: String = "/4/search/",
+    @SerializedName("tagsPath") val tagsPath: String = "/4/tag/",
     @SerializedName("epgUrl") val epgUrl: String = "https://api.viu.rs/epgjson.php",
     @SerializedName("epgTagsUrl") val epgTagsUrl: String = "https://api.viu.rs/epg_tags.php"
 ) : Serializable {
@@ -28,8 +28,5 @@ data class ProviderConfig(
 
         fun saveOverrides(context: Context, baseUrl: String?, userAgent: String?) =
             ProviderConfigLoader.saveOverrides(context, baseUrl, userAgent)
-
-        fun clearOverrides(context: Context) =
-            ProviderConfigLoader.clearOverrides(context)
     }
 }

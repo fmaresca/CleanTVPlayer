@@ -36,7 +36,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:background="@drawable/multiview_focus_border"
-                android:visibility="visible" />
+                android:visibility="gone" />
 
             <!-- Top Header: Logo + Channel Title -->
             <LinearLayout
@@ -47,7 +47,8 @@
                 android:layout_margin="16dp"
                 android:background="@drawable/bg_muted_badge"
                 android:gravity="center_vertical"
-                android:orientation="horizontal">
+                android:orientation="horizontal"
+                android:visibility="gone">
 
                 <ImageView
                     android:id="@+id/ivLogo1"
@@ -145,7 +146,8 @@
                 android:layout_margin="16dp"
                 android:background="@drawable/bg_muted_badge"
                 android:gravity="center_vertical"
-                android:orientation="horizontal">
+                android:orientation="horizontal"
+                android:visibility="gone">
 
                 <ImageView
                     android:id="@+id/ivLogo2"
@@ -219,7 +221,8 @@
         android:layout_gravity="top|end"
         android:layout_margin="16dp"
         android:gravity="center_vertical"
-        android:orientation="horizontal">
+        android:orientation="horizontal"
+        android:visibility="gone">
 
         <Button
             android:id="@+id/btnDiagMultiView"

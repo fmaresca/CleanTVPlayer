@@ -172,15 +172,11 @@ class MultiViewChannelPicker(
             val item = list[position]
             holder.tvTitle.text = item.title
             holder.tvEpg.text = item.epgNow ?: if (item.isImported) "Imported Channel" else "Live TV"
-            if (!item.logoUrl.isNullOrBlank()) {
-                Glide.with(holder.itemView.context)
-                    .load(item.logoUrl)
-                    .placeholder(R.drawable.ic_launcher)
-                    .error(R.drawable.ic_launcher)
-                    .into(holder.ivLogo)
-            } else {
-                holder.ivLogo.setImageResource(R.drawable.ic_launcher)
-            }
+            com.frank.cleantvplayer.util.ChannelLogoHelper.loadChannelLogo(
+                holder.ivLogo,
+                item.logoUrl,
+                item.title
+            )
             holder.itemView.setOnClickListener {
                 onClick(item)
             }

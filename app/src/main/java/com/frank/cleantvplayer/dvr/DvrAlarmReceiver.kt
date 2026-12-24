@@ -25,50 +25,56 @@ class DvrAlarmReceiver : BroadcastReceiver() {
         if (!FallbackPreferences.isDvrEnabled(context)) return
 
         val recordingKey = intent.getStringExtra(DvrScheduler.EXTRA_RECORDING_KEY)
-        val storedJob = recordingKey?.let { DvrScheduler.findJobByKey(context, it) }
-
-        if (storedJob != null) {
-            if (storedJob.recurrence != DvrScheduler.Recurrence.ONCE) {
-                val nextStart = DvrScheduler.computeNextOccurrenceMs(
-                    storedJob.startEpochMs,
-                    storedJob.recurrence,
-                    storedJob.daysOfWeek,
-                    System.currentTimeMillis()
-                )
-                if (nextStart != null) {
-                    val nextKey = "${storedJob.title}|${storedJob.streamId}|$nextStart"
-                    DvrScheduler.scheduleJob(
-                        context,
-                        storedJob.copy(
-                            recordingKey = nextKey,
-                            id = nextKey,
-                            startEpochMs = nextStart,
-                            status = DvrScheduler.JobStatus.SCHEDULED
-                        ),
-                        allowInexact = true
-                    )
-                }
-            }
-            DvrScheduler.removeScheduledJob(context, storedJob.recordingKey)
-        } else if (recordingKey != null) {
-            DvrScheduler.removeScheduledJob(context, recordingKey)
+        if (recordingKey.isNullOrBlank()) {
+            android.util.Log.w("DaoTV_DvrAlarm", "Ignoring alarm without extra_recording_key")
+            return
+        }
+        val storedJob = DvrScheduler.findJobByKey(context, recordingKey)
+        if (storedJob == null || storedJob.status != DvrScheduler.JobStatus.SCHEDULED) {
+            android.util.Log.w(
+                "DaoTV_DvrAlarm",
+                "Ignoring alarm for missing or non-SCHEDULED job: $recordingKey (status=${storedJob?.status})"
+            )
+            return
         }
 
-        val title = intent.getStringExtra(DvrRecorderService.EXTRA_TITLE) ?: storedJob?.title ?: "Untitled"
-        val channelName = intent.getStringExtra(DvrRecorderService.EXTRA_CHANNEL_NAME) ?: storedJob?.channelName
-        val streamUrl = intent.getStringExtra(DvrRecorderService.EXTRA_STREAM_URL) ?: storedJob?.streamUrl
-        val streamId = intent.getIntExtra(DvrRecorderService.EXTRA_STREAM_ID, storedJob?.streamId ?: -1)
-        val isLive = intent.getBooleanExtra(DvrRecorderService.EXTRA_IS_LIVE, storedJob?.isLive ?: false)
-        val durationMs = intent.getLongExtra(DvrRecorderService.EXTRA_DURATION_MS, storedJob?.effectiveDurationMs ?: 3600000L)
-        val mediaType = intent.getStringExtra(DvrRecorderService.EXTRA_MEDIA_TYPE) ?: storedJob?.mediaType
-        val seriesRuleId = intent.getStringExtra(DvrRecorderService.EXTRA_SERIES_RULE_ID) ?: storedJob?.seriesRuleId
-        val keepPolicy = intent.getStringExtra(DvrRecorderService.EXTRA_KEEP_POLICY) ?: storedJob?.keepPolicy?.name
-        val keepCount = intent.getIntExtra(DvrRecorderService.EXTRA_KEEP_COUNT, storedJob?.keepCount ?: 5)
-        val token = intent.getStringExtra(DvrRecorderService.EXTRA_TOKEN)
+        if (storedJob.recurrence != DvrScheduler.Recurrence.ONCE) {
+            val nextStart = DvrScheduler.computeNextOccurrenceMs(
+                storedJob.startEpochMs,
+                storedJob.recurrence,
+                storedJob.daysOfWeek,
+                System.currentTimeMillis()
+            )
+            if (nextStart != null) {
+                val nextKey = "${storedJob.title}|${storedJob.streamId}|$nextStart"
+                DvrScheduler.scheduleJob(
+                    context,
+                    storedJob.copy(
+                        recordingKey = nextKey,
+                        id = nextKey,
+                        startEpochMs = nextStart,
+                        status = DvrScheduler.JobStatus.SCHEDULED
+                    ),
+                    allowInexact = true
+                )
+            }
+        }
+        DvrScheduler.removeScheduledJob(context, storedJob.recordingKey)
+
+        val title = storedJob.title
+        val channelName = storedJob.channelName
+        val streamUrl = storedJob.streamUrl
+        val streamId = storedJob.streamId
+        val isLive = storedJob.isLive
+        val durationMs = storedJob.effectiveDurationMs
+        val mediaType = storedJob.mediaType
+        val seriesRuleId = storedJob.seriesRuleId
+        val keepPolicy = storedJob.keepPolicy.name
+        val keepCount = storedJob.keepCount
 
         val serviceIntent = Intent(context, DvrRecorderService::class.java).apply {
             action = DvrRecorderService.ACTION_START_RECORDING
-            putExtra(DvrRecorderService.EXTRA_RECORDING_KEY, recordingKey ?: "$title|$streamId|${System.currentTimeMillis()}")
+            putExtra(DvrRecorderService.EXTRA_RECORDING_KEY, storedJob.recordingKey)
             putExtra(DvrRecorderService.EXTRA_TITLE, title)
             putExtra(DvrRecorderService.EXTRA_CHANNEL_NAME, channelName)
             putExtra(DvrRecorderService.EXTRA_STREAM_URL, streamUrl)
@@ -79,7 +85,6 @@ class DvrAlarmReceiver : BroadcastReceiver() {
             putExtra(DvrRecorderService.EXTRA_SERIES_RULE_ID, seriesRuleId)
             putExtra(DvrRecorderService.EXTRA_KEEP_POLICY, keepPolicy)
             putExtra(DvrRecorderService.EXTRA_KEEP_COUNT, keepCount)
-            putExtra(DvrRecorderService.EXTRA_TOKEN, token)
         }
 
         try {
@@ -100,7 +105,6 @@ class DvrAlarmReceiver : BroadcastReceiver() {
                     .putString(DvrRecorderService.EXTRA_SERIES_RULE_ID, seriesRuleId)
                     .putString(DvrRecorderService.EXTRA_KEEP_POLICY, keepPolicy)
                     .putInt(DvrRecorderService.EXTRA_KEEP_COUNT, keepCount)
-                    .putString(DvrRecorderService.EXTRA_TOKEN, token)
                     .build()
                 val workRequest = OneTimeWorkRequestBuilder<DvrFallbackWorker>()
                     .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
@@ -129,16 +133,7 @@ class DvrAlarmReceiver : BroadcastReceiver() {
             }
             manager.createNotificationChannel(channel)
         }
-        val tapIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
-                data = Uri.parse("package:${context.packageName}")
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-        } else {
-            Intent(context, DvrSchedulerActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-        }
+        val tapIntent = DvrFallbackWorker.resolveExactAlarmSettingsIntent(context)
         val tapPi = PendingIntent.getActivity(
             context,
             2003,

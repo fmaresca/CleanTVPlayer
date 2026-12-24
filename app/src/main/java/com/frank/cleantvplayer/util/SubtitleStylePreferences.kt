@@ -12,6 +12,7 @@ object SubtitleStylePreferences {
     private const val KEY_COLOR = "sub_text_color"
     private const val KEY_BG = "sub_bg_color"
     private const val KEY_POS = "sub_position"
+    private const val KEY_POS_MIGRATED_V14922 = "sub_position_migrated_v14922"
     private const val KEY_OFFSET_PREFIX = "sub_offset_ms_"
 
     const val SIZE_SMALL = "Small"
@@ -58,11 +59,24 @@ object SubtitleStylePreferences {
     }
 
     fun getPosition(context: Context): String {
-        return getPrefs(context).getString(KEY_POS, POS_TOP_CENTER) ?: POS_TOP_CENTER
+        val prefs = getPrefs(context)
+        if (!prefs.getBoolean(KEY_POS_MIGRATED_V14922, false)) {
+            val stored = prefs.getString(KEY_POS, null)
+            prefs.edit().apply {
+                if (stored == POS_TOP_CENTER) {
+                    putString(KEY_POS, POS_BOTTOM)
+                }
+                putBoolean(KEY_POS_MIGRATED_V14922, true)
+            }.apply()
+        }
+        return prefs.getString(KEY_POS, POS_BOTTOM) ?: POS_BOTTOM
     }
 
     fun setPosition(context: Context, pos: String) {
-        getPrefs(context).edit().putString(KEY_POS, pos).apply()
+        getPrefs(context).edit()
+            .putString(KEY_POS, pos)
+            .putBoolean(KEY_POS_MIGRATED_V14922, true)
+            .apply()
     }
 
     fun getBottomPaddingFraction(context: Context): Float {

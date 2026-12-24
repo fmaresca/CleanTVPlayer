@@ -25,6 +25,9 @@ class MainActivity : FragmentActivity() {
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
             RetentionCleaner.purgeExpiredFiles(applicationContext)
             RetentionWorker.schedule(applicationContext)
+            com.frank.cleantvplayer.data.StreamHealthAndAlternateHelper.loadHealthCache(applicationContext)
+            com.frank.cleantvplayer.data.StreamHealthAndAlternateHelper.loadLastGoodCache(applicationContext)
+            com.frank.cleantvplayer.data.StreamHealthAndAlternateHelper.scheduleWeeklyRefresh(applicationContext)
             PlaybackPositionRepository.getInstance(applicationContext).pruneOldEntries()
         }
 
@@ -32,7 +35,13 @@ class MainActivity : FragmentActivity() {
         if (authRepository.isLoggedIn()) {
             if (isTv) {
                 com.frank.cleantvplayer.tv.HomeScreenSyncWorker.schedule(applicationContext)
-                com.frank.cleantvplayer.tv.HomeScreenSyncManager.triggerSync(applicationContext, "startup")
+                if (!com.frank.cleantvplayer.util.FallbackPreferences.isHomeScreenChannelsEnabled(applicationContext)) {
+                    com.frank.cleantvplayer.tv.HomeScreenSyncManager.syncIfHmacUpgradeNeeded(applicationContext)
+                } else if (com.frank.cleantvplayer.tv.HomeScreenSyncManager.isHmacUpgradePending(applicationContext)) {
+                    com.frank.cleantvplayer.tv.HomeScreenSyncManager.syncIfHmacUpgradeNeeded(applicationContext)
+                } else {
+                    com.frank.cleantvplayer.tv.HomeScreenSyncManager.triggerSync(applicationContext, "startup")
+                }
             }
             val targetClass = if (isTv) MainBrowseActivity::class.java else PhoneHomeActivity::class.java
             startActivity(Intent(this, targetClass))

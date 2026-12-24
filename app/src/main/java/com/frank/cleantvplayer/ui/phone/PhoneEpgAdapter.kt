@@ -29,6 +29,10 @@ class PhoneEpgAdapter(
     companion object {
         private const val VIEW_TYPE_HEADER = 0
         private const val VIEW_TYPE_CHANNEL = 1
+        private val PAYLOAD_REFRESH = Any()
+        private val timeFormatThreadLocal = object : ThreadLocal<SimpleDateFormat>() {
+            override fun initialValue(): SimpleDateFormat = SimpleDateFormat("HH:mm", Locale.getDefault())
+        }
     }
 
     class HeaderViewHolder(val binding: ItemEpgHeaderBinding) : RecyclerView.ViewHolder(binding.root)
@@ -60,40 +64,89 @@ class PhoneEpgAdapter(
             is EpgListItem.ChannelItem -> {
                 val h = holder as ChannelViewHolder
                 val channel = item.channel
-                h.binding.tvChannelName.text = channel.name
+                val ctx = h.itemView.context
+                val isFav = com.frank.cleantvplayer.data.FavoritesRepository.getInstance(ctx).isFavorite("LIVE", channel.id)
+                val displayName = com.frank.cleantvplayer.data.EpgSanitizer.displayChannelName(channel)
+                h.binding.tvChannelName.text = if (isFav) "★ $displayName" else displayName
 
-                val currentProgram = channel.programs.firstOrNull()
+                val info = com.frank.cleantvplayer.data.StationInfoResolver.resolve(channel)
+                val currentProgram = info.nowProgram
+                val descHint = info.description.trim().take(90).takeIf { it.isNotBlank() }?.let { " — $it" }.orEmpty()
                 if (currentProgram != null) {
-                    val sdf = SimpleDateFormat("HH:mm", Locale.getDefault())
-                    val start = sdf.format(Date(currentProgram.startEpochMs))
-                    val end = sdf.format(Date(currentProgram.endEpochMs))
-                    h.binding.tvProgramTitle.text = currentProgram.title
-                    h.binding.tvProgramTime.text = "$start - $end"
+                    h.binding.tvProgramTitle.text = "${currentProgram.title}$descHint"
+                    h.binding.tvProgramTitle.setTextColor(android.graphics.Color.WHITE)
+                    h.binding.tvProgramTitle.setTypeface(null, android.graphics.Typeface.BOLD)
+                    if (currentProgram.startEpochMs <= 0L ||
+                        currentProgram.endEpochMs <= 0L ||
+                        currentProgram.endEpochMs <= currentProgram.startEpochMs
+                    ) {
+                        if (currentProgram.title.trimStart().startsWith("Live", ignoreCase = true)) {
+                            h.binding.tvProgramTime.visibility = View.GONE
+                        } else {
+                            h.binding.tvProgramTime.text = "Live"
+                            h.binding.tvProgramTime.visibility = View.VISIBLE
+                        }
+                    } else {
+                        val sdf = timeFormatThreadLocal.get()!!
+                        sdf.timeZone = java.util.TimeZone.getDefault()
+                        val start = sdf.format(Date(currentProgram.startEpochMs))
+                        val end = sdf.format(Date(currentProgram.endEpochMs))
+                        h.binding.tvProgramTime.text = "$start - $end"
+                        h.binding.tvProgramTime.visibility = View.VISIBLE
+                    }
+                } else if (info.nextProgram != null) {
+                    val next = info.nextProgram
+                    h.binding.tvProgramTitle.text = "Next: ${next.title}$descHint"
+                    h.binding.tvProgramTitle.setTextColor(android.graphics.Color.parseColor("#E9BE4F"))
+                    h.binding.tvProgramTitle.setTypeface(null, android.graphics.Typeface.NORMAL)
+                    h.binding.tvProgramTime.text = if (next.startEpochMs > 0L) {
+                        timeFormatThreadLocal.get()!!.apply {
+                            timeZone = java.util.TimeZone.getDefault()
+                        }.format(Date(next.startEpochMs))
+                    } else ""
+                    h.binding.tvProgramTime.visibility = if (next.startEpochMs > 0L) View.VISIBLE else View.GONE
                 } else {
-                    h.binding.tvProgramTitle.text = "Live Stream"
-                    h.binding.tvProgramTime.text = "Now Airing"
+                    h.binding.tvProgramTitle.text = "Guide unavailable"
+                    h.binding.tvProgramTitle.setTextColor(android.graphics.Color.parseColor("#8E9AAF"))
+                    h.binding.tvProgramTitle.setTypeface(null, android.graphics.Typeface.ITALIC)
+                    h.binding.tvProgramTime.text = "Guide unavailable"
+                    h.binding.tvProgramTime.visibility = View.VISIBLE
                 }
 
-                val logoUrl = channel.logoUrl
-                if (!logoUrl.isNullOrBlank()) {
-                    val userAgent = ProviderConfig.load(h.itemView.context).userAgent
-                    val model: Any = if (logoUrl.startsWith("http://", ignoreCase = true) || logoUrl.startsWith("https://", ignoreCase = true)) {
-                        GlideUrl(logoUrl, LazyHeaders.Builder().addHeader("User-Agent", userAgent).build())
-                    } else {
-                        logoUrl
-                    }
-                    Glide.with(h.itemView.context)
-                        .load(model)
-                        .placeholder(R.color.card_background)
-                        .error(R.color.card_background)
-                        .into(h.binding.ivChannelLogo)
-                } else {
-                    h.binding.ivChannelLogo.setImageResource(R.color.card_background)
-                }
+                com.frank.cleantvplayer.util.ChannelLogoHelper.loadChannelLogo(
+                    h.binding.ivChannelLogo,
+                    channel.logoUrl,
+                    displayName
+                )
 
                 h.binding.btnWatch.setOnClickListener { onWatchClick(channel) }
                 h.binding.btnRecord.setOnClickListener { onRecordClick(channel) }
                 h.itemView.setOnClickListener { onWatchClick(channel) }
+                h.itemView.setOnLongClickListener { view ->
+                    val isFavNow = com.frank.cleantvplayer.data.FavoritesRepository.getInstance(ctx).isFavorite("LIVE", channel.id)
+                    android.app.AlertDialog.Builder(ctx)
+                        .setTitle(displayName)
+                        .setItems(
+                            arrayOf(
+                                if (isFavNow) "Remove from Favorites" else "Add to Favorites",
+                                "Fix Channel Match / Logo"
+                            )
+                        ) { _, which ->
+                            when (which) {
+                                0 -> com.frank.cleantvplayer.util.FavoriteToggleHelper.toggleChannel(ctx, channel, view) {
+                                    val pos = h.bindingAdapterPosition
+                                    if (pos != RecyclerView.NO_POSITION) notifyItemChanged(pos)
+                                }
+                                1 -> com.frank.cleantvplayer.ui.ChannelMatchDialogHelper.show(ctx, channel.name) {
+                                    val pos = h.bindingAdapterPosition
+                                    if (pos != RecyclerView.NO_POSITION) notifyItemChanged(pos)
+                                }
+                            }
+                        }
+                        .setNegativeButton("Cancel", null)
+                        .show()
+                    true
+                }
             }
         }
     }
@@ -101,9 +154,27 @@ class PhoneEpgAdapter(
     override fun getItemCount(): Int = items.size
 
     fun updateItems(newItems: List<EpgListItem>) {
+        val oldList = items.toList()
+        val diff = androidx.recyclerview.widget.DiffUtil.calculateDiff(object : androidx.recyclerview.widget.DiffUtil.Callback() {
+            override fun getOldListSize(): Int = oldList.size
+            override fun getNewListSize(): Int = newItems.size
+            override fun areItemsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean {
+                val o = oldList[oldItemPosition]
+                val n = newItems[newItemPosition]
+                return when {
+                    o is EpgListItem.Header && n is EpgListItem.Header -> o.title == n.title
+                    o is EpgListItem.ChannelItem && n is EpgListItem.ChannelItem -> o.channel.id == n.channel.id
+                    else -> false
+                }
+            }
+            override fun areContentsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean =
+                oldList[oldItemPosition] == newItems[newItemPosition]
+            override fun getChangePayload(oldItemPosition: Int, newItemPosition: Int): Any? =
+                if (areItemsTheSame(oldItemPosition, newItemPosition)) PAYLOAD_REFRESH else null
+        })
         items.clear()
         items.addAll(newItems)
-        notifyDataSetChanged()
+        diff.dispatchUpdatesTo(this)
     }
 
     override fun isHeader(position: Int): Boolean {

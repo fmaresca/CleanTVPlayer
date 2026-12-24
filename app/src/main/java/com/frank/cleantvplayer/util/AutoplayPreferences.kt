@@ -23,4 +23,29 @@ object AutoplayPreferences {
         setAutoplayEnabled(context, seriesId, next)
         return next
     }
+
+    fun getAllSeriesPreferences(context: Context): Map<String, Boolean> {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val result = linkedMapOf<String, Boolean>()
+        for ((key, value) in prefs.all) {
+            if (key.startsWith(KEY_PREFIX) && value is Boolean) {
+                val seriesId = key.removePrefix(KEY_PREFIX)
+                if (seriesId.isNotBlank()) {
+                    result[seriesId] = value
+                }
+            }
+        }
+        return result
+    }
+
+    fun restoreAllSeriesPreferences(context: Context, prefsMap: Map<String, Boolean>) {
+        val editor = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+        editor.clear()
+        for ((seriesId, enabled) in prefsMap) {
+            if (seriesId.isNotBlank()) {
+                editor.putBoolean("$KEY_PREFIX$seriesId", enabled)
+            }
+        }
+        editor.apply()
+    }
 }

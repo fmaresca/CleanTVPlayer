@@ -39,6 +39,8 @@ class PhoneDetailsActivity : FragmentActivity() {
     private lateinit var positionRepo: PlaybackPositionRepository
     private val seasonsList = mutableListOf<SeriesSeason>()
     private lateinit var episodeAdapter: PhoneEpisodeAdapter
+    private var selectedSeasonIdx: Int = -1
+    private var pendingRestoreScrollY: Int = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -46,6 +48,15 @@ class PhoneDetailsActivity : FragmentActivity() {
 
         binding = ActivityPhoneDetailsBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        com.frank.cleantvplayer.util.WindowInsetsHelper.applyEdgeToEdge(this, binding.root)
+
+        if (savedInstanceState != null) {
+            selectedSeasonIdx = savedInstanceState.getInt("state_selected_season", -1)
+            pendingRestoreScrollY = savedInstanceState.getInt("state_scroll_y", 0)
+            if (pendingRestoreScrollY > 0) {
+                binding.root.post { binding.root.scrollTo(0, pendingRestoreScrollY) }
+            }
+        }
 
         mediaItem = IntentCompat.getSerializableExtra(intent, VideoDetailsActivity.EXTRA_MEDIA_ITEM, MediaItem::class.java)
         if (mediaItem == null) {
@@ -85,6 +96,12 @@ class PhoneDetailsActivity : FragmentActivity() {
     override fun onResume() {
         super.onResume()
         updatePlayButtons()
+        val current = mediaItem
+        if (current != null) {
+            val isFav = com.frank.cleantvplayer.data.FavoritesRepository.getInstance(this)
+                .isFavorite(current.type, getItemId())
+            updateFavoriteButton(isFav)
+        }
     }
 
     private fun getItemId(): String {
@@ -106,6 +123,43 @@ class PhoneDetailsActivity : FragmentActivity() {
         } else {
             binding.tvOverview.text = ""
             binding.tvOverview.visibility = View.GONE
+            lifecycleScope.launch(Dispatchers.IO) {
+                val tvMaze = com.frank.cleantvplayer.data.TvMazeEnricher.fetchGapFill(
+                    this@PhoneDetailsActivity,
+                    item.title,
+                    item.description,
+                    item.posterUrl
+                )
+                val lang = if (com.frank.cleantvplayer.util.FallbackPreferences.isThaiSubtitlesEnabled(this@PhoneDetailsActivity)) "th-TH" else "en-US"
+                val tmdb = com.frank.cleantvplayer.data.TmdbByokEnricher.fetchGapFill(
+                    this@PhoneDetailsActivity,
+                    item.title,
+                    language = lang,
+                    providerOverview = item.description,
+                    providerPosterUrl = item.posterUrl
+                )
+                val summary = tvMaze?.summary ?: tmdb?.overview
+                val fallbackPoster = if (item.posterUrl.isNullOrBlank() && item.backdropUrl.isNullOrBlank()) {
+                    tmdb?.posterUrl ?: tvMaze?.imageUrl
+                } else null
+                if (!summary.isNullOrBlank() || !fallbackPoster.isNullOrBlank()) {
+                    withContext(Dispatchers.Main) {
+                        if (!isFinishing && !isDestroyed) {
+                            if (!summary.isNullOrBlank() && binding.tvOverview.text.isNullOrBlank()) {
+                                binding.tvOverview.text = summary
+                                binding.tvOverview.visibility = View.VISIBLE
+                            }
+                            if (!fallbackPoster.isNullOrBlank()) {
+                                Glide.with(this@PhoneDetailsActivity)
+                                    .load(fallbackPoster)
+                                    .override(960, 540)
+                                    .placeholder(R.color.card_background)
+                                    .into(binding.ivBackdrop)
+                            }
+                        }
+                    }
+                }
+            }
         }
         binding.tvBadgeType.text = item.type
 
@@ -127,7 +181,7 @@ class PhoneDetailsActivity : FragmentActivity() {
             val model = if (poster.startsWith("http://", true) || poster.startsWith("https://", true)) {
                 GlideUrl(poster, LazyHeaders.Builder().addHeader("User-Agent", userAgent).build())
             } else poster
-            Glide.with(this).load(model).placeholder(R.color.card_background).into(binding.ivPoster)
+            Glide.with(this).load(model).override(480, 720).placeholder(R.color.card_background).into(binding.ivPoster)
         }
 
         // Backdrop
@@ -136,15 +190,16 @@ class PhoneDetailsActivity : FragmentActivity() {
             val model = if (backdrop.startsWith("http://", true) || backdrop.startsWith("https://", true)) {
                 GlideUrl(backdrop, LazyHeaders.Builder().addHeader("User-Agent", userAgent).build())
             } else backdrop
-            Glide.with(this).load(model).placeholder(R.color.card_background).into(binding.ivBackdrop)
+            Glide.with(this).load(model).override(960, 540).placeholder(R.color.card_background).into(binding.ivBackdrop)
         }
 
         updatePlayButtons()
 
         // Favorite & External Player Buttons
         val favRepo = com.frank.cleantvplayer.data.FavoritesRepository.getInstance(this)
-        val isFav = favRepo.isFavorite(getItemId())
+        val isFav = favRepo.isFavorite(item.type, getItemId())
         updateFavoriteButton(isFav)
+        favRepo.addChangeListener(favoritesChangeListener)
 
         binding.btnFavorite.setOnClickListener {
             val nowFav = favRepo.toggleFavorite(item, authRepository.token)
@@ -152,19 +207,9 @@ class PhoneDetailsActivity : FragmentActivity() {
             Toast.makeText(this, if (nowFav) "Added to Favorites" else "Removed from Favorites", Toast.LENGTH_SHORT).show()
         }
 
-        // Watch Later Button (movies & series)
-        if (!item.isLive) {
-            val wlRepo = com.frank.cleantvplayer.data.WatchLaterRepository.getInstance(this)
-            updateWatchLaterButton(wlRepo.isWatchLater(getItemId()))
-            binding.btnWatchLater.visibility = View.VISIBLE
-            binding.btnWatchLater.setOnClickListener {
-                val nowAdded = wlRepo.toggle(item)
-                updateWatchLaterButton(nowAdded)
-                Toast.makeText(this, if (nowAdded) "Added to Watch Later" else "Removed from Watch Later", Toast.LENGTH_SHORT).show()
-            }
-        } else {
-            binding.btnWatchLater.visibility = View.GONE
-        }
+        // Watch Later Button removed on Phone (stored WatchLaterRepository data preserved)
+        binding.btnWatchLater.visibility = View.GONE
+        binding.btnWatchLater.isFocusable = false
 
         binding.btnExternalPlayer.setOnClickListener {
             launchExternalPlayer(item)
@@ -253,8 +298,11 @@ class PhoneDetailsActivity : FragmentActivity() {
                                 }
                                 val merged = item.copy(
                                     year = detail.releaseYear?.takeIf { it.isNotBlank() } ?: item.year,
-                                    imdb = detail.bestRating() ?: item.imdb
+                                    imdb = detail.bestRating() ?: item.imdb,
+                                    tmdbId = detail.tmdbId?.takeIf { it.isNotBlank() } ?: item.tmdbId,
+                                    imdbId = detail.imdbId?.takeIf { it.isNotBlank() } ?: item.imdbId
                                 )
+                                mediaItem = merged
                                 val detailDuration = detail.duration?.takeIf { it.isNotBlank() }
                                     ?: (item.durationMs?.takeIf { it > 0 }?.let { "${it / (1000 * 60)} mins" })
                                 val detailMeta = merged.formatMetadataText(detailDuration)
@@ -295,9 +343,23 @@ class PhoneDetailsActivity : FragmentActivity() {
 
     private fun updatePlayButtons() {
         val id = getItemId()
-        val pos = if (id.isNotEmpty()) positionRepo.getPosition(id) else null
+        val item = mediaItem
+        val isSeries = item?.type.equals("SERIES", ignoreCase = true)
+        val sId = item?.streamId ?: -1
+        val pos = if (isSeries && sId > 0) {
+            positionRepo.getLatestSeriesPosition(sId)?.let { positionRepo.healPoisonedEntryIfNeeded(it) }
+        } else if (id.isNotEmpty()) {
+            positionRepo.getPosition(id)
+        } else null
 
-        if (pos != null && pos.positionMs > 10000L && (pos.durationMs == 0L || pos.positionMs < pos.durationMs - 30000L)) {
+        if (isSeries) {
+            binding.btnPlay.text = com.frank.cleantvplayer.playback.SeriesPlaybackSequencer.formatPlayButtonLabel(pos)
+            val showRestart = pos != null && (!pos.isWatched && (pos.positionMs > 0L || pos.isUpNext))
+            binding.btnRestart.visibility = if (showRestart) View.VISIBLE else View.GONE
+            if (showRestart) {
+                binding.btnRestart.setOnClickListener { launchPlayback(restart = true) }
+            }
+        } else if (pos != null && pos.positionMs > 10000L && (pos.durationMs == 0L || pos.positionMs < pos.durationMs - 30000L)) {
             val sec = (pos.positionMs / 1000) % 60
             val min = (pos.positionMs / (1000 * 60)) % 60
             val timeStr = String.format("%02d:%02d", min, sec)
@@ -315,36 +377,71 @@ class PhoneDetailsActivity : FragmentActivity() {
     private fun launchPlayback(restart: Boolean) {
         val item = mediaItem ?: return
         val isSeries = item.type.equals("SERIES", ignoreCase = true)
+        val sId = item.streamId ?: -1
+        val latestPos = if (isSeries && sId > 0 && !restart) {
+            positionRepo.getLatestSeriesPosition(sId)?.let { positionRepo.healPoisonedEntryIfNeeded(it) }
+        } else null
+        val targetSeason = if (isSeries) {
+            if (restart) item.seasonNumber else (latestPos?.season ?: item.seasonNumber)
+        } else item.seasonNumber
+        val targetEpisode = if (isSeries) {
+            if (restart) item.episodeNumber else (latestPos?.episode ?: item.episodeNumber)
+        } else item.episodeNumber
+        val targetMediaId = if (isSeries && sId > 0 && targetSeason != null && targetEpisode != null &&
+            targetSeason > 0 && targetEpisode > 0 &&
+            !com.frank.cleantvplayer.playback.SeriesPlaybackSequencer.isSuspectDefaultS1E1(
+                item.title, targetSeason, targetEpisode
+            )
+        ) {
+            com.frank.cleantvplayer.playback.SeriesPlaybackSequencer.canonicalEpisodeMediaId(
+                sId, targetSeason, targetEpisode
+            )
+        } else getItemId()
+        if (restart && targetMediaId.isNotBlank()) {
+            positionRepo.clearPosition(targetMediaId)
+        }
         val intent = Intent(this, PlaybackActivity::class.java).apply {
             if (!isSeries) {
                 putExtra(PlaybackActivity.EXTRA_STREAM_URL, item.streamUrl)
             }
             putExtra(PlaybackActivity.EXTRA_TITLE, item.title)
-            putExtra(PlaybackActivity.EXTRA_STREAM_ID, item.streamId ?: -1)
+            putExtra(PlaybackActivity.EXTRA_STREAM_ID, sId)
             putExtra(PlaybackActivity.EXTRA_IS_LIVE, item.isLive)
             putExtra(PlaybackActivity.EXTRA_MEDIA_TYPE, item.type)
-            putExtra(PlaybackActivity.EXTRA_MEDIA_ID, getItemId())
+            putExtra(PlaybackActivity.EXTRA_MEDIA_ID, targetMediaId)
             putExtra(PlaybackActivity.EXTRA_POSTER_URL, item.posterUrl)
             putExtra(PlaybackActivity.EXTRA_RESTART, restart)
-            if (isSeries && item.seasonNumber != null && item.episodeNumber != null) {
-                putExtra(PlaybackActivity.EXTRA_SEASON, item.seasonNumber)
-                putExtra(PlaybackActivity.EXTRA_EPISODE, item.episodeNumber)
-            }
+            putExtra(PlaybackActivity.EXTRA_TMDB_ID, item.tmdbId)
+            putExtra(PlaybackActivity.EXTRA_IMDB_ID, item.imdbId)
+            com.frank.cleantvplayer.playback.SeriesPlaybackSequencer.putEpisodeExtras(
+                this, item.type, item.title, targetSeason, targetEpisode
+            )
         }
         startActivity(intent)
     }
 
     private fun launchEpisodePlayback(season: Int, episode: Int, episodeTitle: String) {
         val item = mediaItem ?: return
+        val sId = item.streamId ?: -1
+        val canonicalId = if (sId > 0) {
+            com.frank.cleantvplayer.playback.SeriesPlaybackSequencer.canonicalEpisodeMediaId(sId, season, episode)
+        } else {
+            com.frank.cleantvplayer.playback.SeriesPlaybackSequencer.canonicalEpisodeMediaId(getItemId(), season, episode)
+        }
+        val fullTitle = "${item.title} - S${season}E${episode}: $episodeTitle"
         val intent = Intent(this, PlaybackActivity::class.java).apply {
-            putExtra(PlaybackActivity.EXTRA_TITLE, "${item.title} - $episodeTitle")
-            putExtra(PlaybackActivity.EXTRA_STREAM_ID, item.streamId ?: -1)
+            putExtra(PlaybackActivity.EXTRA_TITLE, fullTitle)
+            putExtra(PlaybackActivity.EXTRA_BASE_TITLE, item.title)
+            putExtra(PlaybackActivity.EXTRA_STREAM_ID, sId)
             putExtra(PlaybackActivity.EXTRA_IS_LIVE, false)
             putExtra(PlaybackActivity.EXTRA_MEDIA_TYPE, "SERIES")
-            putExtra(PlaybackActivity.EXTRA_MEDIA_ID, "${getItemId()}_s${season}e${episode}")
+            putExtra(PlaybackActivity.EXTRA_MEDIA_ID, canonicalId)
             putExtra(PlaybackActivity.EXTRA_POSTER_URL, item.posterUrl)
-            putExtra(PlaybackActivity.EXTRA_SEASON, season)
-            putExtra(PlaybackActivity.EXTRA_EPISODE, episode)
+            putExtra(PlaybackActivity.EXTRA_TMDB_ID, item.tmdbId)
+            putExtra(PlaybackActivity.EXTRA_IMDB_ID, item.imdbId)
+            com.frank.cleantvplayer.playback.SeriesPlaybackSequencer.putEpisodeExtras(
+                this, "SERIES", fullTitle, season, episode
+            )
         }
         startActivity(intent)
     }
@@ -359,19 +456,37 @@ class PhoneDetailsActivity : FragmentActivity() {
                 binding.pbEpisodesLoading.visibility = View.GONE
         val trailerUrl = details?.trailer.toPlayableTrailerUrl()
         bindTrailerButton(trailerUrl)
-                if (details != null && details.seasons.isNotEmpty()) {
-                    if (!details.overview.isNullOrBlank()) {
-                        binding.tvOverview.text = details.overview
-                        binding.tvOverview.visibility = View.VISIBLE
+                val resolvedOverview = if (details != null) {
+                    details.resolveOverview(mediaItem?.description)
+                } else {
+                    com.frank.cleantvplayer.data.ListSeason().resolveOverview(mediaItem?.description)
+                }
+                binding.tvOverview.text = resolvedOverview
+                binding.tvOverview.visibility = View.VISIBLE
+                if (details != null) {
+                    mediaItem = mediaItem?.let { current ->
+                        current.copy(
+                            description = resolvedOverview,
+                            tmdbId = details.tmdbId?.takeIf { it.isNotBlank() } ?: current.tmdbId,
+                            imdbId = details.imdbId?.takeIf { it.isNotBlank() } ?: current.imdbId
+                        )
                     }
+                }
+                if (details != null && details.seasons.isNotEmpty()) {
                     seasonsList.clear()
-                    seasonsList.addAll(details.seasons)
+                    seasonsList.addAll(com.frank.cleantvplayer.playback.SeriesPlaybackSequencer.sortedSeasons(details))
                     renderSeasonChips()
                 } else {
                     Toast.makeText(this@PhoneDetailsActivity, "Episodes unavailable", Toast.LENGTH_SHORT).show()
                 }
             }
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putInt("state_selected_season", selectedSeasonIdx)
+        outState.putInt("state_scroll_y", binding.root.scrollY)
     }
 
     private fun renderSeasonChips() {
@@ -381,9 +496,20 @@ class PhoneDetailsActivity : FragmentActivity() {
         val navyColor = ContextCompat.getColor(this, R.color.primary_dark)
         val whiteColor = ContextCompat.getColor(this, R.color.text_white)
 
-        val targetSeason = mediaItem?.seasonNumber
+        val sId = mediaItem?.streamId ?: -1
+        val latestCwSeason = if (sId > 0) {
+            positionRepo.getLatestSeriesPosition(sId)?.let { positionRepo.healPoisonedEntryIfNeeded(it) }?.season
+        } else null
+        val targetSeason = mediaItem?.seasonNumber ?: latestCwSeason
         val matchedIdx = if (targetSeason != null) seasonsList.indexOfFirst { it.seasonNumber == targetSeason } else -1
-        val defaultIdx = if (matchedIdx >= 0) matchedIdx else seasonsList.lastIndex.coerceAtLeast(0)
+        val defaultIdx = if (selectedSeasonIdx in seasonsList.indices) {
+            selectedSeasonIdx
+        } else if (matchedIdx >= 0) {
+            matchedIdx
+        } else {
+            0
+        }
+        selectedSeasonIdx = defaultIdx
         seasonsList.forEachIndexed { index, season ->
             val button = Button(this).apply {
                 text = "Season ${season.seasonNumber}"
@@ -408,6 +534,7 @@ class PhoneDetailsActivity : FragmentActivity() {
                 }
 
                 setOnClickListener {
+                    selectedSeasonIdx = index
                     for (i in 0 until binding.seasonChipsContainer.childCount) {
                         val child = binding.seasonChipsContainer.getChildAt(i) as? Button
                         child?.backgroundTintList = ColorStateList.valueOf(cardColor)
@@ -448,12 +575,38 @@ class PhoneDetailsActivity : FragmentActivity() {
             startExternalIntent(item.streamUrl)
         } else if (sId != null && sId > 0) {
             lifecycleScope.launch(Dispatchers.IO) {
+                val isSeries = item.type.equals("SERIES", ignoreCase = true)
+                val (resolvedSeason, resolvedEpisode) = if (isSeries) {
+                    val latestPos = positionRepo.getLatestSeriesPosition(sId)?.let { positionRepo.healPoisonedEntryIfNeeded(it) }
+                    val fromLatest = if (latestPos?.season != null && latestPos.episode != null &&
+                        latestPos.season > 0 && latestPos.episode > 0
+                    ) {
+                        latestPos.season to latestPos.episode
+                    } else null
+                    val fromItem = if (item.seasonNumber != null && item.episodeNumber != null &&
+                        item.seasonNumber > 0 && item.episodeNumber > 0 &&
+                        !com.frank.cleantvplayer.playback.SeriesPlaybackSequencer.isSuspectDefaultS1E1(
+                            item.title, item.seasonNumber, item.episodeNumber
+                        )
+                    ) {
+                        item.seasonNumber to item.episodeNumber
+                    } else null
+                    val fromTitle = com.frank.cleantvplayer.playback.SeriesPlaybackSequencer.parseEpisodeFromTitle(item.title)
+                    fromLatest ?: fromItem ?: fromTitle ?: run {
+                        val details = apiClient.getSeriesDetails(sId, authRepository.token)
+                        val target = com.frank.cleantvplayer.playback.SeriesPlaybackSequencer
+                            .resolveTargetEpisodeForSeries(details, positionRepo.getPositionsForSeries(sId))
+                        if (target != null) target.season to target.episodeNumber else (1 to 1)
+                    }
+                } else {
+                    (item.seasonNumber ?: 1) to (item.episodeNumber ?: 1)
+                }
                 val links = apiClient.getStreamLinks(
                     item.type,
                     sId,
                     authRepository.token,
-                    item.seasonNumber ?: 1,
-                    item.episodeNumber ?: 1
+                    resolvedSeason,
+                    resolvedEpisode
                 )
                 val resolvedUrl = links?.url ?: links?.hdLink ?: links?.sdLink ?: links?.uhdLink
                 withContext(Dispatchers.Main) {
@@ -510,6 +663,23 @@ class PhoneDetailsActivity : FragmentActivity() {
         }
         androidx.core.content.ContextCompat.startForegroundService(this, intent)
         Toast.makeText(this, "Downloading starting…", Toast.LENGTH_SHORT).show()
+    }
+
+    private val favoritesChangeListener: () -> Unit = {
+        runOnUiThread {
+            val current = mediaItem
+            if (!isFinishing && !isDestroyed && current != null) {
+                val isFav = com.frank.cleantvplayer.data.FavoritesRepository.getInstance(this)
+                    .isFavorite(current.type, getItemId())
+                updateFavoriteButton(isFav)
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        com.frank.cleantvplayer.data.FavoritesRepository.getInstance(this)
+            .removeChangeListener(favoritesChangeListener)
+        super.onDestroy()
     }
 
     private fun updateClearCacheButton() {

@@ -14,6 +14,22 @@ object M3uParser {
 
     private val ATTR_REGEX = Regex("""([a-zA-Z0-9_-]+)="([^"]*)"""")
 
+    /**
+     * Strips CR/LF and ASCII control characters and caps length to prevent header injection.
+     */
+    fun sanitizeHeaderValue(raw: String?, maxLen: Int = 512): String? {
+        if (raw.isNullOrBlank()) return null
+        val cleaned = buildString(raw.length.coerceAtMost(maxLen)) {
+            for (ch in raw) {
+                if (ch.code in 0x20..0x7E) {
+                    append(ch)
+                    if (length >= maxLen) break
+                }
+            }
+        }.trim()
+        return cleaned.ifBlank { null }
+    }
+
     fun parse(content: String, sourceUrl: String? = null, requireHttps: Boolean = true): ParseResult {
         val reader = BufferedReader(StringReader(content))
         var line: String? = reader.readLine()
@@ -105,8 +121,8 @@ object M3uParser {
                                 streamUrl = streamUrl,
                                 logoUrl = currentLogo?.ifBlank { null },
                                 groupTitle = group,
-                                userAgent = currentUserAgent?.ifBlank { null },
-                                httpReferrer = currentReferrer?.ifBlank { null },
+                                userAgent = sanitizeHeaderValue(currentUserAgent),
+                                httpReferrer = sanitizeHeaderValue(currentReferrer),
                                 tvgId = currentTvgId?.ifBlank { null },
                                 sourceUrl = sourceUrl,
                                 importedAt = System.currentTimeMillis()

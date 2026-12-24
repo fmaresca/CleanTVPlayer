@@ -17,14 +17,15 @@
 
         <ImageButton
             android:id="@+id/btnEpgBack"
-            android:layout_width="44dp"
-            android:layout_height="44dp"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
             android:background="?android:attr/selectableItemBackgroundBorderless"
             android:src="@android:drawable/ic_menu_revert"
             android:tint="@color/text_white"
             android:contentDescription="Back" />
 
         <TextView
+            android:id="@+id/tvPhoneEpgTitle"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
@@ -33,6 +34,18 @@
             android:textColor="@color/accent_gold"
             android:textSize="18sp"
             android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btnPhoneEpgFavorites"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:text="★ Favorites"
+            android:textSize="12sp"
+            android:textColor="@color/text_white"
+            android:backgroundTint="@color/card_background"
+            android:layout_marginEnd="6dp"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp" />
 
         <Button
             android:id="@+id/btnPhoneEpgDvr"
@@ -45,6 +58,11 @@
             android:paddingStart="10dp"
             android:paddingEnd="10dp" />
     </LinearLayout>
+
+    <com.frank.cleantvplayer.ui.search.CategorySearchBarView
+        android:id="@+id/phoneEpgSearchBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content" />
 
     <ProgressBar
         android:id="@+id/pbEpgLoading"

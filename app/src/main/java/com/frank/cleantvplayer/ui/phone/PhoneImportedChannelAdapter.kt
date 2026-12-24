@@ -23,19 +23,15 @@ class PhoneImportedChannelAdapter(
 
     override fun onBindViewHolder(holder: ViewHolder, position: Int) {
         val channel = channels[position]
+        val badgeText = com.frank.cleantvplayer.data.StreamHealthAndAlternateHelper.formatHealthBadge(channel.streamUrl, channel.name)
         holder.binding.tvChannelTitle.text = channel.name
-        holder.binding.tvProgramName.text = "Imported (${channel.groupTitle})"
+        holder.binding.tvProgramName.text = "Imported (${channel.groupTitle})$badgeText"
 
-        val logoUrl = channel.logoUrl
-        if (!logoUrl.isNullOrBlank()) {
-            Glide.with(holder.itemView.context)
-                .load(logoUrl)
-                .placeholder(R.color.card_background)
-                .error(R.color.card_background)
-                .into(holder.binding.ivChannelLogo)
-        } else {
-            holder.binding.ivChannelLogo.setImageResource(R.color.card_background)
-        }
+        com.frank.cleantvplayer.util.ChannelLogoHelper.loadChannelLogo(
+            holder.binding.ivChannelLogo,
+            channel.logoUrl,
+            channel.name
+        )
 
         holder.itemView.setOnClickListener {
             onChannelClick(channel)
@@ -78,8 +74,17 @@ class PhoneImportedChannelAdapter(
     override fun getItemCount(): Int = channels.size
 
     fun updateChannels(newChannels: List<ImportedChannel>) {
+        val oldList = channels.toList()
+        val diff = androidx.recyclerview.widget.DiffUtil.calculateDiff(object : androidx.recyclerview.widget.DiffUtil.Callback() {
+            override fun getOldListSize(): Int = oldList.size
+            override fun getNewListSize(): Int = newChannels.size
+            override fun areItemsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean =
+                oldList[oldItemPosition].id == newChannels[newItemPosition].id
+            override fun areContentsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean =
+                oldList[oldItemPosition] == newChannels[newItemPosition]
+        })
         channels.clear()
         channels.addAll(newChannels)
-        notifyDataSetChanged()
+        diff.dispatchUpdatesTo(this)
     }
 }

@@ -15,6 +15,7 @@ import android.provider.Settings
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
@@ -42,6 +43,7 @@ import com.frank.cleantvplayer.dvr.DvrScheduler
 import com.frank.cleantvplayer.dvr.DvrSeriesSyncWorker
 import com.frank.cleantvplayer.dvr.DvrServiceState
 import com.frank.cleantvplayer.dvr.DvrUiDialogs
+import com.frank.cleantvplayer.dvr.RetentionWorker
 import com.frank.cleantvplayer.util.FallbackPreferences
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -82,6 +84,18 @@ class DvrSchedulerActivity : AppCompatActivity() {
     private var recordedFilter = RecordedFilter.ALL
 
     private lateinit var contentContainer: LinearLayout
+    private lateinit var dvrSearchBar: com.frank.cleantvplayer.ui.search.CategorySearchBarView
+    private var dvrSearchQuery: String = ""
+    private val dvrVoiceLauncher = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val spoken = com.frank.cleantvplayer.ui.search.VoiceSearchHelper.extractQuery(result)
+        if (spoken != null) {
+            dvrSearchBar.setQueryText(spoken, triggerSearch = true, isSubmit = true)
+        } else {
+            dvrSearchBar.focusSearchInput()
+        }
+    }
     private lateinit var tvEngineStatusBtn: Button
     private lateinit var btnExactAlarm: Button
     private lateinit var tvTunerBadge: TextView
@@ -103,8 +117,15 @@ class DvrSchedulerActivity : AppCompatActivity() {
         }
     }
 
+    companion object {
+        const val EXTRA_INITIAL_TAB = "extra_initial_tab"
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (intent.getStringExtra(EXTRA_INITIAL_TAB).equals("RECORDED", ignoreCase = true)) {
+            currentTab = Tab.RECORDED
+        }
         buildRootUi()
         loadChannelsForPickers()
         DvrSeriesSyncWorker.schedule(this)
@@ -134,10 +155,50 @@ class DvrSchedulerActivity : AppCompatActivity() {
         }
     }
 
+    private var lastFocusedTabChildIndex: Int = -1
+    private var shouldRestoreTabFocus: Boolean = false
+
+    override fun onPause() {
+        shouldRestoreTabFocus = false
+        val focused = currentFocus
+        if (focused != null && ::contentContainer.isInitialized) {
+            var idx = -1
+            for (i in 0 until contentContainer.childCount) {
+                val child = contentContainer.getChildAt(i)
+                if (child === focused || (child is ViewGroup && child.findFocus() != null)) {
+                    idx = i
+                    break
+                }
+            }
+            if (idx >= 0) {
+                lastFocusedTabChildIndex = idx
+                shouldRestoreTabFocus = true
+            }
+        }
+        super.onPause()
+    }
+
     override fun onResume() {
         super.onResume()
         refreshHeader()
         renderActiveTab()
+        if (shouldRestoreTabFocus && ::contentContainer.isInitialized && contentContainer.childCount > 0) {
+            shouldRestoreTabFocus = false
+            val targetIdx = lastFocusedTabChildIndex.coerceIn(0, contentContainer.childCount - 1)
+            contentContainer.post {
+                val child = contentContainer.getChildAt(targetIdx)
+                if (child != null && child.visibility == View.VISIBLE) {
+                    if (!child.requestFocus()) {
+                        (child as? ViewGroup)?.let { vg ->
+                            for (j in 0 until vg.childCount) {
+                                val sub = vg.getChildAt(j)
+                                if (sub.isFocusable && sub.requestFocus()) break
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     override fun onDestroy() {
@@ -286,6 +347,43 @@ class DvrSchedulerActivity : AppCompatActivity() {
         }
         root.addView(tabStrip)
 
+        dvrSearchBar = com.frank.cleantvplayer.ui.search.CategorySearchBarView(this).apply {
+            configure(
+                categoryLabel = "DVR & Downloads",
+                historyScopeKey = "dvr",
+                hintText = "🔍 Search DVR recordings, passes & timers...",
+                allowEverythingScope = true
+            )
+            onVoiceRequested = { prompt ->
+                com.frank.cleantvplayer.ui.search.VoiceSearchHelper.launch(
+                    this@DvrSchedulerActivity,
+                    dvrVoiceLauncher,
+                    prompt,
+                    etQuery
+                )
+            }
+            onQueryChanged = { q, scope, isSubmit ->
+                if (scope == com.frank.cleantvplayer.ui.search.CategorySearchBarView.SearchScope.EVERYTHING && q.isNotBlank()) {
+                    startActivity(
+                        com.frank.cleantvplayer.ui.search.ScopedSearchActivity.createIntent(
+                            this@DvrSchedulerActivity,
+                            com.frank.cleantvplayer.ui.search.ScopedSearchActivity.CAT_EVERYTHING,
+                            q
+                        )
+                    )
+                    setScope(com.frank.cleantvplayer.ui.search.CategorySearchBarView.SearchScope.THIS_CATEGORY)
+                } else {
+                    dvrSearchQuery = q
+                    applyDvrSearchFilter(moveFocusToFirst = isSubmit)
+                }
+            }
+            onBackCleared = {
+                dvrSearchQuery = ""
+                applyDvrSearchFilter(moveFocusToFirst = false)
+            }
+        }
+        root.addView(dvrSearchBar)
+
         // Scrollable Tab Content
         val scrollView = ScrollView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
@@ -302,9 +400,69 @@ class DvrSchedulerActivity : AppCompatActivity() {
         root.addView(scrollView)
 
         setContentView(root)
+        if (!com.frank.cleantvplayer.util.DeviceModeManager.isTv(this)) {
+            com.frank.cleantvplayer.util.WindowInsetsHelper.applyEdgeToEdge(
+                this,
+                root,
+                root.getChildAt(0),
+                scrollView
+            )
+        }
         updateTabSelection()
         refreshHeader()
         renderActiveTab()
+        onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (::dvrSearchBar.isInitialized && dvrSearchBar.handleBackPress()) return
+                isEnabled = false
+                onBackPressedDispatcher.onBackPressed()
+            }
+        })
+    }
+
+    override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent?): Boolean {
+        if (keyCode == android.view.KeyEvent.KEYCODE_SEARCH && ::dvrSearchBar.isInitialized) {
+            dvrSearchBar.focusSearchInput()
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    private fun collectViewText(v: View, out: StringBuilder) {
+        if (v is TextView) {
+            out.append(' ').append(v.text ?: "")
+        } else if (v is android.view.ViewGroup) {
+            for (i in 0 until v.childCount) {
+                collectViewText(v.getChildAt(i), out)
+            }
+        }
+    }
+
+    private fun applyDvrSearchFilter(moveFocusToFirst: Boolean = false) {
+        if (!::dvrSearchBar.isInitialized || !::contentContainer.isInitialized) return
+        val q = dvrSearchQuery.trim()
+        var visibleCount = 0
+        var firstVisible: View? = null
+        for (i in 0 until contentContainer.childCount) {
+            val child = contentContainer.getChildAt(i)
+            if (q.isBlank()) {
+                child.visibility = View.VISIBLE
+                visibleCount++
+            } else {
+                val sb = StringBuilder()
+                collectViewText(child, sb)
+                val matches = com.frank.cleantvplayer.data.SearchMatcher.matchesText(q, sb.toString())
+                child.visibility = if (matches) View.VISIBLE else View.GONE
+                if (matches) {
+                    visibleCount++
+                    if (firstVisible == null) firstVisible = child
+                }
+            }
+        }
+        dvrSearchBar.updateResultStatus(visibleCount, "items")
+        if (moveFocusToFirst && q.isNotBlank() && firstVisible != null) {
+            firstVisible.requestFocus()
+        }
     }
 
     private fun updateTabSelection() {
@@ -372,6 +530,7 @@ class DvrSchedulerActivity : AppCompatActivity() {
     }
 
     private fun renderActiveTab() {
+        if (!::contentContainer.isInitialized) return
         if (currentTab == Tab.NOW_RECORDING) {
             val active = DvrServiceState.getSnapshot()
             val keys = active.map { it.recordingKey }
@@ -389,6 +548,9 @@ class DvrSchedulerActivity : AppCompatActivity() {
             Tab.SERIES_PASSES -> renderSeriesPassesTab()
             Tab.RECORDED -> renderRecordedTab()
             Tab.SETTINGS -> renderSettingsTab()
+        }
+        if (dvrSearchQuery.isNotBlank()) {
+            applyDvrSearchFilter(moveFocusToFirst = false)
         }
     }
 
@@ -810,12 +972,27 @@ class DvrSchedulerActivity : AppCompatActivity() {
             card.addView(tvTitle)
 
             val tvMeta = TextView(this).apply {
-                text = "${fmt.format(Date(rec.timestamp))} • $sizeStr • ${rec.source}"
+                text = "${fmt.format(Date(rec.timestamp))} • $sizeStr • ${rec.source}${rec.quality?.let { " ($it)" } ?: ""}"
                 setTextColor(ContextCompat.getColor(this@DvrSchedulerActivity, R.color.text_muted))
                 textSize = 12f
-                setPadding(0, dp(4), 0, dp(8))
+                setPadding(0, dp(4), 0, dp(4))
             }
             card.addView(tvMeta)
+
+            val lastMod = file.lastModified().takeIf { it > 0L } ?: rec.timestamp
+            val expBadge = RetentionWorker.formatExpirationBadge(lastMod)
+            if (expBadge != null) {
+                val tvExpire = TextView(this).apply {
+                    text = expBadge.first
+                    setTextColor(Color.parseColor(if (expBadge.second) "#FF5252" else "#FFB300"))
+                    textSize = 12f
+                    setTypeface(null, Typeface.BOLD)
+                    setPadding(0, 0, 0, dp(8))
+                }
+                card.addView(tvExpire)
+            } else {
+                tvMeta.setPadding(0, dp(4), 0, dp(8))
+            }
 
             val btnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             val btnPlay = Button(this).apply {
@@ -908,6 +1085,24 @@ class DvrSchedulerActivity : AppCompatActivity() {
                     renderActiveTab()
                 }
                 .show()
+        }
+
+        val currentProfile = DvrScheduler.getCompressionProfile(this)
+        addSettingButton("Recording Compression: ${currentProfile.label}") {
+            val profiles = DvrScheduler.CompressionProfile.values()
+            AlertDialog.Builder(this)
+                .setTitle("Recording Compression")
+                .setItems(profiles.map { it.label }.toTypedArray()) { _, which ->
+                    DvrScheduler.setCompressionProfile(this, profiles[which])
+                    renderActiveTab()
+                }
+                .show()
+        }
+
+        val onlyWhenIdle = DvrScheduler.isCompressOnlyWhenIdle(this)
+        addSettingButton("Only compress when no recording is active: ${if (onlyWhenIdle) "ON" else "OFF"}") {
+            DvrScheduler.setCompressOnlyWhenIdle(this, !onlyWhenIdle)
+            renderActiveTab()
         }
 
         addSettingButton("Exact Alarm Permission Settings") {
@@ -1070,16 +1265,23 @@ class DvrSchedulerActivity : AppCompatActivity() {
             "-15m" to { cal.add(Calendar.MINUTE, -15); updateSummary() },
             "+15m" to { cal.add(Calendar.MINUTE, 15); updateSummary() },
             "Pick" to {
-                DatePickerDialog(this, { _, y, m, d ->
-                    cal.set(Calendar.YEAR, y)
-                    cal.set(Calendar.MONTH, m)
-                    cal.set(Calendar.DAY_OF_MONTH, d)
-                    TimePickerDialog(this, { _, h, min ->
-                        cal.set(Calendar.HOUR_OF_DAY, h)
-                        cal.set(Calendar.MINUTE, min)
+                if (com.frank.cleantvplayer.util.DeviceModeManager.isTv(this)) {
+                    showTvDateTimeStepperDialog(cal) { newDurMin ->
+                        if (newDurMin != null) durationMin = newDurMin
                         updateSummary()
-                    }, cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE), true).show()
-                }, cal.get(Calendar.YEAR), cal.get(Calendar.MONTH), cal.get(Calendar.DAY_OF_MONTH)).show()
+                    }
+                } else {
+                    DatePickerDialog(this, { _, y, m, d ->
+                        cal.set(Calendar.YEAR, y)
+                        cal.set(Calendar.MONTH, m)
+                        cal.set(Calendar.DAY_OF_MONTH, d)
+                        TimePickerDialog(this, { _, h, min ->
+                            cal.set(Calendar.HOUR_OF_DAY, h)
+                            cal.set(Calendar.MINUTE, min)
+                            updateSummary()
+                        }, cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE), true).show()
+                    }, cal.get(Calendar.YEAR), cal.get(Calendar.MONTH), cal.get(Calendar.DAY_OF_MONTH)).show()
+                }
             }
         ).forEach { (lbl, act) ->
             val b = Button(this).apply {
@@ -1387,6 +1589,144 @@ class DvrSchedulerActivity : AppCompatActivity() {
                 }
                 refreshHeader()
                 renderActiveTab()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showTvDateTimeStepperDialog(
+        cal: Calendar,
+        onApplied: (durationMin: Int?) -> Unit
+    ) {
+        val working = (cal.clone() as Calendar).apply {
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val todayCal = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        var selectedDurationPreset: Int? = null
+        val dateFormat = SimpleDateFormat("EEE, MMM d", Locale.US)
+
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(14), dp(20), dp(14))
+        }
+
+        val tvPreview = TextView(this).apply {
+            textSize = 18f
+            setTextColor(ContextCompat.getColor(this@DvrSchedulerActivity, R.color.accent_gold))
+            setPadding(0, 0, 0, dp(12))
+        }
+        container.addView(tvPreview)
+
+        fun refreshPreview() {
+            val dateLabel = dateFormat.format(working.time)
+            val hh = working.get(Calendar.HOUR_OF_DAY)
+            val mm = working.get(Calendar.MINUTE)
+            val durLabel = selectedDurationPreset?.let { " • Duration: ${it}m" } ?: ""
+            tvPreview.text = String.format(Locale.US, "%s  %02d:%02d%s", dateLabel, hh, mm, durLabel)
+        }
+
+        fun addStepperRow(label: String, onMinus: () -> Unit, onPlus: () -> Unit): Pair<Button, Button> {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                setPadding(0, dp(4), 0, dp(4))
+            }
+            val tvLbl = TextView(this).apply {
+                text = label
+                textSize = 15f
+                setTextColor(Color.WHITE)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val btnMinus = Button(this).apply {
+                id = View.generateViewId()
+                text = " - "
+                isFocusable = true
+                setOnClickListener { onMinus(); refreshPreview() }
+            }
+            val btnPlus = Button(this).apply {
+                id = View.generateViewId()
+                text = " + "
+                isFocusable = true
+                setOnClickListener { onPlus(); refreshPreview() }
+            }
+            styleFocusableButton(btnMinus, Color.parseColor("#1F2633"), Color.WHITE)
+            styleFocusableButton(btnPlus, Color.parseColor("#1F2633"), Color.WHITE)
+            btnMinus.nextFocusRightId = btnPlus.id
+            btnPlus.nextFocusLeftId = btnMinus.id
+            row.addView(tvLbl)
+            row.addView(btnMinus)
+            row.addView(btnPlus)
+            container.addView(row)
+            return btnMinus to btnPlus
+        }
+
+        addStepperRow("Date (Today .. +14d)", onMinus = {
+            val testCal = (working.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -1) }
+            if (!testCal.before(todayCal)) working.add(Calendar.DAY_OF_YEAR, -1)
+        }, onPlus = {
+            val maxCal = (todayCal.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, 14) }
+            if (working.before(maxCal)) working.add(Calendar.DAY_OF_YEAR, 1)
+        })
+
+        addStepperRow("Hour", onMinus = {
+            working.add(Calendar.HOUR_OF_DAY, -1)
+        }, onPlus = {
+            working.add(Calendar.HOUR_OF_DAY, 1)
+        })
+
+        addStepperRow("Minute (5m steps)", onMinus = {
+            working.add(Calendar.MINUTE, -5)
+        }, onPlus = {
+            working.add(Calendar.MINUTE, 5)
+        })
+
+        val presetTitle = TextView(this).apply {
+            text = "Duration Preset"
+            textSize = 14f
+            setTextColor(Color.parseColor("#B0BEC5"))
+            setPadding(0, dp(10), 0, dp(4))
+        }
+        container.addView(presetTitle)
+
+        val presetRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val presets = listOf("30m" to 30, "1h" to 60, "2h" to 120, "3h" to 180)
+        val presetButtons = mutableListOf<Button>()
+        presets.forEach { (lbl, mins) ->
+            val btn = Button(this).apply {
+                id = View.generateViewId()
+                text = lbl
+                isFocusable = true
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = dp(6)
+                }
+                setOnClickListener {
+                    selectedDurationPreset = mins
+                    refreshPreview()
+                }
+            }
+            styleFocusableButton(btn, Color.parseColor("#1F2633"), Color.WHITE)
+            presetButtons.add(btn)
+            presetRow.addView(btn)
+        }
+        for (i in presetButtons.indices) {
+            if (i > 0) presetButtons[i].nextFocusLeftId = presetButtons[i - 1].id
+            if (i < presetButtons.lastIndex) presetButtons[i].nextFocusRightId = presetButtons[i + 1].id
+        }
+        container.addView(presetRow)
+
+        refreshPreview()
+        AlertDialog.Builder(this)
+            .setTitle("Select Date, Time & Duration")
+            .setView(container)
+            .setPositiveButton("Apply") { _, _ ->
+                cal.timeInMillis = working.timeInMillis
+                onApplied(selectedDurationPreset)
             }
             .setNegativeButton("Cancel", null)
             .show()

@@ -23,7 +23,11 @@ class VideoDetailsActivity : FragmentActivity() {
         setContentView(R.layout.activity_details)
 
         if (savedInstanceState == null) {
-            val mediaItem = intent.getSerializableExtra(EXTRA_MEDIA_ITEM) as? MediaItem
+            val mediaItem = androidx.core.content.IntentCompat.getSerializableExtra(
+                intent,
+                EXTRA_MEDIA_ITEM,
+                MediaItem::class.java
+            )
             val fragment = VideoDetailsFragment.newInstance(mediaItem)
             supportFragmentManager.beginTransaction()
                 .replace(R.id.details_fragment_container, fragment)

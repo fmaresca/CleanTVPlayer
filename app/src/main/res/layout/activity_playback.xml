@@ -13,13 +13,23 @@
         app:show_timeout="5000"
         app:resize_mode="fit" />
 
-    <!-- Top Action Controls Overlay -->
+    <!-- Top Action Controls Overlay (Horizontally scrollable for portrait/narrow screens) -->
+    <HorizontalScrollView
+        android:id="@+id/topControlsScroll"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|end"
+        android:layout_margin="16dp"
+        android:scrollbars="none"
+        android:fadeScrollbars="false"
+        android:clipToPadding="false"
+        android:focusable="false"
+        android:visibility="gone">
+
     <LinearLayout
         android:id="@+id/topControlsLayout"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_gravity="top|end"
-        android:layout_margin="24dp"
         android:orientation="horizontal"
         android:gravity="center_vertical"
         android:descendantFocusability="afterDescendants">
@@ -103,6 +113,63 @@
             android:focusable="true" />
 
         <Button
+            android:id="@+id/btnAspect"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="12dp"
+            android:text="Aspect: Fit"
+            android:textColor="@color/text_white"
+            android:background="@drawable/bg_player_control_btn"
+            app:backgroundTint="@null"
+            android:paddingStart="14dp"
+            android:paddingEnd="14dp"
+            android:focusable="true" />
+
+        <Button
+            android:id="@+id/btnChannels"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="12dp"
+            android:text="Channels"
+            android:textColor="@color/text_white"
+            android:background="@drawable/bg_player_control_btn"
+            app:backgroundTint="@null"
+            android:paddingStart="14dp"
+            android:paddingEnd="14dp"
+            android:focusable="true"
+            android:visibility="gone" />
+
+        <Button
+            android:id="@+id/btnJumpToLive"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="12dp"
+            android:text="● LIVE"
+            android:textColor="@color/primary_dark"
+            android:background="@drawable/bg_player_control_btn_gold"
+            app:backgroundTint="@null"
+            android:paddingStart="14dp"
+            android:paddingEnd="14dp"
+            android:textStyle="bold"
+            android:focusable="true"
+            android:visibility="gone" />
+
+        <Button
+            android:id="@+id/btnRecordLive"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="12dp"
+            android:text="● Rec"
+            android:textColor="#FF6B6B"
+            android:background="@drawable/bg_player_control_btn"
+            app:backgroundTint="@null"
+            android:paddingStart="14dp"
+            android:paddingEnd="14dp"
+            android:textStyle="bold"
+            android:focusable="true"
+            android:visibility="gone" />
+
+        <Button
             android:id="@+id/btnFavorite"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
@@ -152,6 +219,7 @@
             android:mediaRouteTypes="user"
             android:visibility="gone" />
     </LinearLayout>
+    </HorizontalScrollView>
 
     <TextView
         android:id="@+id/tvSeekFeedback"

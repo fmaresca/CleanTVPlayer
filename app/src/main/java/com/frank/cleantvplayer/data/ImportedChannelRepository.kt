@@ -31,6 +31,8 @@ class ImportedChannelRepository private constructor(private val context: Context
         }
     }
 
+    @Volatile private var quarantined = false
+
     @Synchronized
     private fun loadData(): StorageContainer {
         if (cachedData != null) return cachedData!!
@@ -38,12 +40,66 @@ class ImportedChannelRepository private constructor(private val context: Context
             cachedData = StorageContainer()
             return cachedData!!
         }
+        val raw = try {
+            storageFile.readText(Charsets.UTF_8)
+        } catch (_: java.io.IOException) {
+            quarantined = true
+            return StorageContainer()
+        }
+        if (raw.isBlank()) {
+            cachedData = StorageContainer()
+            return cachedData!!
+        }
         return try {
-            val json = storageFile.readText()
-            val data = gson.fromJson(json, StorageContainer::class.java) ?: StorageContainer()
+            val obj = com.google.gson.JsonParser.parseString(raw).asJsonObject
+            val sourceUrl = (obj.get("source_url") ?: obj.get("sourceUrl"))
+                ?.takeIf { !it.isJsonNull }?.asString
+            val lastUpdated = (obj.get("last_updated") ?: obj.get("lastUpdated"))
+                ?.takeIf { !it.isJsonNull }?.asLong ?: 0L
+            val channels = mutableListOf<ImportedChannel>()
+            val arr = obj.getAsJsonArray("channels")
+            if (arr != null) {
+                for (el in arr) {
+                    if (!el.isJsonObject) {
+                        runCatching { android.util.Log.w("ImportedChannelRepo", "Skipping non-object channel element") }
+                        continue
+                    }
+                    try {
+                        val ch = gson.fromJson(el, ImportedChannel::class.java)
+                        if (ch != null) channels.add(ch)
+                    } catch (_: Exception) {}
+                }
+            }
+            val data = StorageContainer(sourceUrl = sourceUrl, lastUpdated = lastUpdated, channels = channels)
+            quarantined = false
             cachedData = data
             data
+        } catch (_: com.google.gson.JsonParseException) {
+            val bak = com.frank.cleantvplayer.util.AtomicFileHelper.quarantineFile(storageFile)
+            quarantined = (bak == null)
+            StorageContainer()
+        } catch (_: IllegalStateException) {
+            val bak = com.frank.cleantvplayer.util.AtomicFileHelper.quarantineFile(storageFile)
+            quarantined = (bak == null)
+            StorageContainer()
+        } catch (_: ClassCastException) {
+            val bak = com.frank.cleantvplayer.util.AtomicFileHelper.quarantineFile(storageFile)
+            quarantined = (bak == null)
+            StorageContainer()
+        } catch (_: NumberFormatException) {
+            val bak = com.frank.cleantvplayer.util.AtomicFileHelper.quarantineFile(storageFile)
+            quarantined = (bak == null)
+            StorageContainer()
+        } catch (_: UnsupportedOperationException) {
+            val bak = com.frank.cleantvplayer.util.AtomicFileHelper.quarantineFile(storageFile)
+            quarantined = (bak == null)
+            StorageContainer()
+        } catch (_: IllegalArgumentException) {
+            val bak = com.frank.cleantvplayer.util.AtomicFileHelper.quarantineFile(storageFile)
+            quarantined = (bak == null)
+            StorageContainer()
         } catch (_: Exception) {
+            quarantined = true
             StorageContainer()
         }
     }
@@ -65,6 +121,7 @@ class ImportedChannelRepository private constructor(private val context: Context
 
     @Synchronized
     fun saveChannels(channels: List<ImportedChannel>, sourceUrl: String? = null) {
+        if (quarantined && channels.isEmpty()) return
         val currentSource = sourceUrl ?: loadData().sourceUrl
         val newContainer = StorageContainer(
             sourceUrl = currentSource,
@@ -73,10 +130,11 @@ class ImportedChannelRepository private constructor(private val context: Context
         )
         try {
             val json = gson.toJson(newContainer)
-            storageFile.writeText(json)
+            com.frank.cleantvplayer.util.AtomicFileHelper.writeTextAtomic(storageFile, json)
+            quarantined = false
             cachedData = newContainer
-        } catch (e: Exception) {
-            e.printStackTrace()
+        } catch (t: Throwable) {
+            t.printStackTrace()
         }
     }
 
@@ -92,10 +150,11 @@ class ImportedChannelRepository private constructor(private val context: Context
         )
         try {
             val json = gson.toJson(newContainer)
-            storageFile.writeText(json)
+            com.frank.cleantvplayer.util.AtomicFileHelper.writeTextAtomic(storageFile, json)
+            quarantined = false
             cachedData = newContainer
-        } catch (e: Exception) {
-            e.printStackTrace()
+        } catch (t: Throwable) {
+            t.printStackTrace()
         }
     }
 
@@ -113,20 +172,8 @@ class ImportedChannelRepository private constructor(private val context: Context
                 storageFile.delete()
             }
             cachedData = StorageContainer()
-        } catch (e: Exception) {
-            e.printStackTrace()
+        } catch (t: Throwable) {
+            t.printStackTrace()
         }
-    }
-
-    @Synchronized
-    fun getGroups(): List<String> {
-        val set = linkedSetOf<String>()
-        getChannels().forEach { set.add(it.groupTitle) }
-        return set.toList()
-    }
-
-    @Synchronized
-    fun getChannelsByGroup(group: String): List<ImportedChannel> {
-        return getChannels().filter { it.groupTitle.equals(group, ignoreCase = true) }
     }
 }

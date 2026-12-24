@@ -21,12 +21,18 @@ import com.frank.cleantvplayer.util.DeviceModeManager
 import kotlinx.coroutines.launch
 
 class LoginActivity : FragmentActivity() {
+    companion object {
+        const val EXTRA_FROM_LOGOUT = "extra_from_logout"
+        private val autoLoginAttemptedThisProcess = java.util.concurrent.atomic.AtomicBoolean(false)
+    }
+
     private lateinit var binding: ActivityLoginBinding
     private lateinit var authRepository: AuthRepository
     private var isPasswordVisible: Boolean = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
 
         // Lock to landscape only on TV devices; phones support portrait and rotation
         val isTv = DeviceModeManager.isTv(this)
@@ -38,20 +44,75 @@ class LoginActivity : FragmentActivity() {
 
         binding = ActivityLoginBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        if (!isTv) {
+            com.frank.cleantvplayer.util.WindowInsetsHelper.applyEdgeToEdge(this, binding.root)
+        }
 
         authRepository = AuthRepository(this)
 
         binding.cbRememberMe.isChecked = authRepository.isRememberMeEnabled()
+        if (com.frank.cleantvplayer.data.ProviderConfigLoader.isUsingCustomBaseUrl(this)) {
+            binding.tvLoginError.text = "Using custom HTTPS server URL"
+            binding.tvLoginError.visibility = View.VISIBLE
+        }
         authRepository.lastStorageError?.let { err ->
             binding.tvLoginError.text = err
             binding.tvLoginError.visibility = View.VISIBLE
         }
 
+        val fromLogout = intent.getBooleanExtra(EXTRA_FROM_LOGOUT, false)
         val savedUser = authRepository.getSavedUsername()
         val savedPass = authRepository.getSavedPassword()
-        if (!savedUser.isNullOrBlank() && !savedPass.isNullOrEmpty()) {
+        val rememberEnabled = authRepository.isRememberMeEnabled()
+        val originMatches = authRepository.isSavedPasswordValidForOrigin()
+        binding.cbRememberMe.isChecked = rememberEnabled
+
+        if (!savedUser.isNullOrBlank()) {
             binding.etUsername.setText(savedUser)
+        }
+        val shouldPrefillPass = rememberEnabled && !savedPass.isNullOrEmpty() && originMatches
+        if (shouldPrefillPass) {
             binding.etPassword.setText(savedPass)
+        }
+
+        binding.btnClearSavedLogin.visibility = if (!savedUser.isNullOrBlank()) View.VISIBLE else View.GONE
+        binding.btnClearSavedLogin.setOnClickListener {
+            DialogManager.showConfirm(
+                activity = this,
+                title = "Clear Saved Login?",
+                message = "Remove saved username and password from this device? You will need to type them next time.",
+                positiveLabel = "Clear",
+                negativeLabel = "Cancel",
+                isDestructive = true
+            ) {
+                authRepository.clearSavedCredentials()
+                binding.etUsername.setText("")
+                binding.etPassword.setText("")
+                binding.cbRememberMe.isChecked = false
+                binding.btnClearSavedLogin.visibility = View.GONE
+                binding.etUsername.requestFocus()
+                Toast.makeText(this, "Saved login cleared", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        // Smart initial focus: empty user -> user; user prefilled & pass empty -> pass; both prefilled -> Sign In
+        when {
+            savedUser.isNullOrBlank() -> binding.etUsername.post { binding.etUsername.requestFocus() }
+            !shouldPrefillPass -> binding.etPassword.post { binding.etPassword.requestFocus() }
+            else -> binding.btnSignIn.post { binding.btnSignIn.requestFocus() }
+        }
+
+        val doAutoLogin = AuthRepository.shouldAutoLogin(
+            rememberMeEnabled = rememberEnabled,
+            hasUsername = !savedUser.isNullOrBlank(),
+            hasPassword = !savedPass.isNullOrEmpty(),
+            originMatches = originMatches,
+            fromLogout = fromLogout,
+            requireManualLogin = authRepository.isRequireManualLogin(),
+            alreadyAttemptedThisProcess = autoLoginAttemptedThisProcess.get()
+        )
+        if (doAutoLogin && savedUser != null && savedPass != null) {
+            autoLoginAttemptedThisProcess.set(true)
             performLogin(savedUser, savedPass)
         }
 
@@ -72,7 +133,7 @@ class LoginActivity : FragmentActivity() {
 
         binding.btnSignIn.setOnClickListener {
             val user = binding.etUsername.text.toString().trim()
-            val pass = binding.etPassword.text.toString().trim()
+            val pass = binding.etPassword.text.toString() // Never trim password!
 
             if (user.isEmpty() || pass.isEmpty()) {
                 Toast.makeText(this, "Please enter username and password", Toast.LENGTH_SHORT).show()
@@ -84,6 +145,25 @@ class LoginActivity : FragmentActivity() {
 
         binding.btnSettings.setOnClickListener {
             showServerSettingsDialog()
+        }
+
+        binding.tvVersionFooter.text = com.frank.cleantvplayer.util.AppVersionHelper.formatVersionLabel(this)
+        binding.tvVersionFooter.setOnFocusChangeListener { v, hasFocus ->
+            (v as? android.widget.TextView)?.setTextColor(
+                androidx.core.content.ContextCompat.getColor(
+                    this,
+                    if (hasFocus) R.color.accent_gold else R.color.text_muted
+                )
+            )
+            v.scaleX = if (hasFocus) 1.06f else 1.0f
+            v.scaleY = if (hasFocus) 1.06f else 1.0f
+        }
+        binding.tvVersionFooter.setOnClickListener {
+            com.frank.cleantvplayer.util.AppVersionHelper.showBuildDetailsDialog(this, isPhone = !isTv)
+        }
+        binding.tvVersionFooter.setOnLongClickListener {
+            com.frank.cleantvplayer.util.AppVersionHelper.showBuildDetailsDialog(this, isPhone = !isTv)
+            true
         }
     }
 
@@ -109,8 +189,8 @@ class LoginActivity : FragmentActivity() {
                             ).show()
                         }
                     } else {
-                        authRepository.setRememberMeEnabled(false)
-                        authRepository.clearSavedCredentials(resetRememberDefault = false)
+                        authRepository.saveUsernameOnly(user)
+                        authRepository.removeSavedPasswordOnly()
                     }
 
                     Toast.makeText(this@LoginActivity, "Login successful", Toast.LENGTH_SHORT).show()
@@ -186,12 +266,13 @@ class LoginActivity : FragmentActivity() {
             text = "DaoTV Labs & Fallbacks"
             setOnClickListener {
                 val labels = arrayOf(
-                    "Thai Subtitle Scraper / Local Import",
+                    "Show Thai subtitle search in CC menu",
                     "Thai Voice Search (th-TH)",
                     "Aggressive Client Retry & Dialogs",
-                    "Local Offline Favorites Cache",
+                    "Local-only favorites (pause provider sync)",
                     "Background DVR Engine",
-                    "Home-screen Channels (Android TV)"
+                    "Home-screen Channels (Android TV)",
+                    "Live TV Timeshift Buffer (uses extra RAM; applies on next playback start)"
                 )
                 val checked = booleanArrayOf(
                     com.frank.cleantvplayer.util.FallbackPreferences.isThaiSubtitlesEnabled(this@LoginActivity),
@@ -199,7 +280,8 @@ class LoginActivity : FragmentActivity() {
                     com.frank.cleantvplayer.util.FallbackPreferences.isAggressiveRetryEnabled(this@LoginActivity),
                     com.frank.cleantvplayer.util.FallbackPreferences.isLocalFavoritesCacheEnabled(this@LoginActivity),
                     com.frank.cleantvplayer.util.FallbackPreferences.isDvrEnabled(this@LoginActivity),
-                    com.frank.cleantvplayer.util.FallbackPreferences.isHomeScreenChannelsEnabled(this@LoginActivity)
+                    com.frank.cleantvplayer.util.FallbackPreferences.isHomeScreenChannelsEnabled(this@LoginActivity),
+                    com.frank.cleantvplayer.util.FallbackPreferences.isLiveTimeshiftBufferEnabled(this@LoginActivity)
                 )
 
                 val currentPreset = com.frank.cleantvplayer.util.FallbackPreferences.getPlaybackBufferPreset(this@LoginActivity)
@@ -220,6 +302,7 @@ class LoginActivity : FragmentActivity() {
                                     com.frank.cleantvplayer.tv.HomeScreenSyncManager.triggerSync(this@LoginActivity.applicationContext, "toggle_on")
                                 }
                             }
+                            6 -> com.frank.cleantvplayer.util.FallbackPreferences.setLiveTimeshiftBufferEnabled(this@LoginActivity, isChecked)
                         }
                     }
                     .setNeutralButton("Buffer: $currentPreset") { _, _ ->
@@ -230,7 +313,7 @@ class LoginActivity : FragmentActivity() {
                             .setSingleChoiceItems(presets, sel) { d, w ->
                                 val chosen = if (w == 1) com.frank.cleantvplayer.util.FallbackPreferences.BUFFER_PRESET_LARGE else com.frank.cleantvplayer.util.FallbackPreferences.BUFFER_PRESET_STANDARD
                                 com.frank.cleantvplayer.util.FallbackPreferences.setPlaybackBufferPreset(this@LoginActivity, chosen)
-                                Toast.makeText(this@LoginActivity, "Playback buffer set to: $chosen", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(this@LoginActivity, "Playback buffer set to: $chosen (applies on next playback start)", Toast.LENGTH_SHORT).show()
                                 d.dismiss()
                             }
                             .setNegativeButton("Cancel", null)
@@ -254,17 +337,31 @@ class LoginActivity : FragmentActivity() {
         layout.addView(btnLabs)
         layout.addView(btnImportM3u)
 
-        AlertDialog.Builder(this)
-            .setTitle("Provider Server Settings")
-            .setView(layout)
-            .setPositiveButton("Save") { _, _ ->
+        com.frank.cleantvplayer.util.TvActionBarDialogHelper.showWithStickyActionBar(
+            context = this,
+            title = "Provider Server Settings",
+            bodyView = layout,
+            wrapInScrollView = true,
+            saveLabel = "Save",
+            cancelLabel = "Cancel",
+            isDirty = {
+                etBaseUrl.text.toString().trim() != config.baseUrl ||
+                    etUserAgent.text.toString().trim() != config.userAgent
+            },
+            onSave = { handle ->
                 val newUrl = etBaseUrl.text.toString().trim()
                 val newUa = etUserAgent.text.toString().trim()
-                ProviderConfig.saveOverrides(this, newUrl, newUa)
-                com.frank.cleantvplayer.data.MediaApiClient.getInstance(this).reloadConfig()
-                Toast.makeText(this, "Settings saved", Toast.LENGTH_SHORT).show()
+                com.frank.cleantvplayer.data.ProviderConfigLoader.confirmBaseUrlChangeIfNeeded(
+                    this,
+                    config.baseUrl,
+                    newUrl
+                ) {
+                    ProviderConfig.saveOverrides(this, newUrl, newUa)
+                    com.frank.cleantvplayer.data.MediaApiClient.getInstance(this).reloadConfig()
+                    Toast.makeText(this, "Settings saved", Toast.LENGTH_SHORT).show()
+                    handle.dialog.dismiss()
+                }
             }
-            .setNegativeButton("Cancel", null)
-            .show()
+        )
     }
 }

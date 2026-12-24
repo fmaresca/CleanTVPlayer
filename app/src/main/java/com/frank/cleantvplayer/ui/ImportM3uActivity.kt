@@ -39,6 +39,9 @@ class ImportM3uActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         binding = ActivityImportM3uBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        if (!com.frank.cleantvplayer.util.DeviceModeManager.isTv(this)) {
+            com.frank.cleantvplayer.util.WindowInsetsHelper.applyEdgeToEdge(this, binding.root)
+        }
 
         repository = ImportedChannelRepository.getInstance(this)
 
@@ -66,6 +69,13 @@ class ImportM3uActivity : AppCompatActivity() {
             val thUrl = "https://iptv-org.github.io/iptv/countries/th.m3u"
             binding.etPlaylistUrl.setText(thUrl)
             importFromUrl(thUrl, playlistTag = "thailand")
+        }
+        binding.btnImportThailand.setOnLongClickListener {
+            showPresetPlaylistsDialog()
+            true
+        }
+        binding.btnImportPresets.setOnClickListener {
+            showPresetPlaylistsDialog()
         }
 
         binding.btnImportUrl.setOnClickListener {
@@ -155,6 +165,7 @@ class ImportM3uActivity : AppCompatActivity() {
         binding.progressBar.visibility = if (loading) View.VISIBLE else View.GONE
         binding.btnImportNewsEnglish.isEnabled = !loading
         binding.btnImportThailand.isEnabled = !loading
+        binding.btnImportPresets.isEnabled = !loading
         binding.btnImportUrl.isEnabled = !loading
         binding.btnImportFile.isEnabled = !loading
         binding.btnRefresh.isEnabled = !loading && repository.getChannels().isNotEmpty()
@@ -183,50 +194,36 @@ class ImportM3uActivity : AppCompatActivity() {
         }
     }
 
+    private fun showPresetPlaylistsDialog() {
+        val presets = com.frank.cleantvplayer.data.StreamHealthAndAlternateHelper.PRESET_PLAYLISTS
+        val labels = presets.map { it.first }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Open Playlist Presets")
+            .setItems(labels) { _, idx ->
+                val (label, url) = presets[idx]
+                binding.etPlaylistUrl.setText(url)
+                importFromUrl(url, playlistTag = label.lowercase(Locale.US).replace(" ", "-"))
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
     private fun importFromUrl(urlString: String, playlistTag: String? = null) {
         val tag = playlistTag ?: if (urlString.contains("/th.m3u")) "thailand" else urlString
         setLoading(true)
         lifecycleScope.launch(Dispatchers.IO) {
             try {
-                val maxBytes = 15L * 1024L * 1024L
-                val client = OkHttpClient.Builder()
-                    .connectTimeout(15, TimeUnit.SECONDS)
-                    .readTimeout(20, TimeUnit.SECONDS)
-                    .followRedirects(true)
-                    .followSslRedirects(true)
-                    .build()
-                val request = Request.Builder()
-                    .url(urlString)
-                    .header("User-Agent", "Mozilla/5.0 DaoTV")
-                    .build()
-                val content = client.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) {
-                        withContext(Dispatchers.Main) {
-                            setLoading(false)
-                            showErrorDialog("HTTP Error", "Server responded with HTTP ${response.code}")
-                        }
-                        return@launch
+                val (code, content) = com.frank.cleantvplayer.data.StreamHealthAndAlternateHelper.fetchBounded(
+                    url = urlString,
+                    requireHttps = true,
+                    maxBytes = com.frank.cleantvplayer.data.StreamHealthAndAlternateHelper.MAX_PLAYLIST_BYTES
+                )
+                if (code !in 200..299) {
+                    withContext(Dispatchers.Main) {
+                        setLoading(false)
+                        showErrorDialog("HTTP Error", "Server responded with HTTP $code")
                     }
-                    val body = response.body ?: throw IllegalStateException("Empty response body")
-                    val contentLength = body.contentLength()
-                    if (contentLength > maxBytes) {
-                        throw IllegalStateException("Playlist exceeds 15 MB size limit")
-                    }
-                    val out = ByteArrayOutputStream()
-                    body.byteStream().use { input ->
-                        val buffer = ByteArray(16384)
-                        var totalRead = 0L
-                        while (true) {
-                            val read = input.read(buffer)
-                            if (read == -1) break
-                            totalRead += read
-                            if (totalRead > maxBytes) {
-                                throw IllegalStateException("Playlist exceeds 15 MB size limit")
-                            }
-                            out.write(buffer, 0, read)
-                        }
-                    }
-                    out.toString(Charsets.UTF_8.name())
+                    return@launch
                 }
 
                 val result = M3uParser.parse(content, sourceUrl = tag, requireHttps = true)
@@ -236,6 +233,15 @@ class ImportM3uActivity : AppCompatActivity() {
                     setLoading(false)
                     refreshStatus()
                     showImportSummary(result)
+                }
+
+                // Non-blocking background health probe across ALL imported channels in batches of 20
+                result.imported.chunked(20).forEach { batch ->
+                    com.frank.cleantvplayer.data.StreamHealthAndAlternateHelper.probeChannelsBounded(
+                        batch,
+                        maxConcurrency = 5
+                    )
+                    com.frank.cleantvplayer.data.StreamHealthAndAlternateHelper.saveHealthCache(applicationContext)
                 }
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {

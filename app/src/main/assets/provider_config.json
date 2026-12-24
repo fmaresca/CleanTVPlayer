@@ -13,6 +13,7 @@
   "seriesLinksPath": "/4/series/links/",
   "liveLinksPath": "/4/live-tv/links/",
   "searchPath": "/4/search/",
+  "tagsPath": "/4/tag/",
   "epgUrl": "https://api.viu.rs/epgjson.php",
   "epgTagsUrl": "https://api.viu.rs/epg_tags.php"
 }

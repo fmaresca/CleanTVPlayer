@@ -36,6 +36,8 @@ object DvrScheduler {
     private const val KEY_DEFAULT_POST_PADDING_MS = "pref_default_post_padding_ms"
     private const val KEY_MAX_CONCURRENT_TUNERS = "pref_max_concurrent_tuners"
     private const val KEY_MIN_FREE_SPACE_BYTES = "pref_min_free_space_bytes"
+    private const val KEY_COMPRESSION_PROFILE = "pref_compression_profile"
+    private const val KEY_COMPRESS_ONLY_WHEN_IDLE = "pref_compress_only_when_idle"
 
     const val EXTRA_RECORDING_KEY = "extra_recording_key"
 
@@ -53,6 +55,12 @@ object DvrScheduler {
 
     enum class JobStatus {
         SCHEDULED, RECORDING, COMPLETED, FAILED, CANCELLED
+    }
+
+    enum class CompressionProfile(val label: String, val maxHeight: Int) {
+        OFF("Original — No Re-encoding", Int.MAX_VALUE),
+        TV_1080P_HEVC("1080p HEVC — Best for Large TVs", 1080),
+        COMPACT_720P_HEVC("720p HEVC — Maximum Savings", 720)
     }
 
     data class ScheduledDvrJob(
@@ -195,6 +203,27 @@ object DvrScheduler {
     fun setMinFreeSpaceBytes(context: Context, bytes: Long) {
         context.getSharedPreferences(PREFS_DVR, Context.MODE_PRIVATE)
             .edit().putLong(KEY_MIN_FREE_SPACE_BYTES, bytes.coerceAtLeast(100L * 1024L * 1024L)).apply()
+    }
+
+    fun getCompressionProfile(context: Context): CompressionProfile {
+        val raw = context.getSharedPreferences(PREFS_DVR, Context.MODE_PRIVATE)
+            .getString(KEY_COMPRESSION_PROFILE, CompressionProfile.TV_1080P_HEVC.name)
+        return raw?.let { runCatching { CompressionProfile.valueOf(it) }.getOrNull() }
+            ?: CompressionProfile.TV_1080P_HEVC
+    }
+
+    fun setCompressionProfile(context: Context, profile: CompressionProfile) {
+        context.getSharedPreferences(PREFS_DVR, Context.MODE_PRIVATE)
+            .edit().putString(KEY_COMPRESSION_PROFILE, profile.name).apply()
+    }
+
+    fun isCompressOnlyWhenIdle(context: Context): Boolean =
+        context.getSharedPreferences(PREFS_DVR, Context.MODE_PRIVATE)
+            .getBoolean(KEY_COMPRESS_ONLY_WHEN_IDLE, true)
+
+    fun setCompressOnlyWhenIdle(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_DVR, Context.MODE_PRIVATE)
+            .edit().putBoolean(KEY_COMPRESS_ONLY_WHEN_IDLE, enabled).apply()
     }
 
     // --- Quick Schedule Dialog ---
@@ -594,7 +623,6 @@ object DvrScheduler {
             putExtra(DvrRecorderService.EXTRA_SERIES_RULE_ID, job.seriesRuleId)
             putExtra(DvrRecorderService.EXTRA_KEEP_POLICY, job.keepPolicy.name)
             putExtra(DvrRecorderService.EXTRA_KEEP_COUNT, job.keepCount)
-            putExtra(DvrRecorderService.EXTRA_TOKEN, AuthRepository(context).token)
         }
         return PendingIntent.getBroadcast(
             context,
@@ -701,6 +729,7 @@ object DvrScheduler {
         val conflictingActive: List<DvrServiceState.ActiveRecordingInfo>
     ) {
         val isEmpty: Boolean get() = conflictingJobs.isEmpty() && conflictingActive.isEmpty()
+        val hasConflict: Boolean get() = !isEmpty
         fun summary(): String = (
             conflictingJobs.map { it.title } +
                 conflictingActive.map { "${it.title} (Recording Now)" }
@@ -720,6 +749,19 @@ object DvrScheduler {
         val jobs = getScheduledJobs(context).filter { it.status == JobStatus.SCHEDULED }
         val active = DvrServiceState.getSnapshot()
         return findConflictResult(jobs, active, startMs, endMs, excludeKey, maxConcurrentTuners)
+    }
+
+    fun checkImmediateRecordingConflict(
+        context: Context,
+        durationMs: Long,
+        nowMs: Long = System.currentTimeMillis()
+    ): ConflictResult {
+        return findConflictResult(
+            context = context,
+            startMs = nowMs,
+            endMs = nowMs + durationMs.coerceAtLeast(60_000L),
+            maxConcurrentTuners = getMaxConcurrentTuners(context)
+        )
     }
 
     fun findConflictResult(
@@ -1030,5 +1072,73 @@ object DvrScheduler {
             .edit()
             .putString(KEY_SCHEDULED_JOBS, gson.toJson(jobs))
             .apply()
+    }
+
+    @Synchronized
+    internal fun restoreScheduledJobFromBackup(context: Context, job: ScheduledDvrJob) {
+        val normalized = job.normalized()
+        if (normalized.recordingKey.isBlank() || normalized.title.isBlank()) return
+        saveScheduledJob(context, normalized)
+        if (normalized.status == JobStatus.SCHEDULED &&
+            normalized.effectiveEndMs > System.currentTimeMillis() &&
+            FallbackPreferences.isDvrEnabled(context)
+        ) {
+            val am = runCatching { context.getSystemService(Context.ALARM_SERVICE) }.getOrNull()
+            if (am is AlarmManager) {
+                runCatching { scheduleJob(context, normalized, allowInexact = true) }
+            }
+        }
+    }
+
+    @Synchronized
+    internal fun cancelAlarmOnly(context: Context, recordingKey: String) {
+        if (recordingKey.isBlank()) return
+        val am = runCatching { context.getSystemService(Context.ALARM_SERVICE) }.getOrNull() as? AlarmManager
+            ?: return
+        val requestCode = recordingKey.hashCode()
+        val intent = Intent(context, DvrAlarmReceiver::class.java).apply {
+            action = "com.frank.cleantvplayer.action.DVR_ALARM.$requestCode"
+        }
+        val pi = PendingIntent.getBroadcast(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+        )
+        if (pi != null) {
+            runCatching { am.cancel(pi) }
+            runCatching { pi.cancel() }
+        }
+    }
+
+    @Synchronized
+    internal fun rescheduleFutureScheduledJobs(
+        context: Context,
+        jobs: List<ScheduledDvrJob>,
+        nowMs: Long = System.currentTimeMillis()
+    ) {
+        if (!FallbackPreferences.isDvrEnabled(context)) return
+        val am = runCatching { context.getSystemService(Context.ALARM_SERVICE) }.getOrNull() as? AlarmManager
+            ?: return
+        @Suppress("UNUSED_VARIABLE")
+        val unused = am
+        jobs.forEach { raw ->
+            val job = raw.normalized()
+            if (job.status == JobStatus.SCHEDULED && job.effectiveEndMs > nowMs) {
+                runCatching { scheduleJob(context, job, allowInexact = true) }
+            }
+        }
+    }
+
+    @Synchronized
+    internal fun replaceAllScheduledJobs(context: Context, jobs: List<ScheduledDvrJob>) {
+        saveScheduledJobsList(context, jobs.map { it.normalized() })
+        notifyListeners()
+    }
+
+    @Synchronized
+    internal fun replaceAllSeriesRules(context: Context, rules: List<SeriesPassRule>) {
+        saveSeriesRulesList(context, rules.map { it.normalized() }.sortedBy { it.priority })
+        notifyListeners()
     }
 }

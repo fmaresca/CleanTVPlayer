@@ -13,10 +13,6 @@ import android.content.res.Configuration
 import android.graphics.drawable.Icon
 import android.os.Build
 import android.util.Rational
-import android.net.ConnectivityManager
-import android.net.Network
-import android.net.NetworkCapabilities
-import android.net.NetworkRequest
 import android.net.Uri
 import android.os.Bundle
 import android.util.Log
@@ -59,6 +55,7 @@ import java.io.File
 class PlaybackActivity : FragmentActivity() {
     private lateinit var binding: ActivityPlaybackBinding
     private var player: ExoPlayer? = null
+    private var mediaSession: androidx.media3.session.MediaSession? = null
     private var activeStreamUrl: String? = null
     private var videoTitle: String = "Video"
     private var baseSeriesTitle: String = "Video"
@@ -71,12 +68,21 @@ class PlaybackActivity : FragmentActivity() {
     private var mediaId: String = ""
     private var posterUrl: String? = null
     private var saveJob: Job? = null
-    private var feedbackRunnable: Runnable? = null
+    private var mainFeedbackRunnable: Runnable? = null
+    private var multiViewFeedbackRunnable: Runnable? = null
+    private var multiViewControlsHideRunnable: Runnable? = null
+    private var isMultiViewControlsVisible: Boolean = false
+    private var lastFocusedTopControlId: Int = View.NO_ID
+    private var lastFocusedMultiViewControlId: Int = View.NO_ID
+    private var activeOverlayDialogCount: Int = 0
     private var latestStreamLinks: com.frank.cleantvplayer.data.StreamLinksResponse? = null
     private var liveReconnectBufferMs: Long = 3000L
     private var isImported: Boolean = false
     private var customUserAgent: String? = null
     private var customReferrer: String? = null
+    private var tmdbId: String? = null
+    private var imdbId: String? = null
+    private var subtitleFetchJob: Job? = null
     private var customUserAgent2: String? = null
     private var customReferrer2: String? = null
     private var bufferingTimeoutRunnable: Runnable? = null
@@ -89,16 +95,23 @@ class PlaybackActivity : FragmentActivity() {
     // F2: Auto-play next episode
     private var nextEpisodeCountdownJob: Job? = null
     private var nextEpisodeTarget: EpisodeDetail? = null
+    private var episodeEndedHandled: Boolean = false
+    private var resolveStreamJob: Job? = null
+    private var resolveStreamJob2: Job? = null
+    private val pane2ZapGeneration = java.util.concurrent.atomic.AtomicLong(0L)
 
     // F15: Reconnection tracking
     private var reconnectAttempt = 0
     private var lastReplayedUrl: String? = null
     private var consecutiveUrlErrors = 0
-    private var connectivityManager: ConnectivityManager? = null
-    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private val epgZapGeneration = java.util.concurrent.atomic.AtomicLong(0L)
+    private val epgBannerGeneration = java.util.concurrent.atomic.AtomicLong(0L)
+    private var authRefreshAttemptedForCurrentPlayback = false
 
     // Chromecast integration (Phone mode only)
     private var castListener: com.frank.cleantvplayer.cast.CastManager.CastListener? = null
+
+    private var isUntrustedExternal: Boolean = false
 
     // F16: Multi-View Split Screen
     private var isMultiView: Boolean = false
@@ -107,14 +120,42 @@ class PlaybackActivity : FragmentActivity() {
         androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
-            val subConfig = MediaItem.SubtitleConfiguration.Builder(uri)
-                .setMimeType(deriveSubtitleMime(uri.toString()))
-                .setLanguage("th")
-                .setLabel("Local Subtitle")
-                .setSelectionFlags(androidx.media3.common.C.SELECTION_FLAG_DEFAULT)
-                .build()
-            applySubtitleConfiguration(subConfig)
-            Toast.makeText(this, "Loaded subtitle file", Toast.LENGTH_SHORT).show()
+            lifecycleScope.launch(Dispatchers.IO) {
+                val subConfig = try {
+                    val subDir = getExternalFilesDir("Subtitles") ?: File(filesDir, "Subtitles")
+                    if (!subDir.exists()) subDir.mkdirs()
+                    var displayName: String? = null
+                    contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                        if (cursor.moveToFirst()) {
+                            val idx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                            if (idx >= 0) displayName = cursor.getString(idx)
+                        }
+                    }
+                    val mimeType = contentResolver.getType(uri)
+                    val isVtt = displayName?.endsWith(".vtt", ignoreCase = true) == true ||
+                        mimeType.equals("text/vtt", ignoreCase = true) ||
+                        uri.toString().endsWith(".vtt", ignoreCase = true)
+                    val ext = if (isVtt) "vtt" else "srt"
+                    val label = displayName?.takeIf { it.isNotBlank() } ?: "Local Subtitle"
+                    val rawFile = File(subDir, "saf_import_${System.currentTimeMillis()}.$ext")
+                    contentResolver.openInputStream(uri)?.use { input ->
+                        rawFile.outputStream().use { output -> input.copyTo(output) }
+                    }
+                    val utf8File = com.frank.cleantvplayer.subtitles.SubtitleEncodingNormalizer.ensureThaiUtf8File(rawFile, subDir)
+                    ThaiSubtitleManager.buildSubtitleConfiguration(utf8File, label, "th")
+                } catch (_: Exception) {
+                    MediaItem.SubtitleConfiguration.Builder(uri)
+                        .setMimeType(deriveSubtitleMime(uri.toString()))
+                        .setLanguage("th")
+                        .setLabel("Local Subtitle")
+                        .setSelectionFlags(androidx.media3.common.C.SELECTION_FLAG_DEFAULT)
+                        .build()
+                }
+                withContext(Dispatchers.Main) {
+                    applySubtitleConfiguration(subConfig)
+                    Toast.makeText(this@PlaybackActivity, "Loaded subtitle file", Toast.LENGTH_SHORT).show()
+                }
+            }
         }
     }
     private var focusedPane: Int = 1 // 1 = Left / Top, 2 = Right / Bottom
@@ -122,10 +163,22 @@ class PlaybackActivity : FragmentActivity() {
     private var activeStreamUrl2: String? = null
     private var videoTitle2: String = ""
     private var streamId2: Int = -1
+    private var mediaId2: String = ""
     private var isImported2: Boolean = false
     private var posterUrl2: String? = null
     private var multiViewBinding: ActivityPlaybackMultiviewBinding? = null
     private var liveChannelsList: List<MultiViewPickerItem> = emptyList()
+    private var previousLiveChannel: MultiViewPickerItem? = null
+    private var mainBufferStats: com.frank.cleantvplayer.util.BufferDiagnosticsTracker.SessionStats? = null
+    private var splitBufferStats: com.frank.cleantvplayer.util.BufferDiagnosticsTracker.SessionStats? = null
+    private var mainAnalyticsListener: androidx.media3.exoplayer.analytics.AnalyticsListener? = null
+    private var splitAnalyticsListener: androidx.media3.exoplayer.analytics.AnalyticsListener? = null
+    private var mainBandwidthMeter: androidx.media3.exoplayer.upstream.DefaultBandwidthMeter? = null
+    private var splitBandwidthMeter: androidx.media3.exoplayer.upstream.DefaultBandwidthMeter? = null
+    private var activePlayerBufferConfig: ClampedBufferConfig? = null
+    private var activePlayer2BufferConfig: ClampedBufferConfig? = null
+    private val mainBehindLiveGuard = BehindLiveWindowRecoveryGuard()
+    private val splitBehindLiveGuard = BehindLiveWindowRecoveryGuard()
 
     companion object {
         const val EXTRA_STREAM_URL = "extra_stream_url"
@@ -142,6 +195,9 @@ class PlaybackActivity : FragmentActivity() {
         const val EXTRA_IS_IMPORTED = "extra_is_imported"
         const val EXTRA_USER_AGENT = "extra_user_agent"
         const val EXTRA_REFERRER = "extra_referrer"
+        const val EXTRA_TMDB_ID = "extra_tmdb_id"
+        const val EXTRA_IMDB_ID = "extra_imdb_id"
+        const val EXTRA_UNTRUSTED_EXTERNAL = "extra_untrusted_external"
 
         // F16 Intent extras
         const val EXTRA_START_MULTIVIEW = "extra_start_multiview"
@@ -154,12 +210,51 @@ class PlaybackActivity : FragmentActivity() {
         const val EXTRA_SECOND_REFERRER = "extra_second_referrer"
         private const val ACTION_PIP_TOGGLE_PLAY = "com.frank.cleantvplayer.ACTION_PIP_TOGGLE_PLAY"
 
+        internal fun shouldKeepScreenOn(
+            isPlaying1: Boolean,
+            playWhenReady1: Boolean,
+            state1: Int,
+            isPlaying2: Boolean = false,
+            playWhenReady2: Boolean = false,
+            state2: Int = Player.STATE_IDLE
+        ): Boolean {
+            val active1 = isPlaying1 || (playWhenReady1 && (state1 == Player.STATE_READY || state1 == Player.STATE_BUFFERING))
+            val active2 = isPlaying2 || (playWhenReady2 && (state2 == Player.STATE_READY || state2 == Player.STATE_BUFFERING))
+            return active1 || active2
+        }
+
+        internal fun formatSleepRemainingLabel(remainingMs: Long): String {
+            if (remainingMs <= 0L) return "Sleep"
+            val mins = ((remainingMs + 59_999L) / 60_000L).coerceAtLeast(1L)
+            return "Sleep (${mins}m)"
+        }
+
+        internal fun isHttpAuthStatusCode(code: Int): Boolean = code == 401 || code == 403
+
+        internal fun isHttpAuthFailure(error: Throwable?): Boolean {
+            var cur = error
+            var depth = 0
+            while (cur != null && depth < 8) {
+                if (cur is androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) {
+                    if (isHttpAuthStatusCode(cur.responseCode)) return true
+                }
+                cur = cur.cause
+                depth++
+            }
+            return false
+        }
+
         data class ClampedBufferConfig(
             val minBufferMs: Int,
             val maxBufferMs: Int,
             val bufferForPlaybackMs: Int,
             val bufferForPlaybackAfterRebufferMs: Int
         )
+
+        fun normalizeServerHintToMs(rawHint: Int, fallbackMs: Int): Int {
+            if (rawHint <= 0) return fallbackMs
+            return if (rawHint <= 120) rawHint * 1000 else rawHint
+        }
 
         fun clampBufferDurations(
             minBufferMs: Int,
@@ -172,6 +267,150 @@ class PlaybackActivity : FragmentActivity() {
             val safeMin = maxOf(minBufferMs, safePlayback, safeAfterRebuffer)
             val safeMax = maxOf(maxBufferMs, safeMin)
             return ClampedBufferConfig(safeMin, safeMax, safePlayback, safeAfterRebuffer)
+        }
+
+        fun resolveBufferConfig(
+            preset: String,
+            streamLinks: com.frank.cleantvplayer.data.StreamLinksResponse?,
+            isImported: Boolean
+        ): ClampedBufferConfig {
+            val isLarge = preset == com.frank.cleantvplayer.util.FallbackPreferences.BUFFER_PRESET_LARGE
+            val presetMin = if (isLarge) 60_000 else 30_000
+            val presetMax = if (isLarge) 90_000 else 60_000
+            val presetPlayback = 2_500
+            val presetAfterRebuffer = 5_000
+
+            if (isImported || streamLinks == null) {
+                return clampBufferDurations(presetMin, presetMax, presetPlayback, presetAfterRebuffer)
+            }
+
+            // Provider StreamLinksResponse values replace preset when > 0, else fall back to v1.49.17 defaults
+            val rawMin = normalizeServerHintToMs(streamLinks.bufferTime, 50_000)
+            val rawMax = normalizeServerHintToMs(streamLinks.maxbufferTime, 50_000)
+            val rawPlayback = normalizeServerHintToMs(streamLinks.rebufferTime, 2_500)
+            val rawAfterRebuffer = normalizeServerHintToMs(streamLinks.reconnectbufferTime, 5_000)
+            return clampBufferDurations(rawMin, rawMax, rawPlayback, rawAfterRebuffer)
+        }
+
+        fun computeTargetBufferBytes(
+            memoryClassMb: Int,
+            isLive: Boolean,
+            timeshiftEnabled: Boolean,
+            isSplitScreen: Boolean = false
+        ): Int {
+            val safeMemMb = memoryClassMb.coerceAtLeast(64)
+            val fractionDivisor = when {
+                isSplitScreen -> 16L
+                isLive && timeshiftEnabled -> 6L
+                else -> 8L
+            }
+            val minBytes = if (isSplitScreen) 16L * 1024L * 1024L else 24L * 1024L * 1024L
+            val maxBytes = if (isSplitScreen) 32L * 1024L * 1024L else 64L * 1024L * 1024L
+            return ((safeMemMb.toLong() * 1024L * 1024L) / fractionDivisor)
+                .coerceIn(minBytes, maxBytes)
+                .toInt()
+        }
+
+        fun buildSharedLoadControl(
+            config: ClampedBufferConfig,
+            timeshiftBackBufferMs: Int = 0
+        ): androidx.media3.exoplayer.DefaultLoadControl {
+            return androidx.media3.exoplayer.DefaultLoadControl.Builder()
+                .setBufferDurationsMs(
+                    config.minBufferMs,
+                    config.maxBufferMs,
+                    config.bufferForPlaybackMs,
+                    config.bufferForPlaybackAfterRebufferMs
+                )
+                .apply {
+                    if (timeshiftBackBufferMs > 0) {
+                        setBackBuffer(timeshiftBackBufferMs, true)
+                    } else {
+                        setBackBuffer(0, false)
+                    }
+                }
+                .build()
+        }
+
+        fun resolveHttpTimeoutsMs(preset: String): Pair<Int, Int> {
+            return if (preset == com.frank.cleantvplayer.util.FallbackPreferences.BUFFER_PRESET_LARGE) {
+                15_000 to 30_000
+            } else {
+                10_000 to 15_000
+            }
+        }
+
+        fun buildHttpDataSourceFactory(
+            userAgent: String,
+            requestProperties: Map<String, String>,
+            preset: String
+        ): androidx.media3.datasource.DefaultHttpDataSource.Factory {
+            val (connectTimeoutMs, readTimeoutMs) = resolveHttpTimeoutsMs(preset)
+            val factory = androidx.media3.datasource.DefaultHttpDataSource.Factory()
+                .setUserAgent(userAgent)
+                .setConnectTimeoutMs(connectTimeoutMs)
+                .setReadTimeoutMs(readTimeoutMs)
+                .setAllowCrossProtocolRedirects(true)
+            if (requestProperties.isNotEmpty()) {
+                factory.setDefaultRequestProperties(requestProperties)
+            }
+            return factory
+        }
+
+        const val LIVE_TIMESHIFT_BACK_BUFFER_MS = 600_000
+
+        fun computeLiveBackBufferMs(
+            isLive: Boolean,
+            timeshiftEnabled: Boolean
+        ): Int {
+            if (!isLive || !timeshiftEnabled) return 0
+            return LIVE_TIMESHIFT_BACK_BUFFER_MS
+        }
+
+        class BehindLiveWindowRecoveryGuard(
+            private val maxRecoveriesInWindow: Int = 3,
+            private val windowMs: Long = 30_000L,
+            private val sustainedResetMs: Long = 15_000L
+        ) {
+            private val timestamps = ArrayDeque<Long>()
+            private var readySinceMs: Long = -1L
+
+            fun onPlaybackStateChanged(state: Int, nowMs: Long) {
+                if (state == Player.STATE_READY) {
+                    if (readySinceMs < 0L) readySinceMs = nowMs
+                    if (nowMs - readySinceMs >= sustainedResetMs) {
+                        timestamps.clear()
+                    }
+                } else if (state == Player.STATE_BUFFERING || state == Player.STATE_IDLE || state == Player.STATE_ENDED) {
+                    readySinceMs = -1L
+                }
+            }
+
+            fun checkSustainedReset(nowMs: Long) {
+                if (readySinceMs >= 0L && nowMs - readySinceMs >= sustainedResetMs) {
+                    timestamps.clear()
+                }
+            }
+
+            fun tryRecordRecovery(nowMs: Long): Boolean {
+                checkSustainedReset(nowMs)
+                readySinceMs = -1L
+                while (timestamps.isNotEmpty() && nowMs - timestamps.first() > windowMs) {
+                    timestamps.removeFirst()
+                }
+                if (timestamps.size >= maxRecoveriesInWindow) {
+                    return false
+                }
+                timestamps.addLast(nowMs)
+                return true
+            }
+
+            fun recentCount(nowMs: Long): Int {
+                while (timestamps.isNotEmpty() && nowMs - timestamps.first() > windowMs) {
+                    timestamps.removeFirst()
+                }
+                return timestamps.size
+            }
         }
     }
 
@@ -187,41 +426,102 @@ class PlaybackActivity : FragmentActivity() {
 
         binding = ActivityPlaybackBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        com.frank.cleantvplayer.util.WindowInsetsHelper.applyPlaybackImmersiveInsets(
+            this,
+            binding.root,
+            binding.topControlsScroll,
+            binding.layoutNextEpisode
+        )
 
-        activeStreamUrl = intent.getStringExtra(EXTRA_STREAM_URL)
+        applyPlaybackIntent(intent)
+        startPlaybackFromIntent(intent)
+        setupPhoneTouchGestures()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        releasePlaybackForNewIntent()
+        applyPlaybackIntent(intent)
+        startPlaybackFromIntent(intent)
+    }
+
+    private fun releasePlaybackForNewIntent() {
+        exitMultiView()
+        if (::binding.isInitialized) {
+            bufferingTimeoutRunnable?.let { binding.root.removeCallbacks(it) }
+            mainFeedbackRunnable?.let { binding.tvSeekFeedback.removeCallbacks(it) }
+        }
+        multiViewBinding?.let { mv ->
+            multiViewFeedbackRunnable?.let { mv.tvMultiViewFeedback.removeCallbacks(it) }
+            multiViewControlsHideRunnable?.let { mv.root.removeCallbacks(it) }
+        }
+        mainFeedbackRunnable = null
+        multiViewFeedbackRunnable = null
+        multiViewControlsHideRunnable = null
+        saveJob?.cancel()
+        saveJob = null
+        subtitleFetchJob?.cancel()
+        subtitleFetchJob = null
+        resolveStreamJob?.cancel()
+        resolveStreamJob = null
+        resolveStreamJob2?.cancel()
+        resolveStreamJob2 = null
+        epgZapGeneration.incrementAndGet()
+        epgBannerGeneration.incrementAndGet()
+        pane2ZapGeneration.incrementAndGet()
+        episodeEndedHandled = false
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        nextEpisodeCountdownJob?.cancel()
+        nextEpisodeCountdownJob = null
+        player2?.let { p2 ->
+            splitAnalyticsListener?.let { p2.removeAnalyticsListener(it) }
+            p2.release()
+        }
+        splitAnalyticsListener = null
+        player2 = null
+        player?.let { p ->
+            mainAnalyticsListener?.let { p.removeAnalyticsListener(it) }
+            p.release()
+        }
+        mainAnalyticsListener = null
+        player = null
+    }
+
+    private fun applyPlaybackIntent(intent: Intent) {
+        latestStreamLinks = null
+        liveReconnectBufferMs = 3000L
+        reconnectAttempt = 0
+        lastReplayedUrl = null
+        consecutiveUrlErrors = 0
+        currentSubtitleOffsetMs = 0L
+        stopAtEpisodeEnd = false
+        nextEpisodeTarget = null
+        episodeEndedHandled = false
+
+        isUntrustedExternal = intent.getBooleanExtra(EXTRA_UNTRUSTED_EXTERNAL, false)
+        val isExternalDeepLink = (intent.action == Intent.ACTION_VIEW &&
+            intent.data?.scheme.equals("daotv", ignoreCase = true)) ||
+            (callingPackage != null && callingPackage != packageName)
+        val rawExtraStreamUrl = if (isExternalDeepLink) null else intent.getStringExtra(EXTRA_STREAM_URL)
+        activeStreamUrl = rawExtraStreamUrl?.takeUnless {
+            (isExternalDeepLink || isUntrustedExternal) && (it.startsWith("file://", ignoreCase = true) || it.startsWith("/"))
+        }
         videoTitle = intent.getStringExtra(EXTRA_TITLE) ?: "Video"
-        baseSeriesTitle = intent.getStringExtra(EXTRA_BASE_TITLE)?.takeIf { it.isNotBlank() }
-            ?: videoTitle.replace(Regex("(\\s+-\\s+S\\d+E\\d+(?::.*?)?)+$", RegexOption.IGNORE_CASE), "").ifBlank { videoTitle }
-        streamId = intent.getIntExtra(EXTRA_STREAM_ID, -1)
+        streamId = if (isUntrustedExternal) -1 else intent.getIntExtra(EXTRA_STREAM_ID, -1)
         isLive = intent.getBooleanExtra(EXTRA_IS_LIVE, false)
         mediaType = intent.getStringExtra(EXTRA_MEDIA_TYPE) ?: if (isLive) "LIVE" else "MOVIE"
         posterUrl = intent.getStringExtra(EXTRA_POSTER_URL)
-        val hasSeasonExtra = intent.hasExtra(EXTRA_SEASON)
-        val hasEpisodeExtra = intent.hasExtra(EXTRA_EPISODE)
-        if (hasSeasonExtra && hasEpisodeExtra) {
-            seriesSeason = intent.getIntExtra(EXTRA_SEASON, 1)
-            seriesEpisode = intent.getIntExtra(EXTRA_EPISODE, 1)
-            hasKnownEpisodeIdentity = true
-        } else {
-            val seMatch = Regex("\\s+-\\s+S(\\d+)E(\\d+)", RegexOption.IGNORE_CASE)
-                .findAll(videoTitle)
-                .lastOrNull()
-            if (seMatch != null) {
-                seriesSeason = seMatch.groupValues[1].toIntOrNull() ?: 1
-                seriesEpisode = seMatch.groupValues[2].toIntOrNull() ?: 1
-                hasKnownEpisodeIdentity = true
-            } else {
-                seriesSeason = intent.getIntExtra(EXTRA_SEASON, 1)
-                seriesEpisode = intent.getIntExtra(EXTRA_EPISODE, 1)
-                hasKnownEpisodeIdentity = !mediaType.equals("SERIES", ignoreCase = true)
-            }
-        }
-        if (mediaType.equals("SERIES", ignoreCase = true) && !hasKnownEpisodeIdentity) {
-            activeStreamUrl = null
-        }
-        isImported = intent.getBooleanExtra(EXTRA_IS_IMPORTED, false) || (streamId <= 0 && isLive)
-        customUserAgent = intent.getStringExtra(EXTRA_USER_AGENT)
-        customReferrer = intent.getStringExtra(EXTRA_REFERRER)
+        customUserAgent = if (isUntrustedExternal) null else intent.getStringExtra(EXTRA_USER_AGENT)
+        customReferrer = if (isUntrustedExternal) null else intent.getStringExtra(EXTRA_REFERRER)
+        tmdbId = intent.getStringExtra(EXTRA_TMDB_ID)
+        imdbId = intent.getStringExtra(EXTRA_IMDB_ID)
+
+        var hasSeason = intent.hasExtra(EXTRA_SEASON)
+        var hasEpisode = intent.hasExtra(EXTRA_EPISODE)
+        var parsedSeason = intent.getIntExtra(EXTRA_SEASON, 1)
+        var parsedEpisode = intent.getIntExtra(EXTRA_EPISODE, 1)
 
         val dataUri = intent.data
         if (dataUri != null && dataUri.scheme == "daotv") {
@@ -229,43 +529,187 @@ class PlaybackActivity : FragmentActivity() {
             dataUri.getQueryParameter("title")?.let { if (it.isNotBlank()) videoTitle = it }
             dataUri.getQueryParameter("isLive")?.let { isLive = it.toBoolean() }
             dataUri.getQueryParameter("mediaType")?.let { if (it.isNotBlank()) mediaType = it }
-        }
-
-        mediaId = intent.getStringExtra(EXTRA_MEDIA_ID) ?: run {
-            if (streamId > 0) {
-                streamId.toString()
-            } else if (!activeStreamUrl.isNullOrBlank() && activeStreamUrl!!.contains("dvr_")) {
-                File(activeStreamUrl!!).nameWithoutExtension
-            } else if (!activeStreamUrl.isNullOrBlank()) {
-                com.frank.cleantvplayer.data.ImportedChannel.generateId(activeStreamUrl!!)
-            } else {
-                videoTitle.replace(Regex("[^a-zA-Z0-9]"), "_")
+            dataUri.getQueryParameter("season")?.toIntOrNull()?.let {
+                if (it > 0) {
+                    parsedSeason = it
+                    hasSeason = true
+                }
+            }
+            dataUri.getQueryParameter("episode")?.toIntOrNull()?.let {
+                if (it > 0) {
+                    parsedEpisode = it
+                    hasEpisode = true
+                }
             }
         }
 
-        initPlayer()
+        baseSeriesTitle = intent.getStringExtra(EXTRA_BASE_TITLE)?.takeIf { it.isNotBlank() }
+            ?: com.frank.cleantvplayer.playback.SeriesPlaybackSequencer.stripEpisodeSuffix(videoTitle)
+
+        val isSeriesMedia = mediaType.equals("SERIES", ignoreCase = true)
+        if (hasSeason && hasEpisode &&
+            !(isSeriesMedia && com.frank.cleantvplayer.playback.SeriesPlaybackSequencer.isSuspectDefaultS1E1(
+                videoTitle, parsedSeason, parsedEpisode
+            ))
+        ) {
+            seriesSeason = parsedSeason
+            seriesEpisode = parsedEpisode
+            hasKnownEpisodeIdentity = true
+        } else {
+            val parsedFromTitle = com.frank.cleantvplayer.playback.SeriesPlaybackSequencer.parseEpisodeFromTitle(videoTitle)
+            if (parsedFromTitle != null && parsedFromTitle.first >= 0 && parsedFromTitle.second >= 0) {
+                seriesSeason = parsedFromTitle.first
+                seriesEpisode = parsedFromTitle.second
+                hasKnownEpisodeIdentity = true
+            } else if (hasSeason && hasEpisode) {
+                seriesSeason = parsedSeason
+                seriesEpisode = parsedEpisode
+                hasKnownEpisodeIdentity = true
+            } else {
+                seriesSeason = parsedSeason
+                seriesEpisode = parsedEpisode
+                hasKnownEpisodeIdentity = !isSeriesMedia
+            }
+        }
+        if (isSeriesMedia && !hasKnownEpisodeIdentity) {
+            activeStreamUrl = null
+        }
+        isImported = intent.getBooleanExtra(EXTRA_IS_IMPORTED, false) || (streamId <= 0 && isLive)
+
+        mediaId = if (isSeriesMedia && streamId > 0 && hasKnownEpisodeIdentity && seriesSeason >= 0 && seriesEpisode >= 0) {
+            com.frank.cleantvplayer.playback.SeriesPlaybackSequencer.canonicalEpisodeMediaId(
+                streamId, seriesSeason, seriesEpisode
+            )
+        } else {
+            intent.getStringExtra(EXTRA_MEDIA_ID) ?: run {
+                if (streamId > 0) {
+                    streamId.toString()
+                } else if (!activeStreamUrl.isNullOrBlank() && activeStreamUrl!!.contains("dvr_")) {
+                    File(activeStreamUrl!!).nameWithoutExtension
+                } else if (!activeStreamUrl.isNullOrBlank()) {
+                    com.frank.cleantvplayer.data.ImportedChannel.generateId(activeStreamUrl!!)
+                } else {
+                    videoTitle.replace(Regex("[^a-zA-Z0-9]"), "_")
+                }
+            }
+        }
+    }
+
+    private fun isTvOrLowRamDevice(): Boolean {
+        val isTv = com.frank.cleantvplayer.util.DeviceModeManager.isTv(this)
+        val am = getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+        val isLowRam = am?.isLowRamDevice == true
+        return isTv || isLowRam
+    }
+
+    private fun getDeviceMemoryClassMb(): Int {
+        val am = getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+        return am?.memoryClass ?: 192
+    }
+
+    private fun ensureMainPlayerBuiltWithLatestLinks() {
+        val preset = com.frank.cleantvplayer.util.FallbackPreferences.getPlaybackBufferPreset(this)
+        val desiredConfig = resolveBufferConfig(preset, latestStreamLinks, isImported)
+        val existing = player
+        if (existing == null) {
+            initPlayer()
+            return
+        }
+        val active = activePlayerBufferConfig
+        if (active == null || desiredConfig.minBufferMs > active.minBufferMs ||
+            desiredConfig.maxBufferMs > active.maxBufferMs ||
+            desiredConfig.bufferForPlaybackMs > active.bufferForPlaybackMs ||
+            desiredConfig.bufferForPlaybackAfterRebufferMs > active.bufferForPlaybackAfterRebufferMs
+        ) {
+            val wasPlaying = existing.playWhenReady
+            val resumePos = if (!isLive) existing.currentPosition.coerceAtLeast(0L) else 0L
+            val currentMedia = existing.currentMediaItem
+            existing.let { p ->
+                mainAnalyticsListener?.let { p.removeAnalyticsListener(it) }
+                p.release()
+            }
+            mainAnalyticsListener = null
+            player = null
+            initPlayer()
+            val rebuilt = player ?: return
+            if (isMultiView) {
+                binding.playerView.player = null
+                multiViewBinding?.playerView1?.player = rebuilt
+                rebuilt.volume = if (focusedPane == 1) 1.0f else 0.0f
+            }
+            if (currentMedia != null) {
+                rebuilt.setMediaItem(currentMedia)
+                if (!isLive && resumePos > 0L) rebuilt.seekTo(resumePos)
+                rebuilt.playWhenReady = wasPlaying
+                rebuilt.prepare()
+            }
+        }
+    }
+
+    private fun startPlaybackFromIntent(intent: Intent) {
+        episodeEndedHandled = false
         setupTopControls()
 
         if (isLive) {
             loadLiveChannelsList()
         }
 
-        if (isLive && streamId > 0) {
-            lifecycleScope.launch(Dispatchers.IO) {
-                try {
-                    val auth = AuthRepository(this@PlaybackActivity)
-                    val links = MediaApiClient.getInstance(this@PlaybackActivity).getLiveLinks(streamId, auth.token)
-                    if (links != null) {
-                        latestStreamLinks = links
-                    }
-                } catch (_: Exception) {}
-            }
-        }
-
         if (activeStreamUrl.isNullOrBlank() && streamId > 0) {
             resolveStreamUrlAndPlay()
         } else if (!activeStreamUrl.isNullOrBlank()) {
-            playMedia(activeStreamUrl!!)
+            if (isLive && streamId > 0 && !isImported) {
+                lifecycleScope.launch {
+                    val links = kotlinx.coroutines.withTimeoutOrNull(1500L) {
+                        withContext(Dispatchers.IO) {
+                            try {
+                                val auth = AuthRepository(this@PlaybackActivity)
+                                MediaApiClient.getInstance(this@PlaybackActivity).getLiveLinks(streamId, auth.token)
+                            } catch (_: Exception) {
+                                null
+                            }
+                        }
+                    }
+                    if (isFinishing || isDestroyed) return@launch
+                    if (links != null) {
+                        latestStreamLinks = links
+                        lifecycleScope.launch(Dispatchers.IO) {
+                            runCatching {
+                                com.frank.cleantvplayer.data.FavoritesRepository.getInstance(this@PlaybackActivity).reconcileServerFavoriteFlag(
+                                    streamId = streamId,
+                                    type = "LIVE",
+                                    title = videoTitle,
+                                    isServerFavorite = links.isFavorite,
+                                    posterUrl = posterUrl,
+                                    streamUrl = activeStreamUrl
+                                )
+                            }
+                        }
+                    }
+                    ensureMainPlayerBuiltWithLatestLinks()
+                    val tunedKey = com.frank.cleantvplayer.data.StreamHealthAndAlternateHelper.normalizeChannelName(videoTitle)
+                    val lastGood = if (tunedKey.isNotBlank()) com.frank.cleantvplayer.data.StreamHealthAndAlternateHelper.getLastGood(tunedKey) else null
+                    val preferredUrl = if (lastGood != null && !com.frank.cleantvplayer.data.StreamHealthAndAlternateHelper.isInCooldown(lastGood.url)) {
+                        lastGood.url
+                    } else {
+                        activeStreamUrl!!
+                    }
+                    activeStreamUrl = preferredUrl
+                    playMedia(preferredUrl)
+                }
+            } else {
+                initPlayer()
+                val tunedKey = com.frank.cleantvplayer.data.StreamHealthAndAlternateHelper.normalizeChannelName(videoTitle)
+                val lastGood = if (tunedKey.isNotBlank()) com.frank.cleantvplayer.data.StreamHealthAndAlternateHelper.getLastGood(tunedKey) else null
+                val preferredUrl = if (lastGood != null && !com.frank.cleantvplayer.data.StreamHealthAndAlternateHelper.isInCooldown(lastGood.url)) {
+                    lastGood.url
+                } else {
+                    activeStreamUrl!!
+                }
+                activeStreamUrl = preferredUrl
+                playMedia(preferredUrl)
+            }
+        } else {
+            initPlayer()
         }
 
         val startMultiViewRequested = intent.getBooleanExtra(EXTRA_START_MULTIVIEW, false)
@@ -288,8 +732,62 @@ class PlaybackActivity : FragmentActivity() {
         }
     }
 
+    private fun setTopControlsVisible(visible: Boolean) {
+        val v = if (visible) View.VISIBLE else View.GONE
+        binding.topControlsScroll.visibility = v
+        binding.topControlsLayout.visibility = v
+    }
+
+    private fun focusLastOrFirstTopControl(): Boolean {
+        val saved = if (lastFocusedTopControlId != View.NO_ID) {
+            binding.topControlsLayout.findViewById<View>(lastFocusedTopControlId)
+        } else null
+        if (saved != null && saved.visibility == View.VISIBLE && saved.isFocusable) {
+            return saved.requestFocus()
+        }
+        for (i in 0 until binding.topControlsLayout.childCount) {
+            val child = binding.topControlsLayout.getChildAt(i)
+            if (child.visibility == View.VISIBLE && child.isFocusable) {
+                lastFocusedTopControlId = child.id
+                return child.requestFocus()
+            }
+        }
+        return false
+    }
+
+    private fun trackOverlayDialog(dialog: AlertDialog, restoreToMultiView: Boolean = isMultiView) {
+        activeOverlayDialogCount++
+        if (::binding.isInitialized) {
+            binding.playerView.controllerShowTimeoutMs = 0
+        }
+        cancelMultiViewAutoHide()
+        dialog.setOnDismissListener {
+            activeOverlayDialogCount = (activeOverlayDialogCount - 1).coerceAtLeast(0)
+            if (activeOverlayDialogCount == 0 && !isFinishing && !isDestroyed) {
+                if (restoreToMultiView && isMultiView) {
+                    if (isMultiViewControlsVisible) {
+                        scheduleMultiViewAutoHide()
+                        focusLastOrFirstMultiViewControl()
+                    }
+                } else {
+                    binding.playerView.controllerShowTimeoutMs = 5000
+                    if (binding.playerView.isControllerFullyVisible || binding.topControlsScroll.visibility == View.VISIBLE) {
+                        binding.playerView.showController()
+                        focusLastOrFirstTopControl()
+                    } else {
+                        binding.playerView.requestFocus()
+                    }
+                }
+            }
+        }
+    }
+
     private fun setupTopControls() {
         setupSubtitleButton()
+        setupAspectButton()
+        setupChannelsButton()
+        setupJumpToLiveButton()
+        setupRecordLiveButton()
         setupFavoriteButton()
         setupAddChannelButton()
         setupPipButton()
@@ -299,10 +797,35 @@ class PlaybackActivity : FragmentActivity() {
         setupSleepTimerButton()
         setupCastControls()
 
+        binding.playerView.controllerShowTimeoutMs = if (activeOverlayDialogCount > 0) 0 else 5000
+        setTopControlsVisible(binding.playerView.isControllerFullyVisible)
+
+        for (i in 0 until binding.topControlsLayout.childCount) {
+            val child = binding.topControlsLayout.getChildAt(i)
+            val existingListener = child.onFocusChangeListener
+            child.onFocusChangeListener = View.OnFocusChangeListener { v, hasFocus ->
+                existingListener?.onFocusChange(v, hasFocus)
+                if (hasFocus) {
+                    if (v.id != View.NO_ID) {
+                        lastFocusedTopControlId = v.id
+                    }
+                    if (activeOverlayDialogCount == 0 && binding.playerView.isControllerFullyVisible) {
+                        binding.playerView.showController()
+                    }
+                }
+            }
+        }
+
         binding.playerView.setControllerVisibilityListener(androidx.media3.ui.PlayerView.ControllerVisibilityListener { visibility ->
-            binding.topControlsLayout.visibility = visibility
-            if (visibility == View.VISIBLE) {
+            val visible = visibility == View.VISIBLE
+            setTopControlsVisible(visible)
+            if (visible) {
+                updateJumpToLiveVisibility()
+                updateRecordLiveButtonState()
                 updateTopControlsFocusOrder()
+            } else if (isFocusInTopControls()) {
+                currentFocus?.clearFocus()
+                binding.playerView.requestFocus()
             }
         })
         updateTopControlsFocusOrder()
@@ -397,15 +920,40 @@ class PlaybackActivity : FragmentActivity() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val action = RemoteAction(Icon.createWithResource(this, iconRes), label, label, pendingIntent)
-        return PictureInPictureParams.Builder()
+        val builder = PictureInPictureParams.Builder()
             .setAspectRatio(aspect)
             .setActions(listOf(action))
-            .build()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val canAutoEnter = playing &&
+                !isMultiView &&
+                !com.frank.cleantvplayer.cast.CastManager.isConnected() &&
+                !com.frank.cleantvplayer.util.DeviceModeManager.isTv(this)
+            builder.setAutoEnterEnabled(canAutoEnter)
+            builder.setSeamlessResizeEnabled(true)
+        }
+        return builder.build()
     }
 
     private fun updatePipParams() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isInPictureInPictureMode) {
-            buildPipParams()?.let { setPictureInPictureParams(it) }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+        ) {
+            if (isInPictureInPictureMode || Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                buildPipParams()?.let { runCatching { setPictureInPictureParams(it) } }
+            }
+        }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (Build.VERSION.SDK_INT in Build.VERSION_CODES.O until Build.VERSION_CODES.S &&
+            !isInPictureInPictureMode &&
+            !isMultiView &&
+            !com.frank.cleantvplayer.util.DeviceModeManager.isTv(this) &&
+            !com.frank.cleantvplayer.cast.CastManager.isConnected() &&
+            player?.isPlaying == true
+        ) {
+            enterPipMode()
         }
     }
 
@@ -413,20 +961,20 @@ class PlaybackActivity : FragmentActivity() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         if (!packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return
         binding.playerView.hideController()
-        binding.topControlsLayout.visibility = View.GONE
+        setTopControlsVisible(false)
         val params = buildPipParams() ?: return
         try {
             enterPictureInPictureMode(params)
         } catch (e: Exception) {
             Log.w("PlaybackActivity", "Failed to enter PiP: ${e.message}")
-            binding.topControlsLayout.visibility = View.VISIBLE
+            setTopControlsVisible(binding.playerView.isControllerFullyVisible)
         }
     }
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         if (isInPictureInPictureMode) {
-            binding.topControlsLayout.visibility = View.GONE
+            setTopControlsVisible(false)
             binding.playerView.useController = false
             if (!isPipReceiverRegistered) {
                 ContextCompat.registerReceiver(
@@ -440,8 +988,13 @@ class PlaybackActivity : FragmentActivity() {
             updatePipParams()
         } else {
             binding.playerView.useController = true
-            binding.topControlsLayout.visibility = View.VISIBLE
+            setTopControlsVisible(true)
             binding.playerView.showController()
+            binding.root.post {
+                if (!focusLastOrFirstTopControl()) {
+                    binding.playerView.requestFocus()
+                }
+            }
             if (isPipReceiverRegistered) {
                 try {
                     unregisterReceiver(pipActionReceiver)
@@ -449,6 +1002,56 @@ class PlaybackActivity : FragmentActivity() {
                 isPipReceiverRegistered = false
             }
         }
+        updateKeepScreenOnState(if (isInPictureInPictureMode) "pip_enter" else "pip_exit")
+    }
+
+    private val favoritesChangeListener: () -> Unit = {
+        runOnUiThread {
+            if (!isFinishing && !isDestroyed && ::binding.isInitialized) {
+                setupFavoriteButton()
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        com.frank.cleantvplayer.update.AppUpdateChecker.setPlaybackActive(true)
+        com.frank.cleantvplayer.data.FavoritesRepository.getInstance(this).addChangeListener(favoritesChangeListener)
+        if (::binding.isInitialized) setupFavoriteButton()
+        updateKeepScreenOnState("onResume")
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        updateKeepScreenOnState("windowFocus=$hasFocus")
+    }
+
+    private fun updateKeepScreenOnState(reason: String, forceOff: Boolean = false) {
+        val p1 = player
+        val p2 = player2
+        val keepOn = if (forceOff) {
+            false
+        } else {
+            shouldKeepScreenOn(
+                isPlaying1 = p1?.isPlaying == true,
+                playWhenReady1 = p1?.playWhenReady == true,
+                state1 = p1?.playbackState ?: Player.STATE_IDLE,
+                isPlaying2 = p2?.isPlaying == true,
+                playWhenReady2 = p2?.playWhenReady == true,
+                state2 = p2?.playbackState ?: Player.STATE_IDLE
+            )
+        }
+        if (keepOn) {
+            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        binding.playerView.keepScreenOn = keepOn
+        multiViewBinding?.playerView2?.keepScreenOn = keepOn
+        Log.d(
+            "PlaybackActivity",
+            "keepScreenOn=$keepOn reason=$reason state1=${p1?.playbackState} pwr1=${p1?.playWhenReady} sleepArmed=${sleepTimerJob?.isActive == true}"
+        )
     }
 
     private fun setupCastControls() {
@@ -553,16 +1156,25 @@ class PlaybackActivity : FragmentActivity() {
     }
 
     private fun initPlayer() {
-        val defaultUserAgent = com.frank.cleantvplayer.data.ProviderConfig.load(this).userAgent
-        val resolvedUserAgent = if (!customUserAgent.isNullOrBlank()) customUserAgent!! else defaultUserAgent
-        val httpDataSourceFactory = androidx.media3.datasource.DefaultHttpDataSource.Factory()
-            .setUserAgent(resolvedUserAgent)
-            .setConnectTimeoutMs(8000)
-            .setReadTimeoutMs(12000)
-            .setAllowCrossProtocolRedirects(true)
-        if (!customReferrer.isNullOrBlank()) {
-            httpDataSourceFactory.setDefaultRequestProperties(mapOf("Referer" to customReferrer!!))
-        }
+        val providerConfig = com.frank.cleantvplayer.data.ProviderConfig.load(this)
+        val scopedHeaders = com.frank.cleantvplayer.util.DeepLinkSecurityHelper.resolvePlaybackHeaders(
+            streamUrl = activeStreamUrl,
+            configuredHosts = com.frank.cleantvplayer.util.DeepLinkSecurityHelper.extractConfiguredProviderHosts(providerConfig),
+            providerUserAgent = providerConfig.userAgent,
+            customUserAgent = customUserAgent,
+            customReferrer = customReferrer,
+            isUntrustedExternal = isUntrustedExternal
+        )
+        val bufferPreset = com.frank.cleantvplayer.util.FallbackPreferences.getPlaybackBufferPreset(this)
+        val httpDataSourceFactory = androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(
+            com.frank.cleantvplayer.data.MediaApiClient.getInstance(this).streamingOkHttpClient
+        )
+            .setUserAgent(scopedHeaders.userAgent)
+            .apply {
+                if (scopedHeaders.requestProperties.isNotEmpty()) {
+                    setDefaultRequestProperties(scopedHeaders.requestProperties)
+                }
+            }
         val dataSourceFactory = androidx.media3.datasource.DefaultDataSource.Factory(this, httpDataSourceFactory)
 
         val isAggressive = com.frank.cleantvplayer.util.FallbackPreferences.isAggressiveRetryEnabled(this)
@@ -578,67 +1190,126 @@ class PlaybackActivity : FragmentActivity() {
             .setDataSourceFactory(dataSourceFactory)
             .setLoadErrorHandlingPolicy(errorHandlingPolicy)
 
-        val bufferPreset = com.frank.cleantvplayer.util.FallbackPreferences.getPlaybackBufferPreset(this)
-        val loadControl = if (isImported) {
-            val isLarge = bufferPreset == com.frank.cleantvplayer.util.FallbackPreferences.BUFFER_PRESET_LARGE
-            val minBuf = if (isLarge) 60000 else 30000
-            val maxBuf = if (isLarge) 90000 else 60000
-            androidx.media3.exoplayer.DefaultLoadControl.Builder()
-                .setBufferDurationsMs(minBuf, maxBuf, 2500, 5000)
-                .build()
-        } else {
-            val rawMin = if ((latestStreamLinks?.bufferTime ?: 0) > 0) latestStreamLinks!!.bufferTime * 1000 else androidx.media3.exoplayer.DefaultLoadControl.DEFAULT_MIN_BUFFER_MS
-            val rawMax = if ((latestStreamLinks?.maxbufferTime ?: 0) > 0) latestStreamLinks!!.maxbufferTime * 1000 else androidx.media3.exoplayer.DefaultLoadControl.DEFAULT_MAX_BUFFER_MS
-            val rawPlayback = if ((latestStreamLinks?.rebufferTime ?: 0) > 0) latestStreamLinks!!.rebufferTime * 1000 else androidx.media3.exoplayer.DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_MS
-            val rawAfterRebuffer = if ((latestStreamLinks?.reconnectbufferTime ?: 0) > 0) latestStreamLinks!!.reconnectbufferTime * 1000 else androidx.media3.exoplayer.DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS
-            val clamped = clampBufferDurations(rawMin, rawMax, rawPlayback, rawAfterRebuffer)
-            androidx.media3.exoplayer.DefaultLoadControl.Builder()
-                .setBufferDurationsMs(
-                    clamped.minBufferMs,
-                    clamped.maxBufferMs,
-                    clamped.bufferForPlaybackMs,
-                    clamped.bufferForPlaybackAfterRebufferMs
-                )
-                .build()
-        }
+        val timeshiftEnabled = com.frank.cleantvplayer.util.FallbackPreferences.isLiveTimeshiftBufferEnabled(this)
+        val timeshiftBackBufferMs = computeLiveBackBufferMs(
+            isLive = isLive,
+            timeshiftEnabled = timeshiftEnabled
+        )
+        val bufferConfig = resolveBufferConfig(bufferPreset, latestStreamLinks, isImported)
+        activePlayerBufferConfig = bufferConfig
+        val loadControl = buildSharedLoadControl(bufferConfig, timeshiftBackBufferMs)
+        mainBufferStats = com.frank.cleantvplayer.util.BufferDiagnosticsTracker.startSession(
+            playerLabel = "main",
+            preset = bufferPreset,
+            isImported = isImported,
+            minBufferMs = bufferConfig.minBufferMs,
+            maxBufferMs = bufferConfig.maxBufferMs,
+            playbackMs = bufferConfig.bufferForPlaybackMs,
+            afterRebufferMs = bufferConfig.bufferForPlaybackAfterRebufferMs,
+            liveTargetOffsetMs = null,
+            backBufferMs = timeshiftBackBufferMs,
+            prioritizeTimeOverSize = false,
+            targetBufferBytes = -1,
+            rawBufTime = latestStreamLinks?.bufferTime,
+            rawMaxBufTime = latestStreamLinks?.maxbufferTime,
+            rawRebufTime = latestStreamLinks?.rebufferTime,
+            rawReconnectBufTime = latestStreamLinks?.reconnectbufferTime
+        )
 
         val w = resources.displayMetrics.widthPixels
         val h = resources.displayMetrics.heightPixels
+        val tunnelingEnabled = com.frank.cleantvplayer.util.FallbackPreferences.isTunnelingEnabled(this)
         val trackSelector = androidx.media3.exoplayer.trackselection.DefaultTrackSelector(this).apply {
             parameters = buildUponParameters()
                 .setMaxVideoSize(maxOf(w, h), minOf(w, h))
+                .setTunnelingEnabled(tunnelingEnabled)
                 .build()
         }
         val bandwidthMeter = androidx.media3.exoplayer.upstream.DefaultBandwidthMeter.getSingletonInstance(this)
+        mainBandwidthMeter = bandwidthMeter
 
         val renderersFactory = createTextOffsetRenderersFactory()
+        val mediaAudioAttributes = androidx.media3.common.AudioAttributes.Builder()
+            .setUsage(androidx.media3.common.C.USAGE_MEDIA)
+            .setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_MOVIE)
+            .build()
 
         player = ExoPlayer.Builder(this, renderersFactory)
             .setMediaSourceFactory(mediaSourceFactory)
             .setLoadControl(loadControl)
             .setTrackSelector(trackSelector)
             .setBandwidthMeter(bandwidthMeter)
+            .setAudioAttributes(mediaAudioAttributes, true)
+            .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(androidx.media3.common.C.WAKE_MODE_NETWORK)
+            .apply {
+                if (com.frank.cleantvplayer.util.DeviceModeManager.isTv(this@PlaybackActivity) &&
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                ) {
+                    setVideoChangeFrameRateStrategy(androidx.media3.common.C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS)
+                }
+            }
             .build().apply {
             playWhenReady = true
+            runCatching {
+                mediaSession?.release()
+                mediaSession = androidx.media3.session.MediaSession.Builder(this@PlaybackActivity, this)
+                    .setId("daotv_main_${System.nanoTime()}")
+                    .build()
+            }
+            runCatching {
+                binding.playerView.subtitleView?.let { sv ->
+                    sv.setApplyEmbeddedStyles(true)
+                    sv.setApplyEmbeddedFontSizes(true)
+                    sv.setUserDefaultStyle()
+                    sv.setUserDefaultTextSize()
+                }
+            }
+            val analytics = com.frank.cleantvplayer.util.BufferDiagnosticsTracker.createAnalyticsListener { mainBufferStats }
+            mainAnalyticsListener = analytics
+            addAnalyticsListener(analytics)
             addListener(object : Player.Listener {
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    Log.d("PlaybackActivity", "onIsPlayingChanged isPlaying=$isPlaying state=${player?.playbackState} pwr=${player?.playWhenReady}")
+                    updateKeepScreenOnState("onIsPlayingChanged($isPlaying)")
+                    updatePipParams()
+                }
+
+                override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                    Log.d("PlaybackActivity", "onPlayWhenReadyChanged playWhenReady=$playWhenReady reason=$reason state=${player?.playbackState}")
+                    updateKeepScreenOnState("onPlayWhenReadyChanged($playWhenReady,r=$reason)")
+                }
+
+                override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
                     updatePipParams()
                 }
 
                 override fun onPlaybackStateChanged(playbackState: Int) {
+                    mainBehindLiveGuard.onPlaybackStateChanged(
+                        playbackState,
+                        android.os.SystemClock.elapsedRealtime()
+                    )
+                    com.frank.cleantvplayer.util.BufferDiagnosticsTracker.onPlaybackState(
+                        mainBufferStats, playbackState, player, mainBandwidthMeter
+                    )
                     if (playbackState == Player.STATE_BUFFERING) {
-                        binding.layoutBuffering.visibility = View.VISIBLE
-                        binding.playerBuffering.visibility = View.VISIBLE
-                        binding.tvBufferingWeakConnection.visibility = View.GONE
-                        bufferingTimeoutRunnable?.let { binding.root.removeCallbacks(it) }
-                        bufferingTimeoutRunnable = Runnable {
-                            if (player?.playbackState == Player.STATE_BUFFERING) {
-                                binding.tvBufferingWeakConnection.visibility = View.VISIBLE
+                        if (isMultiView) {
+                            multiViewBinding?.bufferingOverlay1?.visibility = View.VISIBLE
+                        } else {
+                            binding.layoutBuffering.visibility = View.VISIBLE
+                            binding.playerBuffering.visibility = View.VISIBLE
+                            binding.tvBufferingWeakConnection.visibility = View.GONE
+                            bufferingTimeoutRunnable?.let { binding.root.removeCallbacks(it) }
+                            bufferingTimeoutRunnable = Runnable {
+                                if (player?.playbackState == Player.STATE_BUFFERING) {
+                                    binding.tvBufferingWeakConnection.visibility = View.VISIBLE
+                                }
+                            }.also {
+                                binding.root.postDelayed(it, 5000L)
                             }
-                        }.also {
-                            binding.root.postDelayed(it, 5000L)
                         }
                     } else {
+                        multiViewBinding?.bufferingOverlay1?.visibility = View.GONE
                         bufferingTimeoutRunnable?.let { binding.root.removeCallbacks(it) }
                         binding.layoutBuffering.visibility = View.GONE
                         binding.playerBuffering.visibility = View.GONE
@@ -648,10 +1319,29 @@ class PlaybackActivity : FragmentActivity() {
                     if (playbackState == Player.STATE_READY) {
                         reconnectAttempt = 0
                         consecutiveUrlErrors = 0
+                        if (isLive) {
+                            val readyUrl = activeStreamUrl
+                            val readyTitle = videoTitle
+                            binding.root.postDelayed({
+                                if (!isFinishing && !isDestroyed && player?.playbackState == Player.STATE_READY && player?.isPlaying == true) {
+                                    val key = com.frank.cleantvplayer.data.StreamHealthAndAlternateHelper.normalizeChannelName(readyTitle)
+                                    if (key.isNotBlank() && !readyUrl.isNullOrBlank()) {
+                                        com.frank.cleantvplayer.data.StreamHealthAndAlternateHelper.commitLastGood(
+                                            applicationContext,
+                                            key,
+                                            readyUrl
+                                        )
+                                    }
+                                }
+                            }, com.frank.cleantvplayer.data.StreamHealthAndAlternateHelper.SUSTAINED_PLAY_COMMIT_MS)
+                        }
+                        authRefreshAttemptedForCurrentPlayback = false
                         lastReplayedUrl = null
                         startPeriodicSave()
                     } else if (playbackState == Player.STATE_ENDED) {
                         saveJob?.cancel()
+        subtitleFetchJob?.cancel()
+        subtitleFetchJob = null
                         if (stopAtEpisodeEnd) {
                             if (com.frank.cleantvplayer.cast.CastManager.isConnected()) {
                                 com.frank.cleantvplayer.cast.CastManager.stopRemotePlayback()
@@ -669,28 +1359,29 @@ class PlaybackActivity : FragmentActivity() {
                                 else -> "MOVIE"
                             }
                             val saveEpisodeIdentity = mediaType.equals("SERIES", ignoreCase = true) && hasKnownEpisodeIdentity
-                            PlaybackPositionRepository.getInstance(this@PlaybackActivity).savePosition(
+                            val posRepo = PlaybackPositionRepository.getInstance(this@PlaybackActivity)
+                            posRepo.markWatched(
                                 id = mediaId,
                                 title = videoTitle,
                                 type = type,
-                                positionMs = duration,
                                 durationMs = duration,
-                                streamUrl = activeStreamUrl,
                                 streamId = streamId,
                                 posterUrl = posterUrl,
-                                isLive = false,
                                 season = if (saveEpisodeIdentity) seriesSeason else null,
                                 episode = if (saveEpisodeIdentity) seriesEpisode else null
                             )
-                            val pos = PlaybackPositionRepository.getInstance(this@PlaybackActivity).getPosition(mediaId)
-                            if (pos != null) {
-                                TvHomeChannelsHelper.updateWatchNext(this@PlaybackActivity, pos)
+                            if (!mediaType.equals("SERIES", ignoreCase = true)) {
+                                posRepo.getPosition(mediaId)?.let { pos ->
+                                    TvHomeChannelsHelper.updateWatchNext(this@PlaybackActivity, pos)
+                                }
                             }
                         }
-                        if (mediaType == "SERIES" && streamId > 0) {
+                        if (mediaType.equals("SERIES", ignoreCase = true) && streamId > 0 && !episodeEndedHandled) {
+                            episodeEndedHandled = true
                             handleEpisodeEnded()
                         }
                     }
+                    updateKeepScreenOnState("onPlaybackStateChanged($playbackState)")
                 }
 
                 override fun onTracksChanged(tracks: Tracks) {
@@ -707,17 +1398,251 @@ class PlaybackActivity : FragmentActivity() {
                 }
 
                 override fun onPlayerError(error: PlaybackException) {
-                    handlePlayerErrorWithReconnect(error)
+                    val named = com.frank.cleantvplayer.util.DeviceCapabilities
+                        .classifyNamedPlaybackError(error.errorCode, error.cause?.message ?: error.message)
+                    val fallbackLabel = com.frank.cleantvplayer.playback.PlaybackErrorClassifier.classify(error.errorCode).label
+                    com.frank.cleantvplayer.util.DeviceCapabilities.lastErrorClass = named ?: fallbackLabel
+                    handlePlayerErrorWithReconnect(error, named)
                 }
             })
         }
+        val lastRingBuffer = liveChannelRingBuffer
+        if (isLive && !activeStreamUrl.isNullOrBlank()) {
+            lastRingBuffer.record(
+                com.frank.cleantvplayer.playback.LiveChannelEntry(
+                    streamUrl = activeStreamUrl.orEmpty(),
+                    title = videoTitle,
+                    streamId = streamId,
+                    logoUrl = intent.getStringExtra(EXTRA_POSTER_URL),
+                    userAgent = customUserAgent,
+                    httpReferrer = customReferrer,
+                    isImported = isImported
+                )
+            )
+        }
+        applyAbrCapPreference(player)
+        applyAccessibilityPlaybackPreferences(player)
         binding.playerView.player = player
         applyCurrentSubtitleStyle()
     }
 
-    private fun handlePlayerErrorWithReconnect(error: PlaybackException) {
-        Log.e("PlaybackActivity", "Playback Error: ${error.message}", error)
+    private fun applyAccessibilityPlaybackPreferences(exo: ExoPlayer?) {
+        val p = exo ?: return
+        val descAudio = com.frank.cleantvplayer.util.FallbackPreferences.isDescriptiveAudioEnabled(this)
+        p.trackSelectionParameters = com.frank.cleantvplayer.playback.DescriptiveAudioHelper
+            .applyPreference(p.trackSelectionParameters, descAudio)
+        val savedSpeed = com.frank.cleantvplayer.util.FallbackPreferences.getVodPlaybackSpeed(this)
+        p.playbackParameters = com.frank.cleantvplayer.playback.VodPlaybackSpeedPolicy
+            .playbackParameters(isLive = isLive, requestedSpeed = savedSpeed)
+    }
+
+    internal fun cycleVodPlaybackSpeed() {
+        if (isLive) {
+            showSeekFeedback("Live TV speed locked at 1.0x")
+            return
+        }
+        val current = com.frank.cleantvplayer.util.FallbackPreferences.getVodPlaybackSpeed(this)
+        val next = com.frank.cleantvplayer.playback.VodPlaybackSpeedPolicy.nextSpeedPreset(current)
+        com.frank.cleantvplayer.util.FallbackPreferences.setVodPlaybackSpeed(this, next)
+        player?.playbackParameters = com.frank.cleantvplayer.playback.VodPlaybackSpeedPolicy
+            .playbackParameters(isLive = false, requestedSpeed = next)
+        showSeekFeedback("Speed: ${next}x")
+    }
+
+    private val liveChannelRingBuffer = com.frank.cleantvplayer.playback.LiveChannelRingBuffer()
+    private val backupFeedFailover = com.frank.cleantvplayer.playback.BackupFeedFailover()
+    private var transientNetworkRetriesUsed = 0
+    private val cmcdSessionId = com.frank.cleantvplayer.playback.CmcdHeaderHelper.newSessionId()
+
+    private fun applyAbrCapPreference(exo: ExoPlayer?) {
+        val p = exo ?: return
+        val userKey = if (isLive) {
+            com.frank.cleantvplayer.util.FallbackPreferences.getAbrCapLive(this)
+        } else {
+            com.frank.cleantvplayer.util.FallbackPreferences.getAbrCapVod(this)
+        }
+        val caps = com.frank.cleantvplayer.util.DeviceCapabilities.get(this)
+        // User manual override always wins; T2/T3 default to "auto" (byte-identical to vc117).
+        val effectiveKey = if (userKey.equals("auto", ignoreCase = true)) {
+            if (p === player2 && caps.tier == com.frank.cleantvplayer.util.DeviceTier.T1) {
+                "720p"
+            } else {
+                caps.defaultAbrCapKey
+            }
+        } else {
+            userKey
+        }
+        val cap = com.frank.cleantvplayer.playback.AbrQualityCap.fromPrefKey(effectiveKey)
+        p.trackSelectionParameters = cap.applyTo(p.trackSelectionParameters)
+    }
+
+    internal fun showAbrCapDialog() {
+        val caps = com.frank.cleantvplayer.playback.AbrQualityCap.entries
+        val currentKey = if (isLive) {
+            com.frank.cleantvplayer.util.FallbackPreferences.getAbrCapLive(this)
+        } else {
+            com.frank.cleantvplayer.util.FallbackPreferences.getAbrCapVod(this)
+        }
+        val checkedIdx = caps.indexOfFirst { it.prefKey == currentKey }.coerceAtLeast(0)
+        android.app.AlertDialog.Builder(this)
+            .setTitle(if (isLive) "Live TV Max Quality (ABR)" else "VOD Max Quality (ABR)")
+            .setSingleChoiceItems(caps.map { it.label }.toTypedArray(), checkedIdx) { dlg, which ->
+                val picked = caps[which]
+                if (isLive) {
+                    com.frank.cleantvplayer.util.FallbackPreferences.setAbrCapLive(this, picked.prefKey)
+                } else {
+                    com.frank.cleantvplayer.util.FallbackPreferences.setAbrCapVod(this, picked.prefKey)
+                }
+                applyAbrCapPreference(player)
+                if (isMultiView) applyAbrCapPreference(player2)
+                showSeekFeedback("Quality cap: ${picked.label}")
+                dlg.dismiss()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    internal fun flipToPreviousLiveChannel(): Boolean {
+        if (!isLive) return false
+        val prev = liveChannelRingBuffer.flip() ?: return false
+        resolveStreamJob?.cancel()
+        epgZapGeneration.incrementAndGet()
+        activeStreamUrl = prev.streamUrl
+        videoTitle = prev.title
+        streamId = prev.streamId
+        isImported = prev.isImported
+        posterUrl = prev.logoUrl
+        customUserAgent = prev.userAgent
+        customReferrer = prev.httpReferrer
+        mediaType = "LIVE"
+        mediaId = if (prev.streamId > 0) {
+            prev.streamId.toString()
+        } else if (prev.streamUrl.isNotBlank()) {
+            com.frank.cleantvplayer.data.ImportedChannel.generateId(prev.streamUrl)
+        } else {
+            prev.title.replace(Regex("[^a-zA-Z0-9]"), "_")
+        }
+        transientNetworkRetriesUsed = 0
+        consecutiveUrlErrors = 0
+        setupFavoriteButton()
+        player?.setMediaItem(androidx.media3.common.MediaItem.fromUri(prev.streamUrl))
+        player?.prepare()
+        player?.playWhenReady = true
+        showSeekFeedback("Previous: ${prev.title}")
+        return true
+    }
+
+    internal fun currentHudTechBadge(): String {
+        val exo = player ?: return ""
+        val vf = exo.videoFormat
+        val af = exo.audioFormat
+        val liveOffset = if (isLive) exo.currentLiveOffset.takeIf { it >= 0L } else null
+        val capKey = if (isLive) {
+            com.frank.cleantvplayer.util.FallbackPreferences.getAbrCapLive(this)
+        } else {
+            com.frank.cleantvplayer.util.FallbackPreferences.getAbrCapVod(this)
+        }
+        val capLabel = com.frank.cleantvplayer.playback.AbrQualityCap.fromPrefKey(capKey).label
+        return com.frank.cleantvplayer.playback.HudDiagnosticsFormatter.formatBadge(
+            liveOffsetMs = liveOffset,
+            decoderName = exo.videoDecoderCounters?.let { vf?.codecs },
+            width = vf?.width ?: 0,
+            height = vf?.height ?: 0,
+            bitrateBps = vf?.bitrate ?: 0,
+            audioCodec = af?.sampleMimeType?.substringAfter('/'),
+            rebufferCount = mainBufferStats?.stallCount ?: 0,
+            abrCapLabel = capLabel
+        )
+    }
+
+    private fun handlePlayerErrorWithReconnect(error: PlaybackException, namedError: String? = null) {
+        val effectiveNamed = namedError ?: com.frank.cleantvplayer.util.DeviceCapabilities
+            .classifyNamedPlaybackError(error.errorCode, error.cause?.message ?: error.message)
+        Log.e(
+            "PlaybackActivity",
+            "Playback Error: class=${effectiveNamed ?: "generic"} code=${error.errorCode} name=${error.errorCodeName}",
+            error
+        )
         if (isFinishing || isDestroyed) return
+
+        if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW &&
+            mainBehindLiveGuard.tryRecordRecovery(android.os.SystemClock.elapsedRealtime())
+        ) {
+            Log.w("PlaybackActivity", "Main player behind live window (1002); recovering silently")
+            com.frank.cleantvplayer.util.BufferDiagnosticsTracker.onBehindLiveWindowRecovery(mainBufferStats)
+            player?.let { p ->
+                p.seekToDefaultPosition()
+                p.prepare()
+                p.playWhenReady = true
+            }
+            return
+        }
+        com.frank.cleantvplayer.util.BufferDiagnosticsTracker.onPlayerError(mainBufferStats, error)
+        val errCategory = com.frank.cleantvplayer.playback.PlaybackErrorClassifier.classify(error.errorCode)
+        if (com.frank.cleantvplayer.playback.PlaybackErrorClassifier.shouldRetryOnce(errCategory, transientNetworkRetriesUsed)) {
+            transientNetworkRetriesUsed++
+            showSeekFeedback("Reconnecting (1/1)...", 1800L)
+            player?.prepare()
+            player?.playWhenReady = true
+            return
+        }
+        if (isLive) {
+            val failedUrl = activeStreamUrl
+            if (!failedUrl.isNullOrBlank()) {
+                com.frank.cleantvplayer.data.StreamHealthAndAlternateHelper.recordRuntimeFailure(failedUrl)
+                val alts = com.frank.cleantvplayer.data.StreamHealthAndAlternateHelper.getAlternatesFor(
+                    this,
+                    targetTvgId = null,
+                    targetName = videoTitle,
+                    targetUrl = failedUrl
+                ).filter {
+                    it.streamUrl != failedUrl &&
+                        !com.frank.cleantvplayer.data.StreamHealthAndAlternateHelper.isInCooldown(it.streamUrl)
+                }
+                if (alts.isNotEmpty() && consecutiveUrlErrors < com.frank.cleantvplayer.data.StreamHealthAndAlternateHelper.MAX_ALTERNATE_ATTEMPTS_PER_TUNE) {
+                    val nextAlt = alts.first()
+                    consecutiveUrlErrors++
+                    showSeekFeedback("Switching source (${consecutiveUrlErrors + 1}/${alts.size + 1})...", 2000L)
+                    activeStreamUrl = nextAlt.streamUrl
+                    player?.setMediaItem(androidx.media3.common.MediaItem.fromUri(nextAlt.streamUrl))
+                    player?.prepare()
+                    player?.playWhenReady = true
+                    return
+                }
+            }
+        }
+
+        if (isHttpAuthFailure(error) && !authRefreshAttemptedForCurrentPlayback && streamId > 0) {
+            authRefreshAttemptedForCurrentPlayback = true
+            saveCurrentPlaybackPosition()
+            Log.w("PlaybackActivity", "HTTP 401/403 during playback; refreshing auth once and re-resolving stream")
+            lifecycleScope.launch(Dispatchers.IO) {
+                val authRepo = AuthRepository(this@PlaybackActivity)
+                val savedUser = authRepo.getSavedUsername().orEmpty()
+                val savedPass = authRepo.getSavedPassword().orEmpty()
+                if (authRepo.hasSavedCredentials() && savedUser.isNotBlank() && savedPass.isNotBlank()) {
+                    runCatching {
+                        MediaApiClient.executeSingleFlightReAuth(
+                            failedToken = authRepo.token,
+                            currentTokenProvider = { authRepo.token },
+                            performLogin = {
+                                val res = authRepo.login(savedUser, savedPass)
+                                res.token?.takeIf { it.isNotBlank() }
+                            },
+                            onTokenRefreshed = {
+                                MediaApiClient.getInstance(this@PlaybackActivity).resetEpgAuthMemo()
+                            }
+                        )
+                    }
+                }
+                withContext(Dispatchers.Main) {
+                    if (!isFinishing && !isDestroyed) {
+                        resolveStreamUrlAndPlay()
+                    }
+                }
+            }
+            return
+        }
 
         val isAggressive = com.frank.cleantvplayer.util.FallbackPreferences.isAggressiveRetryEnabled(this)
         if (isLive && streamId > 0) {
@@ -787,9 +1712,14 @@ class PlaybackActivity : FragmentActivity() {
             return
         }
 
+        val errorDetail = if (!effectiveNamed.isNullOrBlank()) {
+            "$effectiveNamed — ${error.localizedMessage ?: error.errorCodeName}"
+        } else {
+            error.localizedMessage ?: "Network or codec error"
+        }
         AlertDialog.Builder(this)
-            .setTitle("Playback Error")
-            .setMessage("Unable to play stream (${error.localizedMessage ?: "Network or codec error"}).")
+            .setTitle(if (!effectiveNamed.isNullOrBlank()) "Playback Error ($effectiveNamed)" else "Playback Error")
+            .setMessage("Unable to play stream ($errorDetail).")
             .setPositiveButton("Retry") { _, _ ->
                 reconnectAttempt = 0
                 if (streamId > 0) {
@@ -830,20 +1760,31 @@ class PlaybackActivity : FragmentActivity() {
     }
 
     private fun setupSpeedButton() {
+        if (isLive) {
+            binding.btnSpeed.visibility = View.GONE
+            updateTopControlsFocusOrder()
+            return
+        }
+        binding.btnSpeed.visibility = View.VISIBLE
         binding.btnSpeed.setOnClickListener {
             val speeds = arrayOf("0.5x", "0.75x", "1.0x (Normal)", "1.25x", "1.5x", "2.0x")
             val values = floatArrayOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
-            AlertDialog.Builder(this)
+            val dlg = AlertDialog.Builder(this)
                 .setTitle("Playback Speed")
                 .setItems(speeds) { _, which ->
                     val chosenSpeed = values[which]
-                    player?.playbackParameters = PlaybackParameters(chosenSpeed)
+                    com.frank.cleantvplayer.util.FallbackPreferences.setVodPlaybackSpeed(this, chosenSpeed)
+                    player?.playbackParameters = com.frank.cleantvplayer.playback.VodPlaybackSpeedPolicy
+                        .playbackParameters(isLive = false, requestedSpeed = chosenSpeed)
                     binding.btnSpeed.text = speeds[which].substringBefore(" ")
                     Toast.makeText(this, "Speed: ${speeds[which]}", Toast.LENGTH_SHORT).show()
                 }
                 .setNegativeButton("Cancel", null)
-                .show()
+                .create()
+            trackOverlayDialog(dlg)
+            dlg.show()
         }
+        updateTopControlsFocusOrder()
     }
 
     private fun setupAudioButton() {
@@ -874,7 +1815,7 @@ class PlaybackActivity : FragmentActivity() {
                 }
             }
 
-            AlertDialog.Builder(this)
+            val dlg = AlertDialog.Builder(this)
                 .setTitle("Select Audio Track")
                 .setItems(trackLabels.toTypedArray()) { _, which ->
                     val (group, trackIdx) = trackInfos[which]
@@ -886,7 +1827,9 @@ class PlaybackActivity : FragmentActivity() {
                     Toast.makeText(this, "Audio: ${trackFormat.language ?: "Selected"}", Toast.LENGTH_SHORT).show()
                 }
                 .setNegativeButton("Cancel", null)
-                .show()
+                .create()
+            trackOverlayDialog(dlg)
+            dlg.show()
         }
     }
 
@@ -900,7 +1843,7 @@ class PlaybackActivity : FragmentActivity() {
                 "90 Minutes",
                 "End of Current Episode"
             )
-            AlertDialog.Builder(this)
+            val dlg = AlertDialog.Builder(this)
                 .setTitle("Sleep Timer")
                 .setItems(options) { _, which ->
                     sleepTimerJob?.cancel()
@@ -908,6 +1851,7 @@ class PlaybackActivity : FragmentActivity() {
                     when (which) {
                         0 -> {
                             binding.btnSleep.text = "Sleep"
+                            multiViewBinding?.btnSleepMultiView?.text = "Sleep"
                             Toast.makeText(this, "Sleep timer turned off", Toast.LENGTH_SHORT).show()
                         }
                         1 -> startSleepCountdown(15 * 60 * 1000L, "15m")
@@ -917,27 +1861,44 @@ class PlaybackActivity : FragmentActivity() {
                         5 -> {
                             stopAtEpisodeEnd = true
                             binding.btnSleep.text = "Sleep (End)"
+                            multiViewBinding?.btnSleepMultiView?.text = "Sleep (End)"
                             Toast.makeText(this, "Will stop at end of episode", Toast.LENGTH_SHORT).show()
                         }
                     }
                 }
                 .setNegativeButton("Cancel", null)
-                .show()
+                .create()
+            trackOverlayDialog(dlg)
+            dlg.show()
         }
     }
 
     private fun startSleepCountdown(durationMs: Long, label: String) {
-        binding.btnSleep.text = "Sleep ($label)"
+        Log.d("PlaybackActivity", "Sleep timer armed: label=$label durationMs=$durationMs")
+        val initialLabel = formatSleepRemainingLabel(durationMs)
+        binding.btnSleep.text = initialLabel
+        multiViewBinding?.btnSleepMultiView?.text = initialLabel
         Toast.makeText(this, "Sleep timer set for $label", Toast.LENGTH_SHORT).show()
         sleepTimerJob?.cancel()
         sleepTimerJob = lifecycleScope.launch(Dispatchers.Main) {
-            delay(durationMs)
+            val endAtMs = android.os.SystemClock.elapsedRealtime() + durationMs
+            while (true) {
+                val remainingMs = endAtMs - android.os.SystemClock.elapsedRealtime()
+                if (remainingMs <= 0L) break
+                val remLabel = formatSleepRemainingLabel(remainingMs)
+                binding.btnSleep.text = remLabel
+                multiViewBinding?.btnSleepMultiView?.text = remLabel
+                delay(remainingMs.coerceAtMost(30_000L))
+            }
             if (!isFinishing && !isDestroyed) {
+                Log.d("PlaybackActivity", "Sleep timer expired; pausing and finishing")
                 Toast.makeText(this@PlaybackActivity, "Sleep timer expired. Stopping playback.", Toast.LENGTH_SHORT).show()
                 if (com.frank.cleantvplayer.cast.CastManager.isConnected()) {
                     com.frank.cleantvplayer.cast.CastManager.stopRemotePlayback()
                 }
                 player?.pause()
+                player2?.pause()
+                updateKeepScreenOnState("sleepTimerExpired", forceOff = true)
                 finish()
             }
         }
@@ -961,46 +1922,56 @@ class PlaybackActivity : FragmentActivity() {
             "Position: $currentPos"
         )
 
-        AlertDialog.Builder(this)
+        val dlg = AlertDialog.Builder(this)
             .setTitle("Subtitle Appearance")
             .setItems(options) { _, which ->
                 when (which) {
                     0 -> {
-                        AlertDialog.Builder(this)
+                        val subDlg = AlertDialog.Builder(this)
                             .setTitle("Subtitle Size")
                             .setItems(sizes) { _, sIdx ->
                                 SubtitleStylePreferences.setSize(this, sizes[sIdx])
                                 applyCurrentSubtitleStyle()
-                            }.show()
+                            }.create()
+                        trackOverlayDialog(subDlg)
+                        subDlg.show()
                     }
                     1 -> {
-                        AlertDialog.Builder(this)
+                        val subDlg = AlertDialog.Builder(this)
                             .setTitle("Subtitle Color")
                             .setItems(colors) { _, cIdx ->
                                 SubtitleStylePreferences.setColor(this, colors[cIdx])
                                 applyCurrentSubtitleStyle()
-                            }.show()
+                            }.create()
+                        trackOverlayDialog(subDlg)
+                        subDlg.show()
                     }
                     2 -> {
-                        AlertDialog.Builder(this)
+                        val subDlg = AlertDialog.Builder(this)
                             .setTitle("Subtitle Background")
                             .setItems(bgs) { _, bIdx ->
                                 SubtitleStylePreferences.setBackground(this, bgs[bIdx])
                                 applyCurrentSubtitleStyle()
-                            }.show()
+                            }.create()
+                        trackOverlayDialog(subDlg)
+                        subDlg.show()
                     }
                     3 -> {
-                        AlertDialog.Builder(this)
+                        val subDlg = AlertDialog.Builder(this)
                             .setTitle("Subtitle Position")
                             .setItems(positions) { _, pIdx ->
                                 SubtitleStylePreferences.setPosition(this, positions[pIdx])
                                 applyCurrentSubtitleStyle()
-                            }.show()
+                            }.create()
+                        trackOverlayDialog(subDlg)
+                        subDlg.show()
                     }
                 }
             }
             .setPositiveButton("Done", null)
-            .show()
+            .create()
+        trackOverlayDialog(dlg)
+        dlg.show()
     }
 
     private fun applyStyleToSubtitleView(subView: androidx.media3.ui.SubtitleView?) {
@@ -1082,6 +2053,9 @@ class PlaybackActivity : FragmentActivity() {
 
     private fun createTextOffsetRenderersFactory(): androidx.media3.exoplayer.RenderersFactory {
         return object : androidx.media3.exoplayer.DefaultRenderersFactory(this) {
+            init {
+                setEnableDecoderFallback(true)
+            }
             override fun buildTextRenderers(
                 context: android.content.Context,
                 output: androidx.media3.exoplayer.text.TextOutput,
@@ -1137,28 +2111,39 @@ class PlaybackActivity : FragmentActivity() {
         val authRepo = AuthRepository(this)
         val token = authRepo.token
         if (token.isBlank() || streamId <= 0 || !hasKnownEpisodeIdentity) return
-        if (!com.frank.cleantvplayer.util.AutoplayPreferences.isAutoplayEnabled(this, streamId.toString())) {
-            return
-        }
+        val autoplayEnabled = com.frank.cleantvplayer.util.AutoplayPreferences.isAutoplayEnabled(this, streamId.toString())
 
         lifecycleScope.launch(Dispatchers.IO) {
             val client = MediaApiClient.getInstance(this@PlaybackActivity)
             val details = client.getSeriesDetails(streamId, token) ?: return@launch
-            val allEpisodes = details.seasons.flatMap { season ->
-                season.episodes.map { it.copy(season = season.seasonNumber) }
-            }
-
-            val nextEp = allEpisodes.firstOrNull {
-                it.season == seriesSeason && it.episodeNumber == seriesEpisode + 1
-            } ?: allEpisodes.firstOrNull {
-                it.season == seriesSeason + 1 && it.episodeNumber == 1
-            }
+            val nextEp = com.frank.cleantvplayer.playback.SeriesPlaybackSequencer
+                .findNextEpisode(details, seriesSeason, seriesEpisode)
 
             if (nextEp != null) {
-                nextEpisodeTarget = nextEp
-                withContext(Dispatchers.Main) {
-                    if (isFinishing || isDestroyed) return@withContext
-                    showNextEpisodeCountdown(nextEp)
+                val nextTitle = "$baseSeriesTitle - S${nextEp.season}E${nextEp.episodeNumber}: ${nextEp.name}"
+                val nextPoster = nextEp.cover ?: nextEp.backdrop ?: posterUrl
+                val posRepo = PlaybackPositionRepository.getInstance(this@PlaybackActivity)
+                posRepo.saveUpNextPosition(
+                    seriesId = streamId,
+                    title = nextTitle,
+                    season = nextEp.season,
+                    episode = nextEp.episodeNumber,
+                    posterUrl = nextPoster,
+                    tmdbId = tmdbId,
+                    imdbId = imdbId
+                )
+                val nextMediaId = com.frank.cleantvplayer.playback.SeriesPlaybackSequencer
+                    .canonicalEpisodeMediaId(streamId, nextEp.season, nextEp.episodeNumber)
+                posRepo.getPosition(nextMediaId)?.let { nextPos ->
+                    TvHomeChannelsHelper.updateWatchNext(this@PlaybackActivity, nextPos)
+                }
+
+                if (autoplayEnabled) {
+                    nextEpisodeTarget = nextEp
+                    withContext(Dispatchers.Main) {
+                        if (isFinishing || isDestroyed) return@withContext
+                        showNextEpisodeCountdown(nextEp)
+                    }
                 }
             }
         }
@@ -1173,6 +2158,12 @@ class PlaybackActivity : FragmentActivity() {
         binding.btnCancelNext.setOnClickListener {
             nextEpisodeCountdownJob?.cancel()
             binding.layoutNextEpisode.visibility = View.GONE
+            binding.playerView.requestFocus()
+        }
+        binding.root.post {
+            if (binding.layoutNextEpisode.visibility == View.VISIBLE) {
+                binding.btnPlayNextNow.requestFocus()
+            }
         }
 
         nextEpisodeCountdownJob?.cancel()
@@ -1187,22 +2178,38 @@ class PlaybackActivity : FragmentActivity() {
 
     private fun playNextEpisode(episode: EpisodeDetail) {
         nextEpisodeCountdownJob?.cancel()
+        episodeEndedHandled = false
         binding.layoutNextEpisode.visibility = View.GONE
-        val streamUrl = episode.hd ?: episode.sd ?: episode.uhd
-        val epMediaId = if (episode.episodeId > 0) episode.episodeId.toString() else "${streamId}_s${episode.season}e${episode.episodeNumber}"
+        val epMediaId = if (streamId > 0) {
+            com.frank.cleantvplayer.playback.SeriesPlaybackSequencer.canonicalEpisodeMediaId(
+                streamId, episode.season, episode.episodeNumber
+            )
+        } else {
+            com.frank.cleantvplayer.playback.SeriesPlaybackSequencer.canonicalEpisodeMediaId(
+                mediaId.substringBefore("_s"), episode.season, episode.episodeNumber
+            )
+        }
+        val epTitle = "$baseSeriesTitle - S${episode.season}E${episode.episodeNumber}: ${episode.name}"
 
         val intent = Intent(this, PlaybackActivity::class.java).apply {
             putExtra(EXTRA_STREAM_ID, streamId)
-            putExtra(EXTRA_SEASON, episode.season)
-            putExtra(EXTRA_EPISODE, episode.episodeNumber)
             putExtra(EXTRA_MEDIA_ID, epMediaId)
-            putExtra(EXTRA_TITLE, "$baseSeriesTitle - S${episode.season}E${episode.episodeNumber}: ${episode.name}")
+            putExtra(EXTRA_TITLE, epTitle)
             putExtra(EXTRA_BASE_TITLE, baseSeriesTitle)
             putExtra(EXTRA_IS_LIVE, false)
             putExtra(EXTRA_MEDIA_TYPE, "SERIES")
             putExtra(EXTRA_POSTER_URL, episode.cover ?: episode.backdrop ?: posterUrl)
-            if (!streamUrl.isNullOrBlank()) {
-                putExtra(EXTRA_STREAM_URL, streamUrl)
+            putExtra(EXTRA_TMDB_ID, tmdbId)
+            putExtra(EXTRA_IMDB_ID, imdbId)
+            com.frank.cleantvplayer.playback.SeriesPlaybackSequencer.putEpisodeExtras(
+                this, "SERIES", epTitle, episode.season, episode.episodeNumber
+            )
+            // Always resolve via getSeriesLinks when streamId > 0; only pass direct URL if streamId <= 0
+            if (streamId <= 0) {
+                val fallbackUrl = episode.hd ?: episode.sd ?: episode.uhd
+                if (!fallbackUrl.isNullOrBlank()) {
+                    putExtra(EXTRA_STREAM_URL, fallbackUrl)
+                }
             }
         }
         startActivity(intent)
@@ -1234,7 +2241,12 @@ class PlaybackActivity : FragmentActivity() {
             }
         }
 
-        updateFavUi(favRepo.isFavorite(favKey))
+        val favType = when {
+            isLive -> "LIVE"
+            isSeries -> "SERIES"
+            else -> "MOVIE"
+        }
+        updateFavUi(favRepo.isFavorite(favType, favKey))
 
         binding.btnFavorite.setOnClickListener {
             val nowFav = if (isLive) {
@@ -1294,7 +2306,7 @@ class PlaybackActivity : FragmentActivity() {
                     "Subtitle Delay / Offset ($offsetLabel)...",
                     "Subtitle Appearance & Style..."
                 )
-                AlertDialog.Builder(this)
+                val dlg = AlertDialog.Builder(this)
                     .setTitle("Closed Captions")
                     .setItems(liveOptions) { _, which ->
                         when (which) {
@@ -1304,7 +2316,9 @@ class PlaybackActivity : FragmentActivity() {
                             3 -> showSubtitleStyleDialog()
                         }
                     }
-                    .show()
+                    .create()
+                trackOverlayDialog(dlg)
+                dlg.show()
                 return@setOnClickListener
             }
             val embeddedTracks = mutableListOf<Pair<androidx.media3.common.Tracks.Group, Int>>()
@@ -1349,7 +2363,7 @@ class PlaybackActivity : FragmentActivity() {
             options.add("Subtitle Delay / Offset ($offsetLabel)...")
             options.add("Subtitle Appearance & Style...")
 
-            AlertDialog.Builder(this)
+            val dlg = AlertDialog.Builder(this)
                 .setTitle("Select Subtitles / CC")
                 .setItems(options.toTypedArray()) { _, which ->
                     val exo = player ?: return@setItems
@@ -1381,10 +2395,16 @@ class PlaybackActivity : FragmentActivity() {
                             applySubtitleConfiguration(subConfig)
                         }
                         isThaiFallback && which == options.size - 3 -> {
+                            val isSeriesMedia = mediaType.equals("SERIES", ignoreCase = true)
+                            val providerEnglishUrl = providerSubs.firstOrNull { sub ->
+                                val lang = sub.iso_lang.trim().lowercase()
+                                val label = sub.display_language.trim().lowercase()
+                                lang == "en" || lang == "eng" || lang.startsWith("en-") || label.contains("english")
+                            }?.URL?.takeIf { it.isNotBlank() }
                             ThaiSubtitleManager.showImportDialog(
                                 this,
                                 lifecycleScope,
-                                videoTitle,
+                                if (isSeriesMedia) baseSeriesTitle else videoTitle,
                                 object : ThaiSubtitleManager.SubtitleCallback {
                                     override fun onSubtitleReady(
                                         uri: Uri,
@@ -1394,9 +2414,27 @@ class PlaybackActivity : FragmentActivity() {
                                     ) {
                                         applySubtitleConfiguration(config)
                                     }
+
+                                    override fun onStatusChanged(status: com.frank.cleantvplayer.subtitles.SubtitleStatus) {
+                                        showSeekFeedback(status.message)
+                                    }
                                 },
+                                tmdbId = tmdbId,
+                                imdbId = imdbId,
+                                isSeries = isSeriesMedia,
+                                season = if (isSeriesMedia) seriesSeason else null,
+                                episode = if (isSeriesMedia) seriesEpisode else null,
+                                localMediaPath = activeStreamUrl?.takeIf { it.startsWith("/") || it.startsWith("file://") },
+                                fallbackEnglishSubtitleUrl = providerEnglishUrl,
                                 onPickDocument = {
                                     subtitleSafPicker.launch(arrayOf("application/x-subrip", "text/vtt", "text/plain", "*/*"))
+                                },
+                                onJobStarted = { job ->
+                                    subtitleFetchJob?.cancel()
+                                    subtitleFetchJob = job
+                                },
+                                onDialogCreated = { subImportDlg ->
+                                    trackOverlayDialog(subImportDlg)
                                 }
                             )
                         }
@@ -1408,7 +2446,9 @@ class PlaybackActivity : FragmentActivity() {
                         }
                     }
                 }
-                .show()
+                .create()
+            trackOverlayDialog(dlg)
+            dlg.show()
         }
     }
 
@@ -1423,7 +2463,7 @@ class PlaybackActivity : FragmentActivity() {
             "+1.0s (Later)"
         )
         val currentLabel = SubtitleStylePreferences.formatOffsetLabel(currentSubtitleOffsetMs)
-        AlertDialog.Builder(this)
+        val dlg = AlertDialog.Builder(this)
             .setTitle("Subtitle Delay / Offset ($currentLabel)")
             .setItems(options, object : android.content.DialogInterface.OnClickListener {
                 override fun onClick(dialog: android.content.DialogInterface?, which: Int) {
@@ -1443,7 +2483,9 @@ class PlaybackActivity : FragmentActivity() {
                 }
             })
             .setNegativeButton("Done", null)
-            .show()
+            .create()
+        trackOverlayDialog(dlg)
+        dlg.show()
     }
 
     private fun removeSubtitles() {
@@ -1478,89 +2520,401 @@ class PlaybackActivity : FragmentActivity() {
         }
     }
 
-    private fun seekBackward10() {
+    private fun seekBackwardMs(stepMs: Long) {
         val currentExo = player ?: return
-        val target = (currentExo.currentPosition - 10_000L).coerceAtLeast(0L)
+        val target = (currentExo.currentPosition - stepMs).coerceAtLeast(0L)
         currentExo.seekTo(target)
-        showSeekFeedback("-10s")
+        showSeekFeedback("-${stepMs / 1000}s")
     }
 
-    private fun seekForward30() {
+    private fun seekForwardMs(stepMs: Long) {
         val currentExo = player ?: return
         val dur = if (currentExo.duration > 0) currentExo.duration else Long.MAX_VALUE
-        val target = (currentExo.currentPosition + 30_000L).coerceAtMost(dur)
+        val target = (currentExo.currentPosition + stepMs).coerceAtMost(dur)
         currentExo.seekTo(target)
-        showSeekFeedback("+30s")
+        showSeekFeedback("+${stepMs / 1000}s")
     }
 
-    private fun showSeekFeedback(text: String) {
+    private fun seekBackward10() = seekBackwardMs(10_000L)
+
+    private fun seekForward30() = seekForwardMs(30_000L)
+
+    private fun showSeekFeedback(text: String, durationMs: Long = 1200L) {
+        if (!::binding.isInitialized) return
         binding.tvSeekFeedback.text = text
         binding.tvSeekFeedback.visibility = View.VISIBLE
-        feedbackRunnable?.let { binding.tvSeekFeedback.removeCallbacks(it) }
-        feedbackRunnable = Runnable {
-            binding.tvSeekFeedback.visibility = View.GONE
+        mainFeedbackRunnable?.let { binding.tvSeekFeedback.removeCallbacks(it) }
+        mainFeedbackRunnable = Runnable {
+            if (::binding.isInitialized) {
+                binding.tvSeekFeedback.visibility = View.GONE
+            }
         }.also {
-            binding.tvSeekFeedback.postDelayed(it, 1200L)
+            binding.tvSeekFeedback.postDelayed(it, durationMs)
         }
+    }
+
+    private fun isFocusInMultiViewControls(): Boolean {
+        val mv = multiViewBinding ?: return false
+        val focused = currentFocus ?: return false
+        if (focused === mv.btnCcPane1 || focused === mv.btnCcPane2) return true
+        var parent: android.view.ViewParent? = focused.parent
+        while (parent != null) {
+            if (parent === mv.topControlsMultiView) return true
+            parent = parent.parent
+        }
+        return false
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (isMultiView && event.action == KeyEvent.ACTION_DOWN) {
+            if (isMultiViewControlsVisible) {
+                when (event.keyCode) {
+                    KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE -> {
+                        hideMultiViewControls()
+                        return true
+                    }
+                    KeyEvent.KEYCODE_MENU -> {
+                        if (event.repeatCount == 0) {
+                            hideMultiViewControls()
+                            return true
+                        }
+                    }
+                    KeyEvent.KEYCODE_DPAD_LEFT,
+                    KeyEvent.KEYCODE_DPAD_RIGHT,
+                    KeyEvent.KEYCODE_DPAD_UP,
+                    KeyEvent.KEYCODE_DPAD_DOWN -> {
+                        scheduleMultiViewAutoHide()
+                        return super.dispatchKeyEvent(event)
+                    }
+                    KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
+                        if (event.repeatCount == 0) {
+                            if (isFocusInMultiViewControls()) {
+                                scheduleMultiViewAutoHide()
+                                return super.dispatchKeyEvent(event)
+                            } else {
+                                hideMultiViewControls()
+                                return true
+                            }
+                        }
+                    }
+                    KeyEvent.KEYCODE_PROG_YELLOW -> {
+                        swapPanes()
+                        return true
+                    }
+                }
+            } else {
+                when (event.keyCode) {
+                    KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_MENU -> {
+                        if (event.repeatCount == 0) {
+                            showMultiViewControls(autoFocus = true)
+                            return true
+                        }
+                    }
+                    KeyEvent.KEYCODE_DPAD_LEFT -> {
+                        if (focusedPane != 1) {
+                            setFocusedPane(1)
+                            return true
+                        }
+                    }
+                    KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                        if (focusedPane != 2) {
+                            setFocusedPane(2)
+                            return true
+                        }
+                    }
+                    KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_DPAD_UP -> {
+                        changeFocusedChannel(true)
+                        return true
+                    }
+                    KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_DPAD_DOWN -> {
+                        changeFocusedChannel(false)
+                        return true
+                    }
+                    KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE -> {
+                        exitMultiView()
+                        return true
+                    }
+                    KeyEvent.KEYCODE_PROG_YELLOW -> {
+                        swapPanes()
+                        return true
+                    }
+                }
+            }
+        }
+        if (!isMultiView && event.action == KeyEvent.ACTION_DOWN) {
+            val controlsVisible = binding.playerView.isControllerFullyVisible ||
+                binding.topControlsScroll.visibility == View.VISIBLE ||
+                isFocusInTopControls()
+
+            // Step 2: BACK/ESCAPE dismisses overlays before exiting
+            if (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_ESCAPE) {
+                if (binding.layoutNextEpisode.visibility == View.VISIBLE) {
+                    nextEpisodeCountdownJob?.cancel()
+                    binding.layoutNextEpisode.visibility = View.GONE
+                    binding.playerView.requestFocus()
+                    return true
+                }
+                if (controlsVisible) {
+                    binding.playerView.hideController()
+                    setTopControlsVisible(false)
+                    currentFocus?.clearFocus()
+                    binding.playerView.requestFocus()
+                    return true
+                }
+            }
+
+            // Step 2: Explicit D-pad show/hide & timer reset
+            if (event.keyCode == KeyEvent.KEYCODE_MENU && event.repeatCount == 0) {
+                if (controlsVisible) {
+                    binding.playerView.hideController()
+                    setTopControlsVisible(false)
+                    currentFocus?.clearFocus()
+                    binding.playerView.requestFocus()
+                } else {
+                    binding.playerView.showController()
+                    setTopControlsVisible(true)
+                    binding.root.post { focusLastOrFirstTopControl() }
+                }
+                return true
+            }
+            if ((event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || event.keyCode == KeyEvent.KEYCODE_ENTER) &&
+                event.repeatCount == 0
+            ) {
+                if (binding.layoutNextEpisode.visibility != View.VISIBLE) {
+                    if (!controlsVisible) {
+                        binding.playerView.showController()
+                        setTopControlsVisible(true)
+                        binding.root.post { focusLastOrFirstTopControl() }
+                        return true
+                    } else if (!isFocusInTopControls() && currentFocus === binding.playerView) {
+                        binding.playerView.hideController()
+                        setTopControlsVisible(false)
+                        return true
+                    } else if (activeOverlayDialogCount == 0) {
+                        binding.playerView.showController()
+                    }
+                }
+            }
+            if (controlsVisible && isFocusInTopControls() && activeOverlayDialogCount == 0 &&
+                (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT ||
+                    event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT ||
+                    event.keyCode == KeyEvent.KEYCODE_DPAD_UP ||
+                    event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN)
+            ) {
+                binding.playerView.showController()
+            }
+        }
+        if (!isMultiView && isLive && event.action == KeyEvent.ACTION_DOWN) {
+            val controllerVisible = binding.playerView.isControllerFullyVisible || isFocusInTopControls()
             when (event.keyCode) {
+                KeyEvent.KEYCODE_CHANNEL_UP -> {
+                    zapSingleViewChannel(true)
+                    return true
+                }
+                KeyEvent.KEYCODE_CHANNEL_DOWN -> {
+                    zapSingleViewChannel(false)
+                    return true
+                }
+                KeyEvent.KEYCODE_GUIDE -> {
+                    openQuickChannelSwitcher()
+                    return true
+                }
+                KeyEvent.KEYCODE_LAST_CHANNEL -> {
+                    switchToPreviousChannel()
+                    return true
+                }
+                KeyEvent.KEYCODE_INFO -> {
+                    val preset = com.frank.cleantvplayer.util.FallbackPreferences.getPlaybackBufferPreset(this)
+                    if (isLive) {
+                        val info = com.frank.cleantvplayer.data.StationInfoResolver.resolve(
+                            com.frank.cleantvplayer.data.Channel(streamId = streamId, name = videoTitle)
+                        )
+                        val starPrefix = if (streamId > 0 && com.frank.cleantvplayer.data.FavoritesRepository.getInstance(this).isFavorite("LIVE", streamId.toString())) "★ " else ""
+                        val descLine = info.description.takeIf { it.isNotBlank() }?.take(120)?.let { "\n$it" } ?: ""
+                        showSeekFeedback("${info.formatBannerLines(videoTitle, starPrefix)}$descLine\nBuffer: $preset", 4000L)
+                    } else {
+                        showSeekFeedback("$videoTitle\nBuffer: $preset", 3500L)
+                    }
+                    return true
+                }
+                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+                    if (!controllerVisible) {
+                        player?.let { p ->
+                            val newPlayWhenReady = !p.playWhenReady
+                            p.playWhenReady = newPlayWhenReady
+                            showSeekFeedback(if (newPlayWhenReady) "Playing" else "Paused")
+                        }
+                        return true
+                    }
+                }
+                KeyEvent.KEYCODE_MEDIA_PLAY -> {
+                    player?.let { p ->
+                        p.playWhenReady = true
+                        showSeekFeedback("Playing")
+                    }
+                    return true
+                }
+                KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                    player?.let { p ->
+                        p.playWhenReady = false
+                        showSeekFeedback("Paused")
+                    }
+                    return true
+                }
+                KeyEvent.KEYCODE_MEDIA_STOP -> {
+                    player?.stop()
+                    finish()
+                    return true
+                }
+                KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_PAGE_UP -> {
+                    if (isLive) {
+                        zapSingleViewChannel(true)
+                        return true
+                    }
+                }
+                KeyEvent.KEYCODE_MEDIA_PREVIOUS, KeyEvent.KEYCODE_PAGE_DOWN -> {
+                    if (isLive) {
+                        zapSingleViewChannel(false)
+                        return true
+                    }
+                }
+                KeyEvent.KEYCODE_CAPTIONS -> {
+                    if (event.repeatCount > 0) return true
+                    if (!controllerVisible && hasTextTrack(player)) {
+                        val enable = !isTextTrackEnabled(player)
+                        setLiveCcEnabled(player, enable)
+                        updateSubtitleButtonLabel()
+                        showSeekFeedback(if (enable) "CC: On" else "CC: Off", 1500L)
+                    } else if (binding.btnSubtitles.visibility == View.VISIBLE) {
+                        binding.btnSubtitles.performClick()
+                    } else {
+                        showSeekFeedback("Captions unavailable", 1500L)
+                    }
+                    return true
+                }
                 KeyEvent.KEYCODE_DPAD_LEFT -> {
-                    if (focusedPane != 1) {
-                        setFocusedPane(1)
+                    if (!controllerVisible) {
+                        openQuickChannelSwitcher()
                         return true
                     }
                 }
-                KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                    if (focusedPane != 2) {
-                        setFocusedPane(2)
+                KeyEvent.KEYCODE_DPAD_UP -> {
+                    if (!controllerVisible) {
+                        zapSingleViewChannel(true)
                         return true
                     }
                 }
-                KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_DPAD_UP -> {
-                    changeFocusedChannel(true)
-                    return true
-                }
-                KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_DPAD_DOWN -> {
-                    changeFocusedChannel(false)
-                    return true
-                }
-                KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE -> {
-                    exitMultiView()
-                    return true
-                }
-                KeyEvent.KEYCODE_PROG_YELLOW -> {
-                    swapPanes()
-                    return true
+                KeyEvent.KEYCODE_DPAD_DOWN -> {
+                    if (!controllerVisible) {
+                        zapSingleViewChannel(false)
+                        return true
+                    }
                 }
             }
         }
         if (!isLive && event.action == KeyEvent.ACTION_DOWN) {
             val controllerVisible = binding.playerView.isControllerFullyVisible || isFocusInTopControls()
+            val acceleratedFwd = when {
+                event.repeatCount >= 8 -> 60_000L
+                event.repeatCount >= 4 -> 30_000L
+                else -> 30_000L
+            }
+            val acceleratedBack = when {
+                event.repeatCount >= 8 -> 60_000L
+                event.repeatCount >= 4 -> 30_000L
+                else -> 10_000L
+            }
             when (event.keyCode) {
                 KeyEvent.KEYCODE_MEDIA_FAST_FORWARD,
                 KeyEvent.KEYCODE_MEDIA_SKIP_FORWARD -> {
-                    seekForward30()
+                    seekForwardMs(acceleratedFwd)
                     return true
                 }
                 KeyEvent.KEYCODE_MEDIA_REWIND,
                 KeyEvent.KEYCODE_MEDIA_SKIP_BACKWARD -> {
-                    seekBackward10()
+                    seekBackwardMs(acceleratedBack)
                     return true
                 }
                 KeyEvent.KEYCODE_DPAD_RIGHT -> {
                     if (!controllerVisible) {
-                        seekForward30()
+                        seekForwardMs(acceleratedFwd)
                         return true
                     }
                 }
                 KeyEvent.KEYCODE_DPAD_LEFT -> {
                     if (!controllerVisible) {
-                        seekBackward10()
+                        seekBackwardMs(acceleratedBack)
                         return true
                     }
+                }
+                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+                    if (!controllerVisible) {
+                        player?.let { p ->
+                            val newPlayWhenReady = !p.playWhenReady
+                            p.playWhenReady = newPlayWhenReady
+                            showSeekFeedback(if (newPlayWhenReady) "Playing" else "Paused")
+                        }
+                        return true
+                    }
+                }
+                KeyEvent.KEYCODE_MEDIA_PLAY -> {
+                    player?.let { p ->
+                        p.playWhenReady = true
+                        showSeekFeedback("Playing")
+                    }
+                    return true
+                }
+                KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                    player?.let { p ->
+                        p.playWhenReady = false
+                        showSeekFeedback("Paused")
+                    }
+                    return true
+                }
+                KeyEvent.KEYCODE_MEDIA_STOP -> {
+                    player?.stop()
+                    finish()
+                    return true
+                }
+                KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_PAGE_UP -> {
+                    if (isLive) {
+                        zapSingleViewChannel(true)
+                        return true
+                    }
+                }
+                KeyEvent.KEYCODE_MEDIA_PREVIOUS, KeyEvent.KEYCODE_PAGE_DOWN -> {
+                    if (isLive) {
+                        zapSingleViewChannel(false)
+                        return true
+                    }
+                }
+                KeyEvent.KEYCODE_CAPTIONS -> {
+                    if (event.repeatCount > 0) return true
+                    if (!controllerVisible && hasTextTrack(player)) {
+                        val enable = !isTextTrackEnabled(player)
+                        setLiveCcEnabled(player, enable)
+                        updateSubtitleButtonLabel()
+                        showSeekFeedback(if (enable) "CC: On" else "CC: Off", 1500L)
+                    } else if (binding.btnSubtitles.visibility == View.VISIBLE) {
+                        binding.btnSubtitles.performClick()
+                    } else {
+                        showSeekFeedback("Captions unavailable", 1500L)
+                    }
+                    return true
+                }
+                KeyEvent.KEYCODE_INFO -> {
+                    val preset = com.frank.cleantvplayer.util.FallbackPreferences.getPlaybackBufferPreset(this)
+                    if (isLive) {
+                        val info = com.frank.cleantvplayer.data.StationInfoResolver.resolve(
+                            com.frank.cleantvplayer.data.Channel(streamId = streamId, name = videoTitle)
+                        )
+                        val starPrefix = if (streamId > 0 && com.frank.cleantvplayer.data.FavoritesRepository.getInstance(this).isFavorite("LIVE", streamId.toString())) "★ " else ""
+                        val descLine = info.description.takeIf { it.isNotBlank() }?.take(120)?.let { "\n$it" } ?: ""
+                        showSeekFeedback("${info.formatBannerLines(videoTitle, starPrefix)}$descLine\nBuffer: $preset", 4000L)
+                    } else {
+                        showSeekFeedback("$videoTitle\nBuffer: $preset", 3500L)
+                    }
+                    return true
                 }
             }
         }
@@ -1578,6 +2932,8 @@ class PlaybackActivity : FragmentActivity() {
 
     private fun startPeriodicSave() {
         saveJob?.cancel()
+        subtitleFetchJob?.cancel()
+        subtitleFetchJob = null
         if (isLive) return
         saveJob = lifecycleScope.launch(Dispatchers.Main) {
             while (isActive) {
@@ -1659,19 +3015,28 @@ class PlaybackActivity : FragmentActivity() {
 
         val positionRepo = PlaybackPositionRepository.getInstance(this)
         val shouldRestart = intent.getBooleanExtra(EXTRA_RESTART, false)
-        val savedPosition = if (!isLive && !shouldRestart) positionRepo.getPosition(mediaId) else null
+        val savedPosition = if (!isLive && !shouldRestart) {
+            val isSeries = mediaType.equals("SERIES", ignoreCase = true)
+            if (isSeries && hasKnownEpisodeIdentity && streamId > 0) {
+                val candidate = positionRepo.getPositionWithLegacyFallback(
+                    canonicalId = mediaId,
+                    streamId = streamId,
+                    season = seriesSeason,
+                    episode = seriesEpisode
+                )
+                // Tapped episode wins: never let a stale position from a different episode override it.
+                candidate?.takeIf {
+                    (it.season == null && it.episode == null && it.id == mediaId) ||
+                        (it.season == seriesSeason && it.episode == seriesEpisode)
+                }
+            } else {
+                positionRepo.getPosition(mediaId)
+            }
+        } else null
 
         val mediaItem = if (isLive) {
-            val liveConfig = MediaItem.LiveConfiguration.Builder()
-                .setTargetOffsetMs(3000L)
-                .setMinOffsetMs(2000L)
-                .setMaxOffsetMs(30000L)
-                .setMinPlaybackSpeed(0.97f)
-                .setMaxPlaybackSpeed(1.03f)
-                .build()
             MediaItem.Builder()
                 .setUri(mediaUri)
-                .setLiveConfiguration(liveConfig)
                 .build()
         } else {
             val localPath = if (url.startsWith("/") || url.startsWith("file://")) url.removePrefix("file://") else null
@@ -1708,6 +3073,7 @@ class PlaybackActivity : FragmentActivity() {
             setLiveCcEnabled(currentExo, false)
         }
         currentExo.setMediaItem(mediaItem)
+        com.frank.cleantvplayer.util.BufferDiagnosticsTracker.onPrepareStart(mainBufferStats)
         currentExo.prepare()
 
         if (savedPosition != null && savedPosition.positionMs > 0 && !savedPosition.isWatched) {
@@ -1723,51 +3089,82 @@ class PlaybackActivity : FragmentActivity() {
     }
 
     private fun resolveStreamUrlAndPlay() {
+        resolveStreamJob?.cancel()
+        val myGen = epgZapGeneration.incrementAndGet()
+        val myStreamId = streamId
+        val myMediaType = mediaType
         binding.playerBuffering.visibility = View.VISIBLE
-        lifecycleScope.launch(Dispatchers.IO) {
+        resolveStreamJob = lifecycleScope.launch(Dispatchers.IO) {
             val apiClient = MediaApiClient.getInstance(this@PlaybackActivity)
             val authRepo = AuthRepository(this@PlaybackActivity)
-            val streamLinks = if (mediaType.equals("SERIES", ignoreCase = true)) {
-                if (!hasKnownEpisodeIdentity && streamId > 0) {
-                    val details = apiClient.getSeriesDetails(streamId, authRepo.token)
-                    val latestSeason = details?.seasons?.maxByOrNull { it.seasonNumber }
-                    val latestEp = latestSeason?.episodes?.maxByOrNull { it.episodeNumber }
-                    if (latestSeason != null && latestEp != null) {
-                        seriesSeason = latestSeason.seasonNumber
-                        seriesEpisode = latestEp.episodeNumber
+            var fallbackEpisodeUrl: String? = null
+            val streamLinks = if (myMediaType.equals("SERIES", ignoreCase = true)) {
+                if (!hasKnownEpisodeIdentity && myStreamId > 0) {
+                    val details = apiClient.getSeriesDetails(myStreamId, authRepo.token)
+                    val posRepo = PlaybackPositionRepository.getInstance(this@PlaybackActivity)
+                    val targetEp = com.frank.cleantvplayer.playback.SeriesPlaybackSequencer
+                        .resolveTargetEpisodeForSeries(details, posRepo.getPositionsForSeries(myStreamId))
+                    if (targetEp != null) {
+                        seriesSeason = targetEp.season
+                        seriesEpisode = targetEp.episodeNumber
                         hasKnownEpisodeIdentity = true
+                        fallbackEpisodeUrl = targetEp.hd ?: targetEp.sd ?: targetEp.uhd
+                        val canonicalId = com.frank.cleantvplayer.playback.SeriesPlaybackSequencer
+                            .canonicalEpisodeMediaId(myStreamId, seriesSeason, seriesEpisode)
                         withContext(Dispatchers.Main) {
-                            if (!isFinishing && !isDestroyed) {
-                                videoTitle = "$baseSeriesTitle - S${seriesSeason}E${seriesEpisode}: ${latestEp.name}"
+                            if (!isFinishing && !isDestroyed && myGen == epgZapGeneration.get()) {
+                                mediaId = canonicalId
+                                videoTitle = "$baseSeriesTitle - S${seriesSeason}E${seriesEpisode}: ${targetEp.name}"
                             }
                         }
                     }
                 }
                 if (hasKnownEpisodeIdentity) {
-                    apiClient.getSeriesLinks(streamId, seriesSeason, seriesEpisode, authRepo.token)
+                    apiClient.getSeriesLinks(myStreamId, seriesSeason, seriesEpisode, authRepo.token)
                 } else {
                     null
                 }
-            } else if (mediaType.equals("LIVE", ignoreCase = true)) {
-                apiClient.getLiveLinks(streamId, authRepo.token)
+            } else if (myMediaType.equals("LIVE", ignoreCase = true)) {
+                apiClient.getLiveLinks(myStreamId, authRepo.token)
             } else {
-                apiClient.getMovieLinks(streamId, authRepo.token)
+                apiClient.getMovieLinks(myStreamId, authRepo.token)
             }
-            Log.d("PlaybackActivity", "Resolved stream links for $mediaType id $streamId: $streamLinks")
+            if (myGen != epgZapGeneration.get() || myStreamId != streamId) return@launch
+            Log.d("PlaybackActivity", "Resolved stream links for $myMediaType id $myStreamId: $streamLinks")
+            if (streamLinks != null && myStreamId > 0) {
+                com.frank.cleantvplayer.data.FavoritesRepository.getInstance(this@PlaybackActivity).reconcileServerFavoriteFlag(
+                    streamId = myStreamId,
+                    type = myMediaType,
+                    title = if (myMediaType.equals("SERIES", ignoreCase = true)) baseSeriesTitle else videoTitle,
+                    isServerFavorite = streamLinks.isFavorite,
+                    posterUrl = posterUrl,
+                    streamUrl = activeStreamUrl
+                )
+            }
 
             withContext(Dispatchers.Main) {
-                if (isFinishing || isDestroyed) return@withContext
+                if (isFinishing || isDestroyed || myGen != epgZapGeneration.get() || myStreamId != streamId) return@withContext
                 binding.playerBuffering.visibility = View.GONE
                 latestStreamLinks = streamLinks
                 if ((streamLinks?.reconnectbufferTime ?: 0) > 0) {
                     liveReconnectBufferMs = streamLinks!!.reconnectbufferTime * 1000L
                 }
-                val link = streamLinks?.let { it.hdLink ?: it.sdLink ?: it.uhdLink ?: it.url }
+                val capKey = if (isLive) {
+                    com.frank.cleantvplayer.util.FallbackPreferences.getAbrCapLive(this@PlaybackActivity)
+                } else {
+                    com.frank.cleantvplayer.util.FallbackPreferences.getAbrCapVod(this@PlaybackActivity)
+                }
+                val orderedCandidates = streamLinks?.let {
+                    com.frank.cleantvplayer.playback.AbrQualityCap.fromPrefKey(capKey)
+                        .orderedLinks(it.uhdLink, it.hdLink, it.sdLink, it.url)
+                } ?: emptyList()
+                val link = orderedCandidates.firstOrNull() ?: fallbackEpisodeUrl
                 if (!link.isNullOrBlank()) {
                     Log.d("PlaybackActivity", "Selected stream url: $link")
+                    ensureMainPlayerBuiltWithLatestLinks()
                     playMedia(link)
                 } else {
-                    Log.w("PlaybackActivity", "No stream URL found in response for $mediaType id $streamId")
+                    Log.w("PlaybackActivity", "No stream URL found in response for $myMediaType id $myStreamId")
                     if (streamLinks?.error == 2 || streamLinks?.message?.contains("expired", ignoreCase = true) == true) {
                         AlertDialog.Builder(this@PlaybackActivity)
                             .setTitle("Session Expired")
@@ -1804,9 +3201,16 @@ class PlaybackActivity : FragmentActivity() {
         val inPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode
         saveCurrentPlaybackPosition()
         if (!inPip) {
+            if (::binding.isInitialized) {
+                bufferingTimeoutRunnable?.let { binding.root.removeCallbacks(it) }
+                binding.tvBufferingWeakConnection.visibility = View.GONE
+            }
             saveJob?.cancel()
+            subtitleFetchJob?.cancel()
+            subtitleFetchJob = null
             player?.pause()
             player2?.pause()
+            updateKeepScreenOnState("onPause", forceOff = true)
         }
     }
 
@@ -1815,13 +3219,25 @@ class PlaybackActivity : FragmentActivity() {
         val inPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode
         saveCurrentPlaybackPosition()
         if (!inPip) {
+            com.frank.cleantvplayer.update.AppUpdateChecker.setPlaybackActive(false)
+            if (::binding.isInitialized) {
+                bufferingTimeoutRunnable?.let { binding.root.removeCallbacks(it) }
+                binding.tvBufferingWeakConnection.visibility = View.GONE
+            }
             saveJob?.cancel()
+        subtitleFetchJob?.cancel()
+        subtitleFetchJob = null
             player?.pause()
             player2?.pause()
+            updateKeepScreenOnState("onStop", forceOff = true)
         }
     }
 
     override fun onDestroy() {
+        runCatching { mediaSession?.release() }
+        mediaSession = null
+        com.frank.cleantvplayer.data.FavoritesRepository.getInstance(this).removeChangeListener(favoritesChangeListener)
+        updateKeepScreenOnState("onDestroy", forceOff = true)
         super.onDestroy()
         if (isPipReceiverRegistered) {
             try {
@@ -1830,12 +3246,31 @@ class PlaybackActivity : FragmentActivity() {
             isPipReceiverRegistered = false
         }
         castListener?.let { com.frank.cleantvplayer.cast.CastManager.removeListener(it) }
-        bufferingTimeoutRunnable?.let { binding.root.removeCallbacks(it) }
-        feedbackRunnable?.let { binding.tvSeekFeedback.removeCallbacks(it) }
+        if (::binding.isInitialized) {
+            bufferingTimeoutRunnable?.let { binding.root.removeCallbacks(it) }
+            mainFeedbackRunnable?.let { binding.tvSeekFeedback.removeCallbacks(it) }
+        }
+        multiViewBinding?.let { mv ->
+            multiViewFeedbackRunnable?.let { mv.tvMultiViewFeedback.removeCallbacks(it) }
+            multiViewControlsHideRunnable?.let { mv.root.removeCallbacks(it) }
+        }
+        mainFeedbackRunnable = null
+        multiViewFeedbackRunnable = null
+        multiViewControlsHideRunnable = null
         saveJob?.cancel()
-        player2?.release()
+        subtitleFetchJob?.cancel()
+        subtitleFetchJob = null
+        player2?.let { p2 ->
+            splitAnalyticsListener?.let { p2.removeAnalyticsListener(it) }
+            p2.release()
+        }
+        splitAnalyticsListener = null
         player2 = null
-        player?.release()
+        player?.let { p ->
+            mainAnalyticsListener?.let { p.removeAnalyticsListener(it) }
+            p.release()
+        }
+        mainAnalyticsListener = null
         player = null
     }
 
@@ -1908,17 +3343,30 @@ class PlaybackActivity : FragmentActivity() {
         picker.show()
     }
 
-    private fun initPlayer2(userAgent2: String? = customUserAgent2, referrer2: String? = customReferrer2) {
-        val defaultUserAgent = ProviderConfig.load(this).userAgent
-        val resolvedUserAgent = if (!userAgent2.isNullOrBlank()) userAgent2 else defaultUserAgent
-        val httpDataSourceFactory = androidx.media3.datasource.DefaultHttpDataSource.Factory()
-            .setUserAgent(resolvedUserAgent)
-            .setConnectTimeoutMs(8000)
-            .setReadTimeoutMs(12000)
-            .setAllowCrossProtocolRedirects(true)
-        if (!referrer2.isNullOrBlank()) {
-            httpDataSourceFactory.setDefaultRequestProperties(mapOf("Referer" to referrer2))
-        }
+    private fun initPlayer2(
+        userAgent2: String? = customUserAgent2,
+        referrer2: String? = customReferrer2,
+        streamLinks2: com.frank.cleantvplayer.data.StreamLinksResponse? = null
+    ) {
+        val providerConfig = ProviderConfig.load(this)
+        val scopedHeaders = com.frank.cleantvplayer.util.DeepLinkSecurityHelper.resolvePlaybackHeaders(
+            streamUrl = activeStreamUrl2,
+            configuredHosts = com.frank.cleantvplayer.util.DeepLinkSecurityHelper.extractConfiguredProviderHosts(providerConfig),
+            providerUserAgent = providerConfig.userAgent,
+            customUserAgent = userAgent2,
+            customReferrer = referrer2,
+            isUntrustedExternal = false
+        )
+        val bufferPreset = com.frank.cleantvplayer.util.FallbackPreferences.getPlaybackBufferPreset(this)
+        val httpDataSourceFactory = androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(
+            com.frank.cleantvplayer.data.MediaApiClient.getInstance(this).streamingOkHttpClient
+        )
+            .setUserAgent(scopedHeaders.userAgent)
+            .apply {
+                if (scopedHeaders.requestProperties.isNotEmpty()) {
+                    setDefaultRequestProperties(scopedHeaders.requestProperties)
+                }
+            }
         val dataSourceFactory = androidx.media3.datasource.DefaultDataSource.Factory(this, httpDataSourceFactory)
 
         val isAggressive = com.frank.cleantvplayer.util.FallbackPreferences.isAggressiveRetryEnabled(this)
@@ -1934,20 +3382,56 @@ class PlaybackActivity : FragmentActivity() {
             .setDataSourceFactory(dataSourceFactory)
             .setLoadErrorHandlingPolicy(errorHandlingPolicy)
 
-        val loadControl = androidx.media3.exoplayer.DefaultLoadControl.Builder()
-            .setBufferDurationsMs(30000, 60000, 2500, 5000)
-            .build()
+        val bufferConfig2 = resolveBufferConfig(bufferPreset, streamLinks2, isImported2)
+        activePlayer2BufferConfig = bufferConfig2
+        val loadControl = buildSharedLoadControl(bufferConfig2, timeshiftBackBufferMs = 0)
+        splitBufferStats = com.frank.cleantvplayer.util.BufferDiagnosticsTracker.startSession(
+            playerLabel = "split-screen",
+            preset = bufferPreset,
+            isImported = isImported2,
+            minBufferMs = bufferConfig2.minBufferMs,
+            maxBufferMs = bufferConfig2.maxBufferMs,
+            playbackMs = bufferConfig2.bufferForPlaybackMs,
+            afterRebufferMs = bufferConfig2.bufferForPlaybackAfterRebufferMs,
+            liveTargetOffsetMs = null,
+            backBufferMs = 0,
+            prioritizeTimeOverSize = false,
+            targetBufferBytes = -1,
+            rawBufTime = streamLinks2?.bufferTime,
+            rawMaxBufTime = streamLinks2?.maxbufferTime,
+            rawRebufTime = streamLinks2?.rebufferTime,
+            rawReconnectBufTime = streamLinks2?.reconnectbufferTime
+        )
         val bandwidthMeter = androidx.media3.exoplayer.upstream.DefaultBandwidthMeter.getSingletonInstance(this)
+        splitBandwidthMeter = bandwidthMeter
+
+        val mediaAudioAttributes = androidx.media3.common.AudioAttributes.Builder()
+            .setUsage(androidx.media3.common.C.USAGE_MEDIA)
+            .setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_MOVIE)
+            .build()
 
         player2 = ExoPlayer.Builder(this, createTextOffsetRenderersFactory())
             .setMediaSourceFactory(mediaSourceFactory)
             .setLoadControl(loadControl)
             .setBandwidthMeter(bandwidthMeter)
+            .setAudioAttributes(mediaAudioAttributes, false)
+            .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(androidx.media3.common.C.WAKE_MODE_NETWORK)
             .build().apply {
                 playWhenReady = true
                 volume = 0f
+                val analytics2 = com.frank.cleantvplayer.util.BufferDiagnosticsTracker.createAnalyticsListener { splitBufferStats }
+                splitAnalyticsListener = analytics2
+                addAnalyticsListener(analytics2)
                 addListener(object : Player.Listener {
                     override fun onPlaybackStateChanged(state: Int) {
+                        splitBehindLiveGuard.onPlaybackStateChanged(
+                            state,
+                            android.os.SystemClock.elapsedRealtime()
+                        )
+                        com.frank.cleantvplayer.util.BufferDiagnosticsTracker.onPlaybackState(
+                            splitBufferStats, state, player2, splitBandwidthMeter
+                        )
                         val mv = multiViewBinding ?: return
                         mv.bufferingOverlay2.visibility = if (state == Player.STATE_BUFFERING) View.VISIBLE else View.GONE
                     }
@@ -1960,6 +3444,19 @@ class PlaybackActivity : FragmentActivity() {
 
                 override fun onPlayerError(error: PlaybackException) {
                         Log.e("PlaybackActivity", "Player 2 Error: ${error.message}", error)
+                        if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW &&
+                            splitBehindLiveGuard.tryRecordRecovery(android.os.SystemClock.elapsedRealtime())
+                        ) {
+                            Log.w("PlaybackActivity", "Player 2 behind live window (1002); recovering silently")
+                            com.frank.cleantvplayer.util.BufferDiagnosticsTracker.onBehindLiveWindowRecovery(splitBufferStats)
+                            player2?.let { p2 ->
+                                p2.seekToDefaultPosition()
+                                p2.prepare()
+                                p2.playWhenReady = true
+                            }
+                            return
+                        }
+                        com.frank.cleantvplayer.util.BufferDiagnosticsTracker.onPlayerError(splitBufferStats, error)
                         if (!activeStreamUrl2.isNullOrBlank()) {
                             binding.root.postDelayed({
                                 if (isMultiView && !isFinishing && !isDestroyed) {
@@ -1970,6 +3467,7 @@ class PlaybackActivity : FragmentActivity() {
                     }
                 })
             }
+        applyAbrCapPreference(player2)
     }
 
     private fun startMultiView(
@@ -1982,12 +3480,27 @@ class PlaybackActivity : FragmentActivity() {
         referrer2: String? = null
     ) {
         if (isFinishing || isDestroyed) return
+        if (!com.frank.cleantvplayer.util.DeviceCapabilities.get(this).allowsMultiview) {
+            Toast.makeText(
+                this,
+                "Multi-View is disabled on constrained 1 GB devices to preserve playback stability.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
         isMultiView = true
         focusedPane = 1
         videoTitle2 = title2
         activeStreamUrl2 = streamUrl2
         this.streamId2 = streamId2
         this.isImported2 = isImported2
+        mediaId2 = if (streamId2 > 0) {
+            streamId2.toString()
+        } else if (!streamUrl2.isNullOrBlank()) {
+            com.frank.cleantvplayer.data.ImportedChannel.generateId(streamUrl2)
+        } else {
+            title2.replace(Regex("[^a-zA-Z0-9]"), "_")
+        }
         posterUrl2 = logoUrl2
         customUserAgent2 = userAgent2
         customReferrer2 = referrer2
@@ -1997,16 +3510,21 @@ class PlaybackActivity : FragmentActivity() {
         setContentView(mv.root)
 
         // Detach player 1 from single-view playerView and attach to mv.playerView1
+        if (player == null) {
+            initPlayer()
+        }
         binding.playerView.player = null
         mv.playerView1.player = player
         player?.volume = 1.0f
 
-        // Init player 2 and attach to mv.playerView2
-        if (player2 == null) {
-            initPlayer2(userAgent2, referrer2)
+        // Init player 2 and attach to mv.playerView2 (defer if resolving streamId2 links first)
+        if (!activeStreamUrl2.isNullOrBlank()) {
+            if (player2 == null) {
+                initPlayer2(userAgent2, referrer2)
+            }
+            mv.playerView2.player = player2
+            player2?.volume = 0.0f
         }
-        mv.playerView2.player = player2
-        player2?.volume = 0.0f
 
         // Headers
         mv.tvTitle1.text = videoTitle
@@ -2016,8 +3534,22 @@ class PlaybackActivity : FragmentActivity() {
         loadLogoInto(posterUrl2, mv.ivLogo2)
 
         // Setup touch / click listeners
-        mv.layoutPane1.setOnClickListener { setFocusedPane(1) }
-        mv.layoutPane2.setOnClickListener { setFocusedPane(2) }
+        mv.layoutPane1.setOnClickListener {
+            if (focusedPane != 1) {
+                setFocusedPane(1)
+                showMultiViewControls(autoFocus = false)
+            } else {
+                if (isMultiViewControlsVisible) hideMultiViewControls() else showMultiViewControls(autoFocus = false)
+            }
+        }
+        mv.layoutPane2.setOnClickListener {
+            if (focusedPane != 2) {
+                setFocusedPane(2)
+                showMultiViewControls(autoFocus = false)
+            } else {
+                if (isMultiViewControlsVisible) hideMultiViewControls() else showMultiViewControls(autoFocus = false)
+            }
+        }
         mv.btnDiagMultiView.setOnClickListener {
             val sb = StringBuilder()
             sb.append("--- Split Screen Multi-View Diagnostics ---\n")
@@ -2026,15 +3558,34 @@ class PlaybackActivity : FragmentActivity() {
             sb.append(com.frank.cleantvplayer.util.HlsDiagnosticsHelper.inspectActivePlayer(player, videoTitle))
             sb.append("\n[Pane 2 - ").append(videoTitle2).append("]\n")
             sb.append(com.frank.cleantvplayer.util.HlsDiagnosticsHelper.inspectActivePlayer(player2, videoTitle2))
-            AlertDialog.Builder(this)
+            val dlg = AlertDialog.Builder(this)
                 .setTitle("Multi-View Stream Diagnostics")
                 .setMessage(sb.toString())
                 .setPositiveButton("OK", null)
-                .show()
+                .create()
+            trackOverlayDialog(dlg, restoreToMultiView = true)
+            dlg.show()
         }
         mv.btnSwapPanes.setOnClickListener { swapPanes() }
         mv.btnExitMultiView.setOnClickListener { exitMultiView() }
+        mv.btnSleepMultiView.text = binding.btnSleep.text
         mv.btnSleepMultiView.setOnClickListener { binding.btnSleep.performClick() }
+
+        val mvFocusListener = View.OnFocusChangeListener { v, hasFocus ->
+            if (hasFocus) {
+                if (v.id != View.NO_ID) {
+                    lastFocusedMultiViewControlId = v.id
+                }
+                if (isMultiViewControlsVisible && activeOverlayDialogCount == 0) {
+                    scheduleMultiViewAutoHide()
+                }
+            }
+        }
+        for (i in 0 until mv.topControlsMultiView.childCount) {
+            mv.topControlsMultiView.getChildAt(i).onFocusChangeListener = mvFocusListener
+        }
+        mv.btnCcPane1.onFocusChangeListener = mvFocusListener
+        mv.btnCcPane2.onFocusChangeListener = mvFocusListener
 
         mv.btnCcPane1.visibility = if (hasTextTrack(player)) View.VISIBLE else View.GONE
         updateMultiViewCcLabel(mv.btnCcPane1, player)
@@ -2061,6 +3612,7 @@ class PlaybackActivity : FragmentActivity() {
         }
 
         setFocusedPane(1)
+        showMultiViewControls(autoFocus = false)
         showMultiViewFeedback("Split Screen: $videoTitle & $videoTitle2")
     }
 
@@ -2073,10 +3625,13 @@ class PlaybackActivity : FragmentActivity() {
         } else {
             Uri.parse(url)
         }
-        val mediaItem = MediaItem.fromUri(mediaUri)
+        val mediaItem = MediaItem.Builder()
+            .setUri(mediaUri)
+            .build()
         multiViewBinding?.btnCcPane2?.visibility = View.GONE
         setLiveCcEnabled(p2, false)
         p2.setMediaItem(mediaItem)
+        com.frank.cleantvplayer.util.BufferDiagnosticsTracker.onPrepareStart(splitBufferStats)
         p2.prepare()
         p2.play()
     }
@@ -2084,16 +3639,43 @@ class PlaybackActivity : FragmentActivity() {
     private fun resolveStreamUrlAndPlay2() {
         val sid = streamId2
         if (sid <= 0) return
+        resolveStreamJob2?.cancel()
+        val myGen = pane2ZapGeneration.incrementAndGet()
         multiViewBinding?.bufferingOverlay2?.visibility = View.VISIBLE
-        lifecycleScope.launch(Dispatchers.IO) {
+        resolveStreamJob2 = lifecycleScope.launch(Dispatchers.IO) {
             val apiClient = MediaApiClient.getInstance(this@PlaybackActivity)
             val authRepo = AuthRepository(this@PlaybackActivity)
             val streamLinks = apiClient.getLiveLinks(sid, authRepo.token)
             withContext(Dispatchers.Main) {
-                if (!isMultiView || isFinishing || isDestroyed) return@withContext
+                if (!isMultiView || isFinishing || isDestroyed || myGen != pane2ZapGeneration.get() || sid != streamId2) return@withContext
                 multiViewBinding?.bufferingOverlay2?.visibility = View.GONE
-                val link = streamLinks?.let { it.hdLink ?: it.sdLink ?: it.uhdLink ?: it.url }
+                val capKey = com.frank.cleantvplayer.util.FallbackPreferences.getAbrCapLive(this@PlaybackActivity)
+                val link = streamLinks?.let {
+                    com.frank.cleantvplayer.playback.AbrQualityCap.fromPrefKey(capKey)
+                        .orderedLinks(it.uhdLink, it.hdLink, it.sdLink, it.url)
+                        .firstOrNull()
+                }
                 if (!link.isNullOrBlank()) {
+                    val preset = com.frank.cleantvplayer.util.FallbackPreferences.getPlaybackBufferPreset(this@PlaybackActivity)
+                    val desired2 = resolveBufferConfig(preset, streamLinks, isImported2)
+                    val active2 = activePlayer2BufferConfig
+                    if (player2 == null || active2 == null ||
+                        desired2.minBufferMs > active2.minBufferMs ||
+                        desired2.maxBufferMs > active2.maxBufferMs ||
+                        desired2.bufferForPlaybackMs > active2.bufferForPlaybackMs ||
+                        desired2.bufferForPlaybackAfterRebufferMs > active2.bufferForPlaybackAfterRebufferMs
+                    ) {
+                        player2?.let { p2 ->
+                            splitAnalyticsListener?.let { p2.removeAnalyticsListener(it) }
+                            p2.release()
+                        }
+                        splitAnalyticsListener = null
+                        player2 = null
+                        initPlayer2(customUserAgent2, customReferrer2, streamLinks)
+                        multiViewBinding?.playerView2?.player = player2
+                        player2?.volume = if (focusedPane == 2) 1.0f else 0.0f
+                    }
+                    applyAbrCapPreference(player2)
                     playMedia2(link)
                 } else {
                     Toast.makeText(this@PlaybackActivity, "Second stream unavailable", Toast.LENGTH_SHORT).show()
@@ -2102,11 +3684,81 @@ class PlaybackActivity : FragmentActivity() {
         }
     }
 
+    private fun cancelMultiViewAutoHide() {
+        val mv = multiViewBinding ?: return
+        multiViewControlsHideRunnable?.let { mv.root.removeCallbacks(it) }
+        multiViewControlsHideRunnable = null
+    }
+
+    private fun scheduleMultiViewAutoHide() {
+        val mv = multiViewBinding ?: return
+        cancelMultiViewAutoHide()
+        if (activeOverlayDialogCount > 0) return
+        multiViewControlsHideRunnable = Runnable {
+            if (isMultiView && activeOverlayDialogCount == 0) {
+                hideMultiViewControls()
+            }
+        }.also {
+            mv.root.postDelayed(it, 5000L)
+        }
+    }
+
+    private fun focusLastOrFirstMultiViewControl(): Boolean {
+        val mv = multiViewBinding ?: return false
+        val saved = if (lastFocusedMultiViewControlId != View.NO_ID) {
+            mv.root.findViewById<View>(lastFocusedMultiViewControlId)
+        } else null
+        if (saved != null && saved.visibility == View.VISIBLE && saved.isFocusable) {
+            return saved.requestFocus()
+        }
+        for (i in 0 until mv.topControlsMultiView.childCount) {
+            val child = mv.topControlsMultiView.getChildAt(i)
+            if (child.visibility == View.VISIBLE && child.isFocusable) {
+                lastFocusedMultiViewControlId = child.id
+                return child.requestFocus()
+            }
+        }
+        return false
+    }
+
+    private fun showMultiViewControls(autoFocus: Boolean = false) {
+        val mv = multiViewBinding ?: return
+        isMultiViewControlsVisible = true
+        mv.topControlsMultiView.visibility = View.VISIBLE
+        mv.headerOverlay1.visibility = View.VISIBLE
+        mv.headerOverlay2.visibility = View.VISIBLE
+        mv.borderOverlay1.visibility = if (focusedPane == 1) View.VISIBLE else View.GONE
+        mv.borderOverlay2.visibility = if (focusedPane == 2) View.VISIBLE else View.GONE
+        mv.btnCcPane1.visibility = if (hasTextTrack(player)) View.VISIBLE else View.GONE
+        mv.btnCcPane2.visibility = if (hasTextTrack(player2)) View.VISIBLE else View.GONE
+        if (autoFocus) {
+            mv.root.post { focusLastOrFirstMultiViewControl() }
+        }
+        scheduleMultiViewAutoHide()
+    }
+
+    private fun hideMultiViewControls() {
+        val mv = multiViewBinding ?: return
+        cancelMultiViewAutoHide()
+        isMultiViewControlsVisible = false
+        mv.topControlsMultiView.visibility = View.GONE
+        mv.headerOverlay1.visibility = View.GONE
+        mv.headerOverlay2.visibility = View.GONE
+        mv.borderOverlay1.visibility = View.GONE
+        mv.borderOverlay2.visibility = View.GONE
+        mv.btnCcPane1.visibility = View.GONE
+        mv.btnCcPane2.visibility = View.GONE
+        if (isFocusInMultiViewControls()) {
+            currentFocus?.clearFocus()
+            (if (focusedPane == 1) mv.layoutPane1 else mv.layoutPane2).requestFocus()
+        }
+    }
+
     private fun setFocusedPane(pane: Int) {
         focusedPane = pane
         val mv = multiViewBinding ?: return
         if (pane == 1) {
-            mv.borderOverlay1.visibility = View.VISIBLE
+            mv.borderOverlay1.visibility = if (isMultiViewControlsVisible) View.VISIBLE else View.GONE
             mv.borderOverlay2.visibility = View.GONE
             player?.volume = 1.0f
             player2?.volume = 0.0f
@@ -2115,43 +3767,62 @@ class PlaybackActivity : FragmentActivity() {
             showMultiViewFeedback("Focus: $videoTitle (Audio On)")
         } else {
             mv.borderOverlay1.visibility = View.GONE
-            mv.borderOverlay2.visibility = View.VISIBLE
+            mv.borderOverlay2.visibility = if (isMultiViewControlsVisible) View.VISIBLE else View.GONE
             player?.volume = 0.0f
             player2?.volume = 1.0f
             mv.badgeMuted1.visibility = View.VISIBLE
             mv.badgeMuted2.visibility = View.GONE
             showMultiViewFeedback("Focus: $videoTitle2 (Audio On)")
         }
+        if (isMultiViewControlsVisible) {
+            scheduleMultiViewAutoHide()
+        }
     }
 
     private fun swapPanes() {
         val mv = multiViewBinding ?: return
 
+        resolveStreamJob?.cancel()
+        resolveStreamJob = null
+        resolveStreamJob2?.cancel()
+        resolveStreamJob2 = null
+        epgZapGeneration.incrementAndGet()
+        pane2ZapGeneration.incrementAndGet()
+
         val tempTitle = videoTitle
         val tempUrl = activeStreamUrl
         val tempId = streamId
+        val tempMediaId = mediaId
         val tempImported = isImported
         val tempPoster = posterUrl
-        val tempLinks = latestStreamLinks
+        val tempUa = customUserAgent
+        val tempRef = customReferrer
 
         videoTitle = videoTitle2
         activeStreamUrl = activeStreamUrl2
         streamId = streamId2
+        mediaId = mediaId2
         isImported = isImported2
         posterUrl = posterUrl2
+        customUserAgent = customUserAgent2
+        customReferrer = customReferrer2
         latestStreamLinks = null
 
         videoTitle2 = tempTitle
         activeStreamUrl2 = tempUrl
         streamId2 = tempId
+        mediaId2 = tempMediaId
         isImported2 = tempImported
         posterUrl2 = tempPoster
+        customUserAgent2 = tempUa
+        customReferrer2 = tempRef
 
         mv.tvTitle1.text = videoTitle
         loadLogoInto(posterUrl, mv.ivLogo1)
 
         mv.tvTitle2.text = videoTitle2
         loadLogoInto(posterUrl2, mv.ivLogo2)
+        setupFavoriteButton()
 
         if (!activeStreamUrl.isNullOrBlank()) {
             playMedia(activeStreamUrl!!)
@@ -2172,23 +3843,40 @@ class PlaybackActivity : FragmentActivity() {
         if (!isMultiView) return
         isMultiView = false
 
-        player2?.stop()
-        player2?.release()
+        resolveStreamJob2?.cancel()
+        resolveStreamJob2 = null
+        pane2ZapGeneration.incrementAndGet()
+
+        player2?.let { p2 ->
+            p2.stop()
+            splitAnalyticsListener?.let { p2.removeAnalyticsListener(it) }
+            p2.release()
+        }
+        splitAnalyticsListener = null
         player2 = null
 
         val mv = multiViewBinding
         if (mv != null) {
+            multiViewControlsHideRunnable?.let { mv.root.removeCallbacks(it) }
+            multiViewFeedbackRunnable?.let { mv.tvMultiViewFeedback.removeCallbacks(it) }
             mv.playerView1.player = null
             mv.playerView2.player = null
         }
+        multiViewControlsHideRunnable = null
+        multiViewFeedbackRunnable = null
+        isMultiViewControlsVisible = false
         multiViewBinding = null
 
-        if (focusedPane == 2) {
+        val wasFocusedPane2 = focusedPane == 2
+        if (wasFocusedPane2) {
             videoTitle = videoTitle2
             activeStreamUrl = activeStreamUrl2
             streamId = streamId2
+            mediaId = mediaId2
             isImported = isImported2
             posterUrl = posterUrl2
+            customUserAgent = customUserAgent2
+            customReferrer = customReferrer2
             latestStreamLinks = null
         }
 
@@ -2198,10 +3886,12 @@ class PlaybackActivity : FragmentActivity() {
 
         setupTopControls()
 
-        if (!activeStreamUrl.isNullOrBlank()) {
-            playMedia(activeStreamUrl!!)
-        } else if (streamId > 0) {
-            resolveStreamUrlAndPlay()
+        if (wasFocusedPane2 || player == null) {
+            if (!activeStreamUrl.isNullOrBlank()) {
+                playMedia(activeStreamUrl!!)
+            } else if (streamId > 0) {
+                resolveStreamUrlAndPlay()
+            }
         }
 
         showSeekFeedback("Single View: $videoTitle")
@@ -2214,19 +3904,22 @@ class PlaybackActivity : FragmentActivity() {
         val otherId = if (focusedPane == 1) streamId2 else streamId
         val otherUrl = if (focusedPane == 1) activeStreamUrl2 else activeStreamUrl
 
-        var curIdx = liveChannelsList.indexOfFirst {
+        val curIdx = liveChannelsList.indexOfFirst {
             (currentId > 0 && it.streamId == currentId) || (!currentUrl.isNullOrBlank() && it.streamUrl == currentUrl)
         }
-        if (curIdx < 0) curIdx = 0
 
-        var newIdx = if (next) {
+        var newIdx = if (curIdx < 0) {
+            if (next) 0 else liveChannelsList.lastIndex
+        } else if (next) {
             (curIdx + 1) % liveChannelsList.size
         } else {
             (curIdx - 1 + liveChannelsList.size) % liveChannelsList.size
         }
 
         var target = liveChannelsList[newIdx]
-        if ((otherId > 0 && target.streamId == otherId) || (!otherUrl.isNullOrBlank() && target.streamUrl == otherUrl)) {
+        if (liveChannelsList.size > 1 &&
+            ((otherId > 0 && target.streamId == otherId) || (!otherUrl.isNullOrBlank() && target.streamUrl == otherUrl))
+        ) {
             newIdx = if (next) {
                 (newIdx + 1) % liveChannelsList.size
             } else {
@@ -2236,13 +3929,29 @@ class PlaybackActivity : FragmentActivity() {
         }
 
         if (focusedPane == 1) {
+            if (!activeStreamUrl.isNullOrBlank()) {
+                liveChannelRingBuffer.record(
+                    com.frank.cleantvplayer.playback.LiveChannelEntry(activeStreamUrl!!, videoTitle, streamId, posterUrl)
+                )
+            }
             videoTitle = target.title
             activeStreamUrl = target.streamUrl
             streamId = target.streamId
             isImported = target.isImported
             posterUrl = target.logoUrl
+            mediaId = if (target.streamId > 0) {
+                target.streamId.toString()
+            } else if (!target.streamUrl.isNullOrBlank()) {
+                com.frank.cleantvplayer.data.ImportedChannel.generateId(target.streamUrl)
+            } else {
+                target.title.replace(Regex("[^a-zA-Z0-9]"), "_")
+            }
+            mediaType = "LIVE"
+            transientNetworkRetriesUsed = 0
+            consecutiveUrlErrors = 0
             multiViewBinding?.tvTitle1?.text = videoTitle
             loadLogoInto(posterUrl, multiViewBinding?.ivLogo1)
+            setupFavoriteButton()
             if (!activeStreamUrl.isNullOrBlank()) {
                 playMedia(activeStreamUrl!!)
             } else if (streamId > 0) {
@@ -2274,12 +3983,14 @@ class PlaybackActivity : FragmentActivity() {
                 val glideUrl = GlideUrl(url, LazyHeaders.Builder().addHeader("User-Agent", userAgent).build())
                 Glide.with(this)
                     .load(glideUrl)
+                    .override(256, 256)
                     .placeholder(R.drawable.ic_launcher)
                     .error(R.drawable.ic_launcher)
                     .into(imageView)
             } else {
                 Glide.with(this)
                     .load(url)
+                    .override(256, 256)
                     .placeholder(R.drawable.ic_launcher)
                     .error(R.drawable.ic_launcher)
                     .into(imageView)
@@ -2293,11 +4004,476 @@ class PlaybackActivity : FragmentActivity() {
         val mv = multiViewBinding ?: return
         mv.tvMultiViewFeedback.text = msg
         mv.tvMultiViewFeedback.visibility = View.VISIBLE
-        mv.tvMultiViewFeedback.removeCallbacks(feedbackRunnable)
-        feedbackRunnable = Runnable {
+        multiViewFeedbackRunnable?.let { mv.tvMultiViewFeedback.removeCallbacks(it) }
+        multiViewFeedbackRunnable = Runnable {
             mv.tvMultiViewFeedback.visibility = View.GONE
         }.also {
             mv.tvMultiViewFeedback.postDelayed(it, 2000L)
+        }
+    }
+
+    private fun setupAspectButton() {
+        val savedMode = com.frank.cleantvplayer.util.FallbackPreferences.getPlayerAspectMode(this)
+        applyAspectMode(savedMode, showToast = false)
+        binding.btnAspect.setOnClickListener {
+            val current = com.frank.cleantvplayer.util.FallbackPreferences.getPlayerAspectMode(this)
+            val next = (current + 1) % 3
+            com.frank.cleantvplayer.util.FallbackPreferences.setPlayerAspectMode(this, next)
+            applyAspectMode(next, showToast = true)
+        }
+    }
+
+    private fun applyAspectMode(mode: Int, showToast: Boolean) {
+        val (resizeMode, label) = when (mode) {
+            1 -> androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FILL to "Aspect: Fill"
+            2 -> androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM to "Aspect: Zoom"
+            else -> androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT to "Aspect: Fit"
+        }
+        binding.playerView.resizeMode = resizeMode
+        binding.btnAspect.text = label
+        if (showToast) {
+            showSeekFeedback(label)
+        }
+    }
+
+    private fun setupJumpToLiveButton() {
+        binding.btnJumpToLive.setOnClickListener {
+            val exo = player ?: return@setOnClickListener
+            exo.seekToDefaultPosition()
+            exo.play()
+            binding.btnJumpToLive.visibility = View.GONE
+            showSeekFeedback("● LIVE")
+        }
+        updateJumpToLiveVisibility()
+    }
+
+    private fun updateJumpToLiveVisibility() {
+        val exo = player
+        val behindLive = isLive && !isMultiView && exo != null &&
+            exo.isCurrentWindowLive &&
+            exo.duration > 0L &&
+            (exo.duration - exo.currentPosition) > 15_000L
+        binding.btnJumpToLive.visibility = if (behindLive) View.VISIBLE else View.GONE
+    }
+
+    private fun setupChannelsButton() {
+        if (isLive && !isMultiView) {
+            binding.btnChannels.visibility = View.VISIBLE
+            binding.btnChannels.setOnClickListener { openQuickChannelSwitcher() }
+        } else {
+            binding.btnChannels.visibility = View.GONE
+        }
+    }
+
+    private fun openQuickChannelSwitcher() {
+        if (liveChannelsList.isEmpty()) {
+            Toast.makeText(this, "Loading channels...", Toast.LENGTH_SHORT).show()
+            loadLiveChannelsList()
+            return
+        }
+        val favRepo = com.frank.cleantvplayer.data.FavoritesRepository.getInstance(this)
+        val favChannels = favRepo.getFavoriteLiveChannels()
+        val favIds = favChannels.map { it.streamId }.filter { it > 0 }.toSet()
+        val favUrls = favChannels.mapNotNull { it.streamUrl?.trim()?.takeIf { u -> u.isNotEmpty() } }.toSet()
+        val favGeneratedIds = favChannels.mapNotNull { ch ->
+            ch.streamUrl?.takeIf { it.isNotBlank() }?.let { com.frank.cleantvplayer.data.ImportedChannel.generateId(it) }
+        }.toSet()
+        var favoritesOnly = false
+        var filterQuery = ""
+
+        fun isFavoriteItem(ch: MultiViewPickerItem): Boolean {
+            if (ch.streamId > 0 && ch.streamId in favIds) return true
+            val url = ch.streamUrl?.trim()
+            if (!url.isNullOrEmpty()) {
+                if (url in favUrls) return true
+                if (com.frank.cleantvplayer.data.ImportedChannel.generateId(url) in favGeneratedIds) return true
+                if (favRepo.isFavorite("LIVE", com.frank.cleantvplayer.data.ImportedChannel.generateId(url))) return true
+            }
+            return false
+        }
+
+        val root = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            val pad = (16 * resources.displayMetrics.density).toInt()
+            setPadding(pad, pad, pad, pad)
+            setBackgroundColor(android.graphics.Color.parseColor("#0B162C"))
+        }
+
+        val topRow = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+        }
+        val etFilter = android.widget.EditText(this).apply {
+            hint = "Filter channels..."
+            setHintTextColor(android.graphics.Color.parseColor("#90A4AE"))
+            setTextColor(android.graphics.Color.WHITE)
+            isSingleLine = true
+            layoutParams = android.widget.LinearLayout.LayoutParams(0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val btnFavToggle = android.widget.Button(this).apply {
+            text = "★ Favs"
+            setTextColor(android.graphics.Color.WHITE)
+            setBackgroundColor(android.graphics.Color.parseColor("#1B2B4B"))
+            isFocusable = true
+        }
+        topRow.addView(etFilter)
+        topRow.addView(btnFavToggle)
+        root.addView(topRow)
+
+        val listView = android.widget.ListView(this).apply {
+            layoutParams = android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
+                (340 * resources.displayMetrics.density).toInt()
+            )
+            isFocusable = true
+        }
+        root.addView(listView)
+
+        var displayed = emptyList<MultiViewPickerItem>()
+        fun refreshList() {
+            displayed = liveChannelsList.filter { ch ->
+                val matchesFav = !favoritesOnly || isFavoriteItem(ch)
+                val matchesText = filterQuery.isBlank() || ch.title.contains(filterQuery, ignoreCase = true)
+                matchesFav && matchesText
+            }
+            val labels = displayed.map { ch ->
+                val activeMark = if ((ch.streamId > 0 && ch.streamId == streamId) || (!ch.streamUrl.isNullOrBlank() && ch.streamUrl == activeStreamUrl)) "▶ " else ""
+                val favMark = if (isFavoriteItem(ch)) "★ " else ""
+                "$activeMark$favMark${ch.title}"
+            }
+            listView.adapter = android.widget.ArrayAdapter(this, android.R.layout.simple_list_item_1, labels)
+            val currentIdx = displayed.indexOfFirst {
+                (it.streamId > 0 && it.streamId == streamId) || (!it.streamUrl.isNullOrBlank() && it.streamUrl == activeStreamUrl)
+            }.coerceAtLeast(0)
+            if (displayed.isNotEmpty()) {
+                listView.setSelection(currentIdx)
+            }
+        }
+        refreshList()
+
+        btnFavToggle.setOnClickListener {
+            favoritesOnly = !favoritesOnly
+            btnFavToggle.setTextColor(
+                if (favoritesOnly) ContextCompat.getColor(this, R.color.accent_gold) else android.graphics.Color.WHITE
+            )
+            refreshList()
+        }
+        etFilter.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                filterQuery = s?.toString().orEmpty()
+                refreshList()
+            }
+            override fun afterTextChanged(s: android.text.Editable?) {}
+        })
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Quick Channel Switcher")
+            .setView(root)
+            .setNegativeButton("Close", null)
+            .create()
+        trackOverlayDialog(dialog, restoreToMultiView = false)
+
+        listView.setOnItemClickListener { _, _, position, _ ->
+            val target = displayed.getOrNull(position) ?: return@setOnItemClickListener
+            dialog.dismiss()
+            switchSingleViewChannel(target)
+        }
+        dialog.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
+        dialog.show()
+        listView.post { listView.requestFocus() }
+    }
+
+    private fun zapSingleViewChannel(next: Boolean) {
+        if (liveChannelsList.isEmpty()) return
+        var curIdx = liveChannelsList.indexOfFirst {
+            (streamId > 0 && it.streamId == streamId) || (!activeStreamUrl.isNullOrBlank() && it.streamUrl == activeStreamUrl)
+        }
+        if (curIdx < 0) curIdx = 0
+        val newIdx = if (next) {
+            (curIdx + 1) % liveChannelsList.size
+        } else {
+            (curIdx - 1 + liveChannelsList.size) % liveChannelsList.size
+        }
+        switchSingleViewChannel(liveChannelsList[newIdx])
+    }
+
+    private fun switchToPreviousChannel() {
+        val prev = previousLiveChannel
+        if (prev == null) {
+            showSeekFeedback("No previous channel", 1500L)
+            return
+        }
+        switchSingleViewChannel(prev)
+    }
+
+    private fun switchSingleViewChannel(target: MultiViewPickerItem) {
+        if (streamId != target.streamId || activeStreamUrl != target.streamUrl) {
+            if (streamId > 0 || !activeStreamUrl.isNullOrBlank()) {
+                previousLiveChannel = MultiViewPickerItem(
+                    title = videoTitle,
+                    streamUrl = activeStreamUrl,
+                    streamId = streamId,
+                    isImported = isImported,
+                    logoUrl = posterUrl,
+                    epgNow = null,
+                    userAgent = customUserAgent,
+                    httpReferrer = customReferrer
+                )
+            }
+        }
+        if (::binding.isInitialized) {
+            bufferingTimeoutRunnable?.let { binding.root.removeCallbacks(it) }
+            binding.tvBufferingWeakConnection.visibility = View.GONE
+        }
+        videoTitle = target.title
+        activeStreamUrl = target.streamUrl
+        streamId = target.streamId
+        isImported = target.isImported
+        posterUrl = target.logoUrl
+        customUserAgent = target.userAgent
+        customReferrer = target.httpReferrer
+        mediaType = "LIVE"
+        mediaId = if (target.streamId > 0) {
+            target.streamId.toString()
+        } else if (!target.streamUrl.isNullOrBlank()) {
+            com.frank.cleantvplayer.data.ImportedChannel.generateId(target.streamUrl)
+        } else {
+            target.title.replace(Regex("[^a-zA-Z0-9]"), "_")
+        }
+        latestStreamLinks = null
+        setupFavoriteButton()
+        updateRecordLiveButtonState()
+
+        if (!activeStreamUrl.isNullOrBlank()) {
+            playMedia(activeStreamUrl!!)
+        } else if (streamId > 0) {
+            resolveStreamUrlAndPlay()
+        }
+        val favRepo = com.frank.cleantvplayer.data.FavoritesRepository.getInstance(this)
+        val favKey = if (streamId > 0) streamId.toString() else mediaId
+        val starPrefix = if (favKey.isNotBlank() && favRepo.isFavorite("LIVE", favKey)) "★ " else ""
+        val bannerGen = epgBannerGeneration.incrementAndGet()
+        val quickInfo = com.frank.cleantvplayer.data.StationInfoResolver.resolve(
+            com.frank.cleantvplayer.data.Channel(streamId = streamId, name = target.title)
+        )
+        showSeekFeedback(quickInfo.formatBannerLines(target.title, starPrefix), 3500L)
+
+        if (streamId > 0 && quickInfo.nowProgram == null && quickInfo.nextProgram == null) {
+            lifecycleScope.launch(Dispatchers.IO) {
+                try {
+                    val token = AuthRepository(this@PlaybackActivity).token
+                    com.frank.cleantvplayer.data.EpgCategoryHelper.loadGroupedChannels(
+                        this@PlaybackActivity,
+                        MediaApiClient.getInstance(this@PlaybackActivity),
+                        token
+                    )
+                    if (epgBannerGeneration.get() != bannerGen) return@launch
+                    val refreshed = com.frank.cleantvplayer.data.StationInfoResolver.resolve(
+                        com.frank.cleantvplayer.data.Channel(streamId = streamId, name = target.title)
+                    )
+                    if (refreshed.nowProgram != null || refreshed.nextProgram != null) {
+                        withContext(Dispatchers.Main) {
+                            if (epgBannerGeneration.get() == bannerGen) {
+                                showSeekFeedback(refreshed.formatBannerLines(target.title, starPrefix), 3500L)
+                            }
+                        }
+                    }
+                } catch (_: Exception) {}
+            }
+        }
+    }
+
+    private fun setupRecordLiveButton() {
+        if (isLive && !isMultiView) {
+            binding.btnRecordLive.visibility = View.VISIBLE
+            updateRecordLiveButtonState()
+            binding.btnRecordLive.setOnClickListener { handleRecordLiveClick() }
+        } else {
+            binding.btnRecordLive.visibility = View.GONE
+        }
+    }
+
+    private fun updateRecordLiveButtonState() {
+        if (!isLive || isMultiView) return
+        val active = com.frank.cleantvplayer.dvr.DvrServiceState.findMatchingActive(videoTitle, streamId)
+        if (active != null && !active.isDownload) {
+            binding.btnRecordLive.text = "■ Stop Rec"
+            binding.btnRecordLive.setTextColor(android.graphics.Color.WHITE)
+        } else {
+            binding.btnRecordLive.text = "● Rec"
+            binding.btnRecordLive.setTextColor(android.graphics.Color.parseColor("#FF6B6B"))
+        }
+    }
+
+    private fun handleRecordLiveClick() {
+        val active = com.frank.cleantvplayer.dvr.DvrServiceState.findMatchingActive(videoTitle, streamId)
+        if (active != null && !active.isDownload) {
+            AlertDialog.Builder(this)
+                .setTitle("Recording in Progress")
+                .setMessage("Stop recording \"$videoTitle\"?")
+                .setPositiveButton("Stop & Save Partial") { _, _ ->
+                    com.frank.cleantvplayer.dvr.DvrScheduler.stopActiveRecording(this, active.recordingKey, keepPartial = true)
+                    updateRecordLiveButtonState()
+                }
+                .setNeutralButton("Discard") { _, _ ->
+                    com.frank.cleantvplayer.dvr.DvrScheduler.stopActiveRecording(this, active.recordingKey, keepPartial = false)
+                    updateRecordLiveButtonState()
+                }
+                .setNegativeButton("Keep Recording", null)
+                .show()
+            return
+        }
+
+        lifecycleScope.launch(Dispatchers.IO) {
+            var durationMs = 60L * 60L * 1000L
+            var recTitle = videoTitle
+            if (streamId > 0) {
+                try {
+                    val info = com.frank.cleantvplayer.data.StationInfoResolver.resolve(
+                        com.frank.cleantvplayer.data.Channel(streamId = streamId, name = videoTitle)
+                    )
+                    val currentProg = info.nowProgram
+                    val nowMs = System.currentTimeMillis()
+                    if (currentProg != null) {
+                        val remaining = (currentProg.endEpochMs - nowMs).coerceAtLeast(15L * 60L * 1000L)
+                        val postPad = com.frank.cleantvplayer.dvr.DvrScheduler.getDefaultPostPaddingMs(this@PlaybackActivity)
+                        durationMs = remaining + postPad
+                        recTitle = "${videoTitle} - ${currentProg.title}"
+                    }
+                } catch (_: Exception) {}
+            }
+            withContext(Dispatchers.Main) {
+                val conflict = com.frank.cleantvplayer.dvr.DvrScheduler.checkImmediateRecordingConflict(this@PlaybackActivity, durationMs)
+                if (conflict.hasConflict) {
+                    val msg = buildString {
+                        append("Max concurrent tuners (${com.frank.cleantvplayer.dvr.DvrScheduler.getMaxConcurrentTuners(this@PlaybackActivity)}) reached.\n")
+                        if (conflict.conflictingJobs.isNotEmpty()) {
+                            append("Overlapping scheduled: ${conflict.conflictingJobs.joinToString { it.title }}\n")
+                        }
+                        if (conflict.conflictingActive.isNotEmpty()) {
+                            append("Active: ${conflict.conflictingActive.joinToString { it.title }}")
+                        }
+                    }
+                    AlertDialog.Builder(this@PlaybackActivity)
+                        .setTitle("Tuner Conflict")
+                        .setMessage(msg)
+                        .setPositiveButton("Proceed Anyway") { _, _ ->
+                            com.frank.cleantvplayer.dvr.DvrScheduler.startImmediateRecording(
+                                this@PlaybackActivity, recTitle, activeStreamUrl, streamId, true, durationMs, channelName = videoTitle
+                            )
+                            binding.root.postDelayed({ updateRecordLiveButtonState() }, 400L)
+                        }
+                        .setNeutralButton(
+                            if (conflict.conflictingJobs.isNotEmpty()) "Cancel Conflicting Timer" else "Close"
+                        ) { _, _ ->
+                            if (conflict.conflictingJobs.isNotEmpty()) {
+                                conflict.conflictingJobs.forEach {
+                                    com.frank.cleantvplayer.dvr.DvrScheduler.cancelScheduledJob(this@PlaybackActivity, it.recordingKey)
+                                }
+                                com.frank.cleantvplayer.dvr.DvrScheduler.startImmediateRecording(
+                                    this@PlaybackActivity, recTitle, activeStreamUrl, streamId, true, durationMs, channelName = videoTitle
+                                )
+                                binding.root.postDelayed({ updateRecordLiveButtonState() }, 400L)
+                            }
+                        }
+                        .setNegativeButton("Cancel", null)
+                        .show()
+                } else {
+                    com.frank.cleantvplayer.dvr.DvrScheduler.startImmediateRecording(
+                        this@PlaybackActivity, recTitle, activeStreamUrl, streamId, true, durationMs, channelName = videoTitle
+                    )
+                    binding.root.postDelayed({ updateRecordLiveButtonState() }, 400L)
+                }
+            }
+        }
+    }
+
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    private fun setupPhoneTouchGestures() {
+        if (com.frank.cleantvplayer.util.DeviceModeManager.isTv(this)) return
+
+        // Step 3: single source of truth for tap-to-show/hide on phone touch
+        binding.playerView.controllerHideOnTouch = false
+
+        val audioManager = getSystemService(AUDIO_SERVICE) as android.media.AudioManager
+        val maxVol = audioManager.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        var startBrightness = window.attributes.screenBrightness.let { if (it < 0f) 0.5f else it }
+        var startVolume = audioManager.getStreamVolume(android.media.AudioManager.STREAM_MUSIC).toFloat()
+        var isVerticalDragging = false
+
+        val gestureDetector = android.view.GestureDetector(
+            this,
+            object : android.view.GestureDetector.SimpleOnGestureListener() {
+                override fun onSingleTapConfirmed(e: android.view.MotionEvent): Boolean {
+                    if (binding.playerView.isControllerFullyVisible) {
+                        binding.playerView.hideController()
+                    } else {
+                        binding.playerView.showController()
+                    }
+                    return true
+                }
+
+                override fun onDoubleTap(e: android.view.MotionEvent): Boolean {
+                    if (isLive || isMultiView || isInPictureInPictureMode) return false
+                    val w = binding.playerView.width.coerceAtLeast(1)
+                    when {
+                        e.x < w / 3f -> {
+                            seekBackward10()
+                            return true
+                        }
+                        e.x > (w * 2f) / 3f -> {
+                            seekForward30()
+                            return true
+                        }
+                    }
+                    return false
+                }
+
+                override fun onScroll(
+                    e1: android.view.MotionEvent?,
+                    e2: android.view.MotionEvent,
+                    distanceX: Float,
+                    distanceY: Float
+                ): Boolean {
+                    if (e1 == null || isMultiView || isInPictureInPictureMode) return false
+                    val dy = e1.y - e2.y
+                    val dx = e2.x - e1.x
+                    if (!isVerticalDragging && kotlin.math.abs(dy) < kotlin.math.abs(dx)) return false
+                    if (kotlin.math.abs(dy) < 20f && !isVerticalDragging) return false
+
+                    isVerticalDragging = true
+                    val h = binding.playerView.height.coerceAtLeast(1).toFloat()
+                    val deltaFraction = dy / (h * 0.7f)
+                    val isLeftHalf = e1.x < (binding.playerView.width / 2f)
+
+                    if (isLeftHalf) {
+                        val newBright = (startBrightness + deltaFraction).coerceIn(0.05f, 1.0f)
+                        val lp = window.attributes
+                        lp.screenBrightness = newBright
+                        window.attributes = lp
+                        val pct = (newBright * 100).toInt().coerceIn(5, 100)
+                        showSeekFeedback("Brightness: $pct%")
+                    } else {
+                        val newVol = Math.round(startVolume + deltaFraction * maxVol).coerceIn(0, maxVol)
+                        audioManager.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, newVol, 0)
+                        val pct = ((newVol * 100f) / maxVol).toInt().coerceIn(0, 100)
+                        showSeekFeedback("Volume: $pct%")
+                    }
+                    return true
+                }
+            }
+        )
+
+        binding.playerView.setOnTouchListener { _, event ->
+            if (isMultiView || isInPictureInPictureMode) return@setOnTouchListener false
+            if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
+                isVerticalDragging = false
+                startBrightness = window.attributes.screenBrightness.let { if (it < 0f) 0.5f else it }
+                startVolume = audioManager.getStreamVolume(android.media.AudioManager.STREAM_MUSIC).toFloat()
+            }
+            gestureDetector.onTouchEvent(event)
+            isVerticalDragging
         }
     }
 }

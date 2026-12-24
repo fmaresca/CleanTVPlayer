@@ -24,6 +24,16 @@
             android:textStyle="bold" />
 
         <Button
+            android:id="@+id/btnEpgFavoritesFilter"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="★ Favorites"
+            android:textColor="@color/text_white"
+            android:backgroundTint="@color/card_background"
+            android:layout_marginEnd="8dp"
+            android:focusable="true" />
+
+        <Button
             android:id="@+id/btnEpgDvrSchedule"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
@@ -33,10 +43,148 @@
             android:focusable="true" />
     </LinearLayout>
 
+    <com.frank.cleantvplayer.ui.search.CategorySearchBarView
+        android:id="@+id/epgSearchBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="10dp" />
+
+    <!-- TV Focused-Station Live Preview Strip -->
+    <LinearLayout
+        android:id="@+id/epgPreviewContainer"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:padding="10dp"
+        android:layout_marginBottom="10dp"
+        android:background="#0D1C33"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="0.62"
+            android:layout_marginEnd="16dp"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/tvPreviewChannelName"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Select a channel to preview"
+                android:textColor="@color/accent_gold"
+                android:textSize="18sp"
+                android:textStyle="bold"
+                android:maxLines="1"
+                android:ellipsize="end" />
+
+            <TextView
+                android:id="@+id/tvPreviewProgramTitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:textColor="@color/text_white"
+                android:textSize="15sp"
+                android:maxLines="2"
+                android:ellipsize="end" />
+
+            <TextView
+                android:id="@+id/tvPreviewProgramTime"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:textColor="#B8C2CC"
+                android:textSize="13sp"
+                android:maxLines="1"
+                android:ellipsize="end" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:text="Focus previews live  •  OK: Watch  •  Right: DVR Record  •  Long-press: ★ Favorite"
+                android:textColor="#8E9AAF"
+                android:textSize="12sp"
+                android:maxLines="1"
+                android:ellipsize="end" />
+        </LinearLayout>
+
+        <FrameLayout
+            android:id="@+id/epgPipFrame"
+            android:layout_width="0dp"
+            android:layout_height="136dp"
+            android:layout_weight="0.38"
+            android:background="#000000">
+
+            <androidx.media3.ui.PlayerView
+                android:id="@+id/epgPipPlayerView"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="#000000" />
+
+            <ImageView
+                android:id="@+id/epgPipOverlayLogo"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:padding="18dp"
+                android:scaleType="fitCenter"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/epgPipOverlayText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_gravity="bottom"
+                android:background="#AA000000"
+                android:gravity="center"
+                android:padding="4dp"
+                android:textColor="@color/text_white"
+                android:textSize="12sp"
+                android:visibility="gone" />
+
+            <Button
+                android:id="@+id/btnEpgPipRetry"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center"
+                android:text="Retry"
+                android:textAllCaps="false"
+                android:textSize="12sp"
+                android:textColor="#000000"
+                android:backgroundTint="@color/accent_gold"
+                android:focusable="true"
+                android:visibility="gone" />
+
+            <ProgressBar
+                android:id="@+id/epgPipLoading"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:layout_gravity="center"
+                android:indeterminateTint="@color/accent_gold"
+                android:visibility="gone" />
+
+            <Button
+                android:id="@+id/btnEpgPipMute"
+                android:layout_width="wrap_content"
+                android:layout_height="30dp"
+                android:layout_gravity="top|end"
+                android:layout_margin="6dp"
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp"
+                android:text="Muted"
+                android:textAllCaps="false"
+                android:textSize="11sp"
+                android:textColor="@color/text_white"
+                android:focusable="true" />
+        </FrameLayout>
+    </LinearLayout>
+
     <TextView
         android:id="@+id/tvEmptyState"
         android:layout_width="match_parent"
-        android:layout_height="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
         android:gravity="center"
         android:text="No EPG channels or programs currently available."
         android:textColor="@color/text_muted"
@@ -46,7 +194,8 @@
     <androidx.recyclerview.widget.RecyclerView
         android:id="@+id/rvEpgChannels"
         android:layout_width="match_parent"
-        android:layout_height="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
         android:clipToPadding="false"
         android:focusable="true" />
 </LinearLayout>
