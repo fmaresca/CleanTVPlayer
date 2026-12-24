@@ -471,6 +471,7 @@ class PlaybackActivity : FragmentActivity() {
         epgBannerGeneration.incrementAndGet()
         pane2ZapGeneration.incrementAndGet()
         episodeEndedHandled = false
+        previousLiveChannel = null
         sleepTimerJob?.cancel()
         sleepTimerJob = null
         nextEpisodeCountdownJob?.cancel()
@@ -1525,7 +1526,8 @@ class PlaybackActivity : FragmentActivity() {
         transientNetworkRetriesUsed = 0
         consecutiveUrlErrors = 0
         setupFavoriteButton()
-        player?.setMediaItem(androidx.media3.common.MediaItem.fromUri(prev.streamUrl))
+        val prevItem = androidx.media3.common.MediaItem.fromUri(prev.streamUrl)
+        player?.setMediaSource(buildMediaSourceForHeaders(prev.streamUrl, prevItem, customUserAgent, customReferrer, isUntrustedExternal))
         player?.prepare()
         player?.playWhenReady = true
         showSeekFeedback("Previous: ${prev.title}")
@@ -1604,7 +1606,8 @@ class PlaybackActivity : FragmentActivity() {
                     consecutiveUrlErrors++
                     showSeekFeedback("Switching source (${consecutiveUrlErrors + 1}/${alts.size + 1})...", 2000L)
                     activeStreamUrl = nextAlt.streamUrl
-                    player?.setMediaItem(androidx.media3.common.MediaItem.fromUri(nextAlt.streamUrl))
+                    val altItem = androidx.media3.common.MediaItem.fromUri(nextAlt.streamUrl)
+                    player?.setMediaSource(buildMediaSourceForHeaders(nextAlt.streamUrl, altItem, customUserAgent, customReferrer, isUntrustedExternal))
                     player?.prepare()
                     player?.playWhenReady = true
                     return
@@ -2996,6 +2999,46 @@ class PlaybackActivity : FragmentActivity() {
         Toast.makeText(this, "Subtitles applied: ${subConfig.label}", Toast.LENGTH_SHORT).show()
     }
 
+    private fun buildMediaSourceForHeaders(
+        streamUrl: String,
+        mediaItem: MediaItem,
+        customUa: String?,
+        customRef: String?,
+        untrustedExternal: Boolean
+    ): androidx.media3.exoplayer.source.MediaSource {
+        val providerConfig = ProviderConfig.load(this)
+        val scopedHeaders = com.frank.cleantvplayer.util.DeepLinkSecurityHelper.resolvePlaybackHeaders(
+            streamUrl = streamUrl,
+            configuredHosts = com.frank.cleantvplayer.util.DeepLinkSecurityHelper.extractConfiguredProviderHosts(providerConfig),
+            providerUserAgent = providerConfig.userAgent,
+            customUserAgent = customUa,
+            customReferrer = customRef,
+            isUntrustedExternal = untrustedExternal
+        )
+        val httpDataSourceFactory = androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(
+            MediaApiClient.getInstance(this).streamingOkHttpClient
+        )
+            .setUserAgent(scopedHeaders.userAgent)
+            .apply {
+                if (scopedHeaders.requestProperties.isNotEmpty()) {
+                    setDefaultRequestProperties(scopedHeaders.requestProperties)
+                }
+            }
+        val dataSourceFactory = androidx.media3.datasource.DefaultDataSource.Factory(this, httpDataSourceFactory)
+        val isAggressive = com.frank.cleantvplayer.util.FallbackPreferences.isAggressiveRetryEnabled(this)
+        val maxRetries = if (isAggressive) 6 else 3
+        val errorHandlingPolicy = object : androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy(maxRetries) {
+            override fun getRetryDelayMsFor(loadErrorInfo: androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+                val normalDelay = super.getRetryDelayMsFor(loadErrorInfo)
+                return if (normalDelay == androidx.media3.common.C.TIME_UNSET) normalDelay else Math.min(normalDelay, 15000L)
+            }
+        }
+        return androidx.media3.exoplayer.source.DefaultMediaSourceFactory(this)
+            .setDataSourceFactory(dataSourceFactory)
+            .setLoadErrorHandlingPolicy(errorHandlingPolicy)
+            .createMediaSource(mediaItem)
+    }
+
     private fun playMedia(url: String) {
         val currentExo = player ?: return
         activeStreamUrl = url
@@ -3072,7 +3115,9 @@ class PlaybackActivity : FragmentActivity() {
             multiViewBinding?.btnCcPane1?.visibility = View.GONE
             setLiveCcEnabled(currentExo, false)
         }
-        currentExo.setMediaItem(mediaItem)
+        currentExo.setMediaSource(
+            buildMediaSourceForHeaders(url, mediaItem, customUserAgent, customReferrer, isUntrustedExternal)
+        )
         com.frank.cleantvplayer.util.BufferDiagnosticsTracker.onPrepareStart(mainBufferStats)
         currentExo.prepare()
 
@@ -3630,7 +3675,9 @@ class PlaybackActivity : FragmentActivity() {
             .build()
         multiViewBinding?.btnCcPane2?.visibility = View.GONE
         setLiveCcEnabled(p2, false)
-        p2.setMediaItem(mediaItem)
+        p2.setMediaSource(
+            buildMediaSourceForHeaders(url, mediaItem, customUserAgent2, customReferrer2, false)
+        )
         com.frank.cleantvplayer.util.BufferDiagnosticsTracker.onPrepareStart(splitBufferStats)
         p2.prepare()
         p2.play()
@@ -3825,6 +3872,10 @@ class PlaybackActivity : FragmentActivity() {
         setupFavoriteButton()
 
         if (!activeStreamUrl.isNullOrBlank()) {
+            // M1: cancel any in-flight provider resolve before direct-URL zap so it cannot hijack playback.
+            resolveStreamJob?.cancel()
+            resolveStreamJob = null
+            epgZapGeneration.incrementAndGet()
             playMedia(activeStreamUrl!!)
         } else if (streamId > 0) {
             resolveStreamUrlAndPlay()
@@ -4246,6 +4297,10 @@ class PlaybackActivity : FragmentActivity() {
         updateRecordLiveButtonState()
 
         if (!activeStreamUrl.isNullOrBlank()) {
+            // M1: cancel any in-flight provider resolve before direct-URL zap so it cannot hijack playback.
+            resolveStreamJob?.cancel()
+            resolveStreamJob = null
+            epgZapGeneration.incrementAndGet()
             playMedia(activeStreamUrl!!)
         } else if (streamId > 0) {
             resolveStreamUrlAndPlay()

@@ -580,7 +580,7 @@ class MainBrowseFragment : BrowseSupportFragment() {
             val headerVh = grid.findViewHolderForAdapterPosition(rowPos)
             val headerTv = headerVh?.itemView?.let { resolveHeaderTextView(it) } ?: return
             if (DeviceModeManager.isTv(requireContext()) && total >= ROW_POSITION_INDICATOR_MIN_ITEMS && cardPos in 0 until total) {
-                headerTv.text = "$baseName  â€¢  ${cardPos + 1} / $total"
+                headerTv.text = "$baseName  •  ${cardPos + 1} / $total"
             } else {
                 headerTv.text = baseName
             }
@@ -881,7 +881,7 @@ class MainBrowseFragment : BrowseSupportFragment() {
                     val knownVc = com.frank.cleantvplayer.util.FallbackPreferences.getLastKnownUpdateVersionCode(requireContext())
                     val knownVn = com.frank.cleantvplayer.util.FallbackPreferences.getLastKnownUpdateVersionName(requireContext())
                     val checkUpdateLabel = if (knownVc > com.frank.cleantvplayer.BuildConfig.VERSION_CODE && knownVn.isNotBlank()) {
-                        "Check for Updates â€” v$knownVn available"
+                        "Check for Updates — v$knownVn available"
                     } else {
                         "Check for Updates"
                     }
@@ -1226,7 +1226,7 @@ class MainBrowseFragment : BrowseSupportFragment() {
                 dvrRowAdapter.add(
                     DvrRecording(
                         id = act.recordingKey,
-                        title = "â— RECORDING â€¢ ${act.title}",
+                        title = "● RECORDING • ${act.title}",
                         filePath = act.filePath!!,
                         timestamp = act.startedAtMs,
                         durationMs = act.durationMs,
@@ -1263,7 +1263,7 @@ class MainBrowseFragment : BrowseSupportFragment() {
                     if (which == 0) {
                         val intent = Intent(requireContext(), PlaybackActivity::class.java).apply {
                             putExtra(PlaybackActivity.EXTRA_STREAM_URL, recording.filePath)
-                            putExtra(PlaybackActivity.EXTRA_TITLE, recording.title.removePrefix("â— RECORDING â€¢ "))
+                            putExtra(PlaybackActivity.EXTRA_TITLE, recording.title.removePrefix("● RECORDING • "))
                             putExtra(PlaybackActivity.EXTRA_MEDIA_ID, recording.id)
                             putExtra(PlaybackActivity.EXTRA_IS_LIVE, false)
                             putExtra(PlaybackActivity.EXTRA_MEDIA_TYPE, "RECORDING")
@@ -1544,7 +1544,7 @@ class MainBrowseFragment : BrowseSupportFragment() {
         }
 
         val etFilter = EditText(ctx).apply {
-            hint = "ðŸ” Filter channels (name, city, callsign, #)..."
+            hint = "🔍 Filter channels (name, city, callsign, #)..."
             setTextColor(android.graphics.Color.WHITE)
             setHintTextColor(android.graphics.Color.parseColor("#9AA4B2"))
             textSize = 14f
@@ -2089,10 +2089,10 @@ class MainBrowseFragment : BrowseSupportFragment() {
         val ctx = requireContext()
         val options = arrayOf(
             "Auto (Hardware Detected)",
-            "T0 â€” Constrained (1 GB / 720p, no Multiview)",
-            "T1 â€” Low (1.5 GB / 1080p main, 720p Pane 2)",
-            "T2 â€” Standard (â‰¥2 GB TV, ABR Auto)",
-            "T3 â€” Phone / Tablet (ABR Auto)"
+            "T0 — Constrained (1 GB / 720p, no Multiview)",
+            "T1 — Low (1.5 GB / 1080p main, 720p Pane 2)",
+            "T2 — Standard (≥2 GB TV, ABR Auto)",
+            "T3 — Phone / Tablet (ABR Auto)"
         )
         val keys = arrayOf("auto", "t0", "t1", "t2", "t3")
         val current = com.frank.cleantvplayer.util.FallbackPreferences.getDeviceTierOverride(ctx).lowercase()
@@ -2102,6 +2102,7 @@ class MainBrowseFragment : BrowseSupportFragment() {
             .setSingleChoiceItems(options, checkedIdx) { dlg, which ->
                 com.frank.cleantvplayer.util.FallbackPreferences.setDeviceTierOverride(ctx, keys[which])
                 com.frank.cleantvplayer.util.DeviceCapabilities.invalidate()
+                runCatching { com.bumptech.glide.Glide.get(ctx.applicationContext).clearMemory() }
                 val updated = com.frank.cleantvplayer.util.DeviceCapabilities.get(ctx)
                 Toast.makeText(
                     ctx,
@@ -2175,14 +2176,14 @@ class MainBrowseFragment : BrowseSupportFragment() {
                 if (isDetached || !isAdded) return@withContext
                 if (accountInfo != null) {
                     val sb = StringBuilder()
-                    sb.append("â€¢ Username: ").append(accountInfo.username ?: "N/A").append("\n")
+                    sb.append("• Username: ").append(accountInfo.username ?: "N/A").append("\n")
                     if (!accountInfo.firstName.isNullOrBlank() || !accountInfo.lastName.isNullOrBlank()) {
-                        sb.append("â€¢ Name: ").append("${accountInfo.firstName ?: ""} ${accountInfo.lastName ?: ""}".trim()).append("\n")
+                        sb.append("• Name: ").append("${accountInfo.firstName ?: ""} ${accountInfo.lastName ?: ""}".trim()).append("\n")
                     }
-                    sb.append("â€¢ Plan Status: ").append(accountInfo.status ?: "Active / Premium").append("\n")
-                    sb.append("â€¢ Expires On: ").append(accountInfo.expireDate ?: "Active").append("\n")
+                    sb.append("• Plan Status: ").append(accountInfo.status ?: "Active / Premium").append("\n")
+                    sb.append("• Expires On: ").append(accountInfo.expireDate ?: "Active").append("\n")
                     if (!accountInfo.createdDate.isNullOrBlank()) {
-                        sb.append("â€¢ Member Since: ").append(accountInfo.createdDate).append("\n")
+                        sb.append("• Member Since: ").append(accountInfo.createdDate).append("\n")
                     }
 
                     val scrollView = ScrollView(requireContext()).apply {
@@ -2244,7 +2245,7 @@ class MainBrowseFragment : BrowseSupportFragment() {
         val bufferPreset = com.frank.cleantvplayer.util.FallbackPreferences.getPlaybackBufferPreset(requireContext())
         sb.append("Device Tier: ").append(caps.tier.name).append(tierOverrideBadge)
             .append(" (detected=").append(caps.autoDetectedTier.name)
-            .append(", lastErr=").append(com.frank.cleantvplayer.util.DeviceCapabilities.lastErrorClass).append(")\n")
+            .append(", isLowRam=").append(caps.isLowRam).append(", memClass=").append(caps.memoryClassMb).append("MB, totalRam=").append(caps.totalRamMb).append("MB, widthPx=").append(caps.uiWidthPx).append(", lastErr=").append(com.frank.cleantvplayer.util.DeviceCapabilities.lastErrorClass).append(")\n")
         sb.append("Playback buffer: ").append(bufferPreset).append("\n")
         sb.append("EPG cache: ").append(com.frank.cleantvplayer.data.EpgCategoryHelper.formatDiagnosticsSummary()).append("\n")
         sb.append("Mapping: ").append(com.frank.cleantvplayer.data.ChannelIdentityMapper.diagnosticsSummary(requireContext()))
@@ -2257,18 +2258,18 @@ class MainBrowseFragment : BrowseSupportFragment() {
 
         val hsDiag = com.frank.cleantvplayer.tv.HomeScreenSyncManager.getDiagnostics(requireContext())
         sb.append("--- Home-Screen Channels (F14) ---\n")
-        sb.append("â€¢ Enabled: ").append(if (hsDiag.enabled) "Yes" else "No").append("\n")
-        sb.append("â€¢ Published Channels: ").append(hsDiag.publishedChannels).append("\n")
-        sb.append("â€¢ Published Programs: ").append(hsDiag.publishedPrograms).append("\n")
+        sb.append("• Enabled: ").append(if (hsDiag.enabled) "Yes" else "No").append("\n")
+        sb.append("• Published Channels: ").append(hsDiag.publishedChannels).append("\n")
+        sb.append("• Published Programs: ").append(hsDiag.publishedPrograms).append("\n")
         val syncDateStr = if (hsDiag.lastSyncTimestamp > 0) dateFormat.format(Date(hsDiag.lastSyncTimestamp)) else "Never"
-        sb.append("â€¢ Last Sync Time: ").append(syncDateStr).append("\n")
-        sb.append("â€¢ Last Sync Result: ").append(hsDiag.lastSyncResult).append("\n\n")
+        sb.append("• Last Sync Time: ").append(syncDateStr).append("\n")
+        sb.append("• Last Sync Result: ").append(hsDiag.lastSyncResult).append("\n\n")
 
         if (diagList.isEmpty()) {
             sb.append("No backend calls recorded yet. Tap 'Refresh All' to execute diagnostics test.")
         } else {
             diagList.forEach { diag ->
-                sb.append("â€¢ ").append(diag.endpointName).append("\n")
+                sb.append("• ").append(diag.endpointName).append("\n")
                 sb.append("  Status: ").append(if (diag.lastStatusCode == 200) "200 OK" else "Code ${diag.lastStatusCode}").append("\n")
                 if (diag.lastErrorMessage != null) {
                     sb.append("  Error: ").append(diag.lastErrorMessage).append("\n")

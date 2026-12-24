@@ -290,7 +290,7 @@ class PhoneHomeActivity : FragmentActivity() {
 
         // 0. Continue Watching Section (FIRST on home)
         continueWatchingSectionBinding = ItemPhoneSectionBinding.inflate(inflater, binding.sectionsContainer, true).apply {
-            tvSectionTitle.text = "â–¶ Continue Watching"
+            tvSectionTitle.text = "▶ Continue Watching"
             tvSectionTitle.setOnClickListener { openContinueWatchingScreen() }
             tvSectionAction.text = "View All"
             tvSectionAction.visibility = View.VISIBLE
@@ -435,7 +435,7 @@ class PhoneHomeActivity : FragmentActivity() {
 
         // 0.5 Favorites Section
         favoritesSectionBinding = ItemPhoneSectionBinding.inflate(inflater, binding.sectionsContainer, true).apply {
-            tvSectionTitle.text = "â˜… Favorites"
+            tvSectionTitle.text = "★ Favorites"
             tvSectionAction.visibility = View.GONE
             favoritesAdapter = PhoneMediaAdapter(onItemLongClick = onMediaLongClick) { item ->
                 openDetails(item)
@@ -449,7 +449,7 @@ class PhoneHomeActivity : FragmentActivity() {
 
         // 1. Live Channels Section
         liveSectionBinding = ItemPhoneSectionBinding.inflate(inflater, binding.sectionsContainer, true).apply {
-            tvSectionTitle.text = "ðŸ“¡ Live Channels"
+            tvSectionTitle.text = "📡 Live Channels"
             tvSectionAction.text = "Categories"
             tvSectionAction.visibility = View.VISIBLE
             tvSectionAction.setOnClickListener {
@@ -495,7 +495,7 @@ class PhoneHomeActivity : FragmentActivity() {
 
         // 1.1 Imported Channels Section (M3U)
         importedSectionBinding = ItemPhoneSectionBinding.inflate(inflater, binding.sectionsContainer, true).apply {
-            tvSectionTitle.text = "ðŸŒ Imported Channels (M3U)"
+            tvSectionTitle.text = "🌐 Imported Channels (M3U)"
             tvSectionAction.text = "Manage"
             tvSectionAction.visibility = View.VISIBLE
             tvSectionAction.setOnClickListener {
@@ -548,7 +548,7 @@ class PhoneHomeActivity : FragmentActivity() {
 
         // 2. Movies Section
         moviesSectionBinding = ItemPhoneSectionBinding.inflate(inflater, binding.sectionsContainer, true).apply {
-            tvSectionTitle.text = "ðŸŽ¬ Movies & Cinema"
+            tvSectionTitle.text = "🎬 Movies & Cinema"
             moviesAdapter = PhoneMediaAdapter(onItemLongClick = onMediaLongClick) { item ->
                 openDetails(item)
             }
@@ -560,7 +560,7 @@ class PhoneHomeActivity : FragmentActivity() {
 
         // 4. Series Section
         seriesSectionBinding = ItemPhoneSectionBinding.inflate(inflater, binding.sectionsContainer, true).apply {
-            tvSectionTitle.text = "ðŸ“º TV Series & Shows"
+            tvSectionTitle.text = "📺 TV Series & Shows"
             seriesAdapter = PhoneMediaAdapter(onItemLongClick = onMediaLongClick) { item ->
                 openDetails(item)
             }
@@ -572,7 +572,7 @@ class PhoneHomeActivity : FragmentActivity() {
 
         // 5. DVR Section
         dvrSectionBinding = ItemPhoneSectionBinding.inflate(inflater, binding.sectionsContainer, true).apply {
-            tvSectionTitle.text = "ðŸ“¼ DVR Recordings"
+            tvSectionTitle.text = "📼 DVR Recordings"
             tvSectionAction.text = "Scheduler"
             tvSectionAction.visibility = View.VISIBLE
             tvSectionAction.setOnClickListener {
@@ -630,7 +630,7 @@ class PhoneHomeActivity : FragmentActivity() {
         val extras = mutableListOf<Pair<String, () -> Unit>>()
         val isFav = favRepo.isFavorite(item.type, item.id)
         extras.add(
-            (if (isFav) "â˜… Remove from Favorites" else "â˜… Add to Favorites") to {
+            (if (isFav) "★ Remove from Favorites" else "★ Add to Favorites") to {
                 com.frank.cleantvplayer.util.FavoriteToggleHelper.toggleMedia(this, item) {
                     refreshFavorites()
                 }
@@ -847,7 +847,7 @@ class PhoneHomeActivity : FragmentActivity() {
                     withContext(Dispatchers.Main) {
                         Toast.makeText(
                             this@PhoneHomeActivity,
-                            "Showing cached guide â€” refresh failed",
+                            "Showing cached guide — refresh failed",
                             Toast.LENGTH_SHORT
                         ).show()
                     }
@@ -876,7 +876,7 @@ class PhoneHomeActivity : FragmentActivity() {
                     if (loadedLiveChannels.isNotEmpty()) {
                         Toast.makeText(
                             this@PhoneHomeActivity,
-                            "Showing cached guide â€” refresh failed",
+                            "Showing cached guide — refresh failed",
                             Toast.LENGTH_SHORT
                         ).show()
                     } else {
@@ -994,7 +994,7 @@ class PhoneHomeActivity : FragmentActivity() {
         val scheduledCount = com.frank.cleantvplayer.dvr.DvrScheduler.getScheduledJobs(this).size
         val activeSnapshot = com.frank.cleantvplayer.dvr.DvrServiceState.getSnapshot()
         val activeCount = activeSnapshot.size
-        dvrSectionBinding?.tvSectionTitle?.text = "ðŸ“¼ DVR Recordings (${recordings.size})"
+        dvrSectionBinding?.tvSectionTitle?.text = "📼 DVR Recordings (${recordings.size})"
         dvrSectionBinding?.tvSectionAction?.text = "Scheduler"
         dvrSectionBinding?.tvSectionAction?.visibility = View.VISIBLE
         val activeItems = activeSnapshot
@@ -1003,11 +1003,11 @@ class PhoneHomeActivity : FragmentActivity() {
             .map { act ->
                 MediaItem(
                     rawId = act.recordingKey,
-                    title = "â— RECORDING â€¢ ${act.title}",
+                    title = "● RECORDING • ${act.title}",
                     streamUrl = act.filePath,
                     durationMs = act.durationMs,
                     isLiveRaw = 0,
-                    explicitType = "â— RECORDING"
+                    explicitType = "● RECORDING"
                 )
             }
         val recordedItems = recordings.map { rec ->
@@ -1017,7 +1017,7 @@ class PhoneHomeActivity : FragmentActivity() {
                 streamUrl = rec.filePath,
                 durationMs = rec.durationMs,
                 isLiveRaw = if (rec.isLive) 1 else 0,
-                explicitType = if (rec.source == "DOWNLOADED") "DOWNLOADED${rec.quality?.let { " â€¢ $it" } ?: ""}" else "RECORDING"
+                explicitType = if (rec.source == "DOWNLOADED") "DOWNLOADED${rec.quality?.let { " • $it" } ?: ""}" else "RECORDING"
             )
         }
         val allItems = activeItems + recordedItems
@@ -1027,7 +1027,7 @@ class PhoneHomeActivity : FragmentActivity() {
             val ctaItem = MediaItem(
                 title = "Open DVR Scheduler",
                 streamUrl = "__dvr_scheduler_cta__",
-                explicitType = "$activeCount active â€¢ $scheduledCount scheduled"
+                explicitType = "$activeCount active • $scheduledCount scheduled"
             )
             dvrAdapter.updateItems(listOf(ctaItem))
         }
@@ -1175,7 +1175,7 @@ class PhoneHomeActivity : FragmentActivity() {
         val favRepo = com.frank.cleantvplayer.data.FavoritesRepository.getInstance(this)
         val favItems = favRepo.getNonLiveFavoriteMediaItems()
         if (favItems.isNotEmpty()) {
-            favoritesSectionBinding?.tvSectionTitle?.text = "â˜… Favorites (${favItems.size})"
+            favoritesSectionBinding?.tvSectionTitle?.text = "★ Favorites (${favItems.size})"
             favoritesAdapter.updateItems(favItems)
             favoritesSectionBinding?.root?.visibility = View.VISIBLE
         } else {
@@ -1197,7 +1197,7 @@ class PhoneHomeActivity : FragmentActivity() {
             rawChannels
         }
         if (channels.isNotEmpty()) {
-            importedSectionBinding?.tvSectionTitle?.text = "ðŸŒ Imported Channels (${channels.size})"
+            importedSectionBinding?.tvSectionTitle?.text = "🌐 Imported Channels (${channels.size})"
             importedAdapter.updateChannels(channels)
             importedSectionBinding?.root?.visibility = View.VISIBLE
         } else {
@@ -1211,7 +1211,7 @@ class PhoneHomeActivity : FragmentActivity() {
                 val knownVc = com.frank.cleantvplayer.util.FallbackPreferences.getLastKnownUpdateVersionCode(this)
                 val knownVn = com.frank.cleantvplayer.util.FallbackPreferences.getLastKnownUpdateVersionName(this)
                 if (knownVc > com.frank.cleantvplayer.BuildConfig.VERSION_CODE && knownVn.isNotBlank()) {
-                    "Check for Updates â€” v$knownVn available"
+                    "Check for Updates — v$knownVn available"
                 } else {
                     "Check for Updates"
                 }
@@ -1540,10 +1540,10 @@ class PhoneHomeActivity : FragmentActivity() {
     private fun showDeviceTierOverrideDialog() {
         val options = arrayOf(
             "Auto (Hardware Detected)",
-            "T0 â€” Constrained (1 GB / 720p, no Multiview)",
-            "T1 â€” Low (1.5 GB / 1080p main, 720p Pane 2)",
-            "T2 â€” Standard (â‰¥2 GB TV, ABR Auto)",
-            "T3 â€” Phone / Tablet (ABR Auto)"
+            "T0 — Constrained (1 GB / 720p, no Multiview)",
+            "T1 — Low (1.5 GB / 1080p main, 720p Pane 2)",
+            "T2 — Standard (≥2 GB TV, ABR Auto)",
+            "T3 — Phone / Tablet (ABR Auto)"
         )
         val keys = arrayOf("auto", "t0", "t1", "t2", "t3")
         val current = com.frank.cleantvplayer.util.FallbackPreferences.getDeviceTierOverride(this).lowercase()
@@ -1553,6 +1553,7 @@ class PhoneHomeActivity : FragmentActivity() {
             .setSingleChoiceItems(options, checkedIdx) { dlg, which ->
                 com.frank.cleantvplayer.util.FallbackPreferences.setDeviceTierOverride(this, keys[which])
                 com.frank.cleantvplayer.util.DeviceCapabilities.invalidate()
+                runCatching { com.bumptech.glide.Glide.get(applicationContext).clearMemory() }
                 val updated = com.frank.cleantvplayer.util.DeviceCapabilities.get(this)
                 Toast.makeText(
                     this,
@@ -1672,6 +1673,10 @@ class PhoneHomeActivity : FragmentActivity() {
             .append(" (code ").append(com.frank.cleantvplayer.BuildConfig.VERSION_CODE).append(")\n")
             .append("Device Tier: ").append(caps.tier.name).append(tierOverrideBadge)
             .append(" (detected=").append(caps.autoDetectedTier.name)
+            .append(", isLowRam=").append(caps.isLowRam)
+            .append(", memClass=").append(caps.memoryClassMb)
+            .append("MB, totalRam=").append(caps.totalRamMb)
+            .append("MB, widthPx=").append(caps.uiWidthPx)
             .append(", lastErr=").append(com.frank.cleantvplayer.util.DeviceCapabilities.lastErrorClass).append(")\n")
             .append("Mapping: ").append(com.frank.cleantvplayer.data.ChannelIdentityMapper.diagnosticsSummary(this))
             .append(" iptvOrgCache=").append(com.frank.cleantvplayer.data.IptvOrgMetadataEnricher.cacheSize()).append("\n")
@@ -1688,8 +1693,8 @@ class PhoneHomeActivity : FragmentActivity() {
             .append("Is TV Mode: ").append(DeviceModeManager.isTv(this)).append("\n")
             .append("Google Cast: ").append(com.frank.cleantvplayer.cast.CastManager.getDiagnosticsString()).append("\n\n")
             .append("--- Dynamic Portal Rows (D6) ---\n")
-            .append("â€¢ Endpoint: /4/home/<token>\n")
-            .append("â€¢ Categories Rendered: ").append(portalCategoriesLoaded.size)
+            .append("• Endpoint: /4/home/<token>\n")
+            .append("• Categories Rendered: ").append(portalCategoriesLoaded.size)
             .append(if (portalCategoriesLoaded.isNotEmpty()) " (${portalCategoriesLoaded.joinToString(", ") { it.header }})" else " (Using standard fallback rows)")
             .append("\n\n")
             .append(com.frank.cleantvplayer.util.BufferDiagnosticsTracker.getDiagnosticsReport())

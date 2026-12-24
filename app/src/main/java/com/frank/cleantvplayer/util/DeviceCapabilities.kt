@@ -34,6 +34,7 @@ data class DeviceCapabilitiesSnapshot(
     val isFireTv: Boolean,
     val isLowRam: Boolean,
     val memoryClassMb: Int,
+    val totalRamMb: Long = 0L,
     val sdkInt: Int,
     val uiWidthPx: Int,
     val uiHeightPx: Int,
@@ -101,7 +102,7 @@ data class DeviceCapabilitiesSnapshot(
             append(" | model=${Build.MANUFACTURER} ${Build.MODEL}")
             append(" | sdk=$sdkInt")
             append(" | fireTv=$isFireTv")
-            append(" | ram=${memoryClassMb}MB lowRam=$isLowRam")
+            append(" | ram=${memoryClassMb}MB total=${totalRamMb}MB lowRam=$isLowRam")
             append(" | ui=${uiWidthPx}x${uiHeightPx}")
             append(" | thaiGlyph=$hasThaiGlyphs")
             append(" | wv=$widevineSecurityLevel")
@@ -139,7 +140,11 @@ object DeviceCapabilities {
     ): DeviceTier {
         DeviceTier.fromPrefKey(manualOverrideKey)?.let { return it }
         if (!isTv) return DeviceTier.T3
-        if (isLowRam && (uiWidthPx in 1..1366 || memoryClassMb <= 128 || totalRamMb in 1..1200L)) {
+        // Evaluate totalRamMb <= 1200 MB for ALL TV devices (even if ro.config.low_ram is omitted).
+        if (totalRamMb in 1..1200L) {
+            return DeviceTier.T0
+        }
+        if (isLowRam && (uiWidthPx in 1..1366 || memoryClassMb <= 128)) {
             return DeviceTier.T0
         }
         if (isLowRam) {
@@ -300,6 +305,7 @@ object DeviceCapabilities {
                 isFireTv = isFireTv,
                 isLowRam = isLowRam,
                 memoryClassMb = memoryClassMb,
+                totalRamMb = totalRamMb,
                 sdkInt = Build.VERSION.SDK_INT,
                 uiWidthPx = uiW,
                 uiHeightPx = uiH,

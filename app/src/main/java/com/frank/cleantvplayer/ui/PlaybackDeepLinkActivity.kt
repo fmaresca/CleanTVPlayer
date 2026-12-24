@@ -294,8 +294,8 @@ class PlaybackDeepLinkActivity : Activity() {
                 ?.takeIf { it.isNotEmpty() }
                 ?: "Video"
 
-            val season = params["season"]?.trim()?.toIntOrNull()?.takeIf { it > 0 }
-            val episode = params["episode"]?.trim()?.toIntOrNull()?.takeIf { it > 0 }
+            val season = params["season"]?.trim()?.toIntOrNull()?.takeIf { it >= 0 }
+            val episode = params["episode"]?.trim()?.toIntOrNull()?.takeIf { it >= 0 }
 
             val rawUrl = params["streamUrl"]?.trim()
             val safeStreamUrl = rawUrl?.takeIf {

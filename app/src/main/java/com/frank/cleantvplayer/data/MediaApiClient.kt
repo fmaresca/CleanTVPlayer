@@ -1,4 +1,4 @@
-﻿package com.frank.cleantvplayer.data
+package com.frank.cleantvplayer.data
 
 import android.content.Context
 import com.google.gson.Gson

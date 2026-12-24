@@ -851,6 +851,12 @@ object AppUpdateChecker {
 
     // --- Step 3: Verified Download & Triple Integrity Check ---
 
+    fun requiredDownloadBytes(expectedSizeBytes: Long): Long =
+        maxOf(expectedSizeBytes * 2L, 25L * 1024L * 1024L)
+
+    fun hasEnoughDownloadSpace(availableBytes: Long, expectedSizeBytes: Long): Boolean =
+        availableBytes >= requiredDownloadBytes(expectedSizeBytes)
+
     private fun startVerifiedDownloadAndInstall(
         activity: Activity,
         scope: CoroutineScope,
@@ -864,6 +870,19 @@ object AppUpdateChecker {
         val safeVersion = sanitizeVersionNameForFilename(manifest.versionName)
         val updatesDir = File(activity.cacheDir, UpdateConfig.UPDATES_CACHE_SUBDIR).apply { mkdirs() }
         val targetFile = File(updatesDir, "DaoTV-v${safeVersion}-vc${manifest.versionCode}.apk")
+
+        val availableBytes = runCatching { android.os.StatFs(updatesDir.path).availableBytes }.getOrDefault(Long.MAX_VALUE)
+        val requiredBytes = requiredDownloadBytes(manifest.sizeBytes)
+        if (!hasEnoughDownloadSpace(availableBytes, manifest.sizeBytes)) {
+            val availMb = availableBytes / (1024L * 1024L)
+            val reqMb = (requiredBytes + (1024L * 1024L) - 1L) / (1024L * 1024L)
+            Toast.makeText(
+                activity,
+                "Not enough storage to download update (${availMb} MB available, ${reqMb} MB required)",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
 
         val density = activity.resources.displayMetrics.density
         fun dp(v: Int): Int = (v * density).toInt()

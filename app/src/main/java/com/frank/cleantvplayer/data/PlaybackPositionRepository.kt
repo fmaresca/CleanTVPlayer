@@ -185,7 +185,7 @@ class PlaybackPositionRepository private constructor(context: Context) {
         tmdbId: String? = null,
         imdbId: String? = null
     ) {
-        if (seriesId <= 0 || season <= 0 || episode <= 0) return
+        if (seriesId <= 0 || season < 0 || episode < 0) return
         val canonicalId = "${seriesId}_s${season}e${episode}"
         val map = loadMap()
         val existing = map[canonicalId]
@@ -335,9 +335,11 @@ class PlaybackPositionRepository private constructor(context: Context) {
         } else {
             null
         }
-        // Migrate healthy legacy entry into canonical key format on hit
+        // Migrate healthy legacy entry into canonical key format on hit (move-not-copy)
         if (legacyMatch != null && canonicalId.isNotBlank() && legacyMatch.id != canonicalId) {
+            val oldLegacyId = legacyMatch.id
             val migrated = legacyMatch.copy(id = canonicalId)
+            map.remove(oldLegacyId)
             map[canonicalId] = migrated
             saveMap(map)
             return migrated

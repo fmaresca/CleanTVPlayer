@@ -31,38 +31,61 @@ object SubtitleApiKeyStore {
         )
     }
 
+    private fun resetCorruptKeystoreAndPrefs(appCtx: Context, error: Throwable) {
+        runCatching {
+            android.util.Log.w("SubtitleApiKeyStore", "Recovering corrupt encrypted prefs", error)
+            val ks = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            if (ks.containsAlias(MasterKey.DEFAULT_MASTER_KEY_ALIAS)) {
+                ks.deleteEntry(MasterKey.DEFAULT_MASTER_KEY_ALIAS)
+            }
+        }
+        runCatching {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N) {
+                appCtx.deleteSharedPreferences(PREFS_NAME)
+            } else {
+                appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().clear().commit()
+            }
+        }
+    }
+
     private fun getEncryptedPrefs(context: Context): SharedPreferences? {
         val appCtx = context.applicationContext
         return try {
             createEncryptedPrefs(appCtx)
         } catch (e: java.security.GeneralSecurityException) {
-            // Keystore corruption / AEADBadTagException recovery: delete corrupt prefs & retry once.
-            runCatching {
-                android.util.Log.w("SubtitleApiKeyStore", "Recovering corrupt encrypted prefs", e)
-                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N) {
-                    appCtx.deleteSharedPreferences(PREFS_NAME)
-                } else {
-                    appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().clear().commit()
-                }
-            }
+            resetCorruptKeystoreAndPrefs(appCtx, e)
             runCatching { createEncryptedPrefs(appCtx) }.getOrNull()
+        } catch (_: java.io.IOException) {
+            null
         } catch (_: Exception) {
             null
         }
     }
 
+    private fun safeGetString(context: Context, key: String): String? {
+        val appCtx = context.applicationContext
+        return try {
+            getEncryptedPrefs(appCtx)?.getString(key, null)?.trim()
+        } catch (e: java.security.GeneralSecurityException) {
+            resetCorruptKeystoreAndPrefs(appCtx, e)
+            runCatching { createEncryptedPrefs(appCtx).getString(key, null)?.trim() }.getOrNull()
+        } catch (_: java.io.IOException) {
+            null
+        }
+    }
+
     fun getSubdlApiKey(context: Context): String {
-        val stored = getEncryptedPrefs(context)?.getString(KEY_SUBDL, null)?.trim()
+        val stored = safeGetString(context, KEY_SUBDL)
         return if (!stored.isNullOrEmpty()) stored else BuildConfig.DEFAULT_SUBDL_API_KEY
     }
 
     fun getOpenSubtitlesApiKey(context: Context): String {
-        val stored = getEncryptedPrefs(context)?.getString(KEY_OPENSUBTITLES, null)?.trim()
+        val stored = safeGetString(context, KEY_OPENSUBTITLES)
         return if (!stored.isNullOrEmpty()) stored else BuildConfig.DEFAULT_OPENSUBTITLES_API_KEY
     }
 
     fun getGeminiApiKey(context: Context): String {
-        val stored = getEncryptedPrefs(context)?.getString(KEY_GEMINI, null)?.trim()
+        val stored = safeGetString(context, KEY_GEMINI)
         return if (!stored.isNullOrEmpty()) stored else BuildConfig.DEFAULT_GEMINI_API_KEY
     }
 
@@ -75,13 +98,27 @@ object SubtitleApiKeyStore {
     }
 
     fun saveKeys(context: Context, subdl: String, openSubtitles: String, gemini: String): Boolean {
-        val prefs = getEncryptedPrefs(context) ?: return false
-        prefs.edit()
-            .putString(KEY_SUBDL, subdl.trim())
-            .putString(KEY_OPENSUBTITLES, openSubtitles.trim())
-            .putString(KEY_GEMINI, gemini.trim())
-            .apply()
-        return true
+        val appCtx = context.applicationContext
+        fun writeTo(p: SharedPreferences) {
+            p.edit()
+                .putString(KEY_SUBDL, subdl.trim())
+                .putString(KEY_OPENSUBTITLES, openSubtitles.trim())
+                .putString(KEY_GEMINI, gemini.trim())
+                .apply()
+        }
+        return try {
+            val prefs = getEncryptedPrefs(appCtx) ?: return false
+            writeTo(prefs)
+            true
+        } catch (e: java.security.GeneralSecurityException) {
+            resetCorruptKeystoreAndPrefs(appCtx, e)
+            runCatching {
+                writeTo(createEncryptedPrefs(appCtx))
+                true
+            }.getOrDefault(false)
+        } catch (_: java.io.IOException) {
+            false
+        }
     }
 
     fun showApiKeysDialog(context: Context) {
