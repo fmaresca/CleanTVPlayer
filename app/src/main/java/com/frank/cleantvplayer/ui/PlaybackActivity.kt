@@ -209,6 +209,7 @@ class PlaybackActivity : FragmentActivity() {
         const val EXTRA_SECOND_USER_AGENT = "extra_second_user_agent"
         const val EXTRA_SECOND_REFERRER = "extra_second_referrer"
         private const val ACTION_PIP_TOGGLE_PLAY = "com.frank.cleantvplayer.ACTION_PIP_TOGGLE_PLAY"
+        private const val ACTION_PIP_STOP = "com.frank.cleantvplayer.ACTION_PIP_STOP"
 
         internal fun shouldKeepScreenOn(
             isPlaying1: Boolean,
@@ -436,6 +437,17 @@ class PlaybackActivity : FragmentActivity() {
         applyPlaybackIntent(intent)
         startPlaybackFromIntent(intent)
         setupPhoneTouchGestures()
+        setupPhoneStopButton(isTv)
+        if (!isTv) {
+            onBackPressedDispatcher.addCallback(
+                this,
+                object : androidx.activity.OnBackPressedCallback(true) {
+                    override fun handleOnBackPressed() {
+                        shutdownPlayback("GESTURE_BACK", goHome = false)
+                    }
+                }
+            )
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -733,10 +745,79 @@ class PlaybackActivity : FragmentActivity() {
         }
     }
 
+    private var isShuttingDown: Boolean = false
+
+    private fun setupPhoneStopButton(isTv: Boolean) {
+        if (isTv) {
+            binding.btnPhoneStop.visibility = View.GONE
+            return
+        }
+        binding.btnPhoneStop.setOnClickListener {
+            Toast.makeText(this, "Stream stopped", Toast.LENGTH_SHORT).show()
+            shutdownPlayback("STOP_BUTTON", goHome = true)
+        }
+        // Optional accelerator: long-pressing Play/Pause on Phone also stops & returns to Main Menu.
+        binding.playerView.findViewById<View>(androidx.media3.ui.R.id.exo_play_pause)?.setOnLongClickListener {
+            Toast.makeText(this, "Stream stopped", Toast.LENGTH_SHORT).show()
+            shutdownPlayback("PAUSE_LONG_PRESS", goHome = true)
+            true
+        }
+    }
+
+    private fun shutdownPlayback(reason: String, goHome: Boolean = false) {
+        if (isShuttingDown) return
+        isShuttingDown = true
+        Log.d("PlaybackActivity", "shutdownPlayback(reason=$reason, goHome=$goHome)")
+        runCatching { saveCurrentPlaybackPosition() }
+        resolveStreamJob?.cancel()
+        resolveStreamJob = null
+        resolveStreamJob2?.cancel()
+        resolveStreamJob2 = null
+        subtitleFetchJob?.cancel()
+        subtitleFetchJob = null
+        saveJob?.cancel()
+        saveJob = null
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        nextEpisodeCountdownJob?.cancel()
+        nextEpisodeCountdownJob = null
+        epgZapGeneration.incrementAndGet()
+        epgBannerGeneration.incrementAndGet()
+        pane2ZapGeneration.incrementAndGet()
+        player?.let { p ->
+            runCatching {
+                p.stop()
+                p.clearMediaItems()
+            }
+        }
+        player2?.let { p2 ->
+            runCatching {
+                p2.stop()
+                p2.clearMediaItems()
+            }
+        }
+        if (isPipReceiverRegistered) {
+            runCatching { unregisterReceiver(pipActionReceiver) }
+            isPipReceiverRegistered = false
+        }
+        if (goHome && !com.frank.cleantvplayer.util.DeviceModeManager.isTv(this)) {
+            val homeIntent = Intent(this, com.frank.cleantvplayer.ui.phone.PhoneHomeActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            }
+            startActivity(homeIntent)
+        }
+        finish()
+    }
+
     private fun setTopControlsVisible(visible: Boolean) {
         val v = if (visible) View.VISIBLE else View.GONE
         binding.topControlsScroll.visibility = v
         binding.topControlsLayout.visibility = v
+        binding.btnPhoneStop.visibility = if (visible && !com.frank.cleantvplayer.util.DeviceModeManager.isTv(this)) {
+            View.VISIBLE
+        } else {
+            View.GONE
+        }
     }
 
     private fun focusLastOrFirstTopControl(): Boolean {
@@ -872,14 +953,20 @@ class PlaybackActivity : FragmentActivity() {
 
     private val pipActionReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action != ACTION_PIP_TOGGLE_PLAY) return
-            val exo = player ?: return
-            if (exo.isPlaying) {
-                exo.pause()
-            } else {
-                exo.play()
+            when (intent?.action) {
+                ACTION_PIP_TOGGLE_PLAY -> {
+                    val exo = player ?: return
+                    if (exo.isPlaying) {
+                        exo.pause()
+                    } else {
+                        exo.play()
+                    }
+                    updatePipParams()
+                }
+                ACTION_PIP_STOP -> {
+                    shutdownPlayback("PIP_STOP", goHome = false)
+                }
             }
-            updatePipParams()
         }
     }
     private var isPipReceiverRegistered = false
@@ -921,14 +1008,28 @@ class PlaybackActivity : FragmentActivity() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val action = RemoteAction(Icon.createWithResource(this, iconRes), label, label, pendingIntent)
+        val stopPendingIntent = PendingIntent.getBroadcast(
+            this,
+            1002,
+            Intent(ACTION_PIP_STOP).setPackage(packageName),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val stopAction = RemoteAction(
+            Icon.createWithResource(this, android.R.drawable.ic_menu_close_clear_cancel),
+            "Stop stream",
+            "Stop stream",
+            stopPendingIntent
+        )
         val builder = PictureInPictureParams.Builder()
             .setAspectRatio(aspect)
-            .setActions(listOf(action))
+            .setActions(listOf(action, stopAction))
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val leaveAction = com.frank.cleantvplayer.util.FallbackPreferences.getPhoneLeavePlayerAction(this)
             val canAutoEnter = playing &&
                 !isMultiView &&
                 !com.frank.cleantvplayer.cast.CastManager.isConnected() &&
-                !com.frank.cleantvplayer.util.DeviceModeManager.isTv(this)
+                !com.frank.cleantvplayer.util.DeviceModeManager.isTv(this) &&
+                leaveAction != com.frank.cleantvplayer.util.FallbackPreferences.LEAVE_PLAYER_STOP
             builder.setAutoEnterEnabled(canAutoEnter)
             builder.setSeamlessResizeEnabled(true)
         }
@@ -947,10 +1048,19 @@ class PlaybackActivity : FragmentActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
+        val isTv = com.frank.cleantvplayer.util.DeviceModeManager.isTv(this)
+        if (!isTv &&
+            !isInPictureInPictureMode &&
+            com.frank.cleantvplayer.util.FallbackPreferences.getPhoneLeavePlayerAction(this) ==
+            com.frank.cleantvplayer.util.FallbackPreferences.LEAVE_PLAYER_STOP
+        ) {
+            shutdownPlayback("HOME_LEAVE", goHome = false)
+            return
+        }
         if (Build.VERSION.SDK_INT in Build.VERSION_CODES.O until Build.VERSION_CODES.S &&
             !isInPictureInPictureMode &&
             !isMultiView &&
-            !com.frank.cleantvplayer.util.DeviceModeManager.isTv(this) &&
+            !isTv &&
             !com.frank.cleantvplayer.cast.CastManager.isConnected() &&
             player?.isPlaying == true
         ) {
@@ -978,10 +1088,14 @@ class PlaybackActivity : FragmentActivity() {
             setTopControlsVisible(false)
             binding.playerView.useController = false
             if (!isPipReceiverRegistered) {
+                val pipFilter = IntentFilter().apply {
+                    addAction(ACTION_PIP_TOGGLE_PLAY)
+                    addAction(ACTION_PIP_STOP)
+                }
                 ContextCompat.registerReceiver(
                     this,
                     pipActionReceiver,
-                    IntentFilter(ACTION_PIP_TOGGLE_PLAY),
+                    pipFilter,
                     ContextCompat.RECEIVER_NOT_EXPORTED
                 )
                 isPipReceiverRegistered = true
@@ -1273,6 +1387,7 @@ class PlaybackActivity : FragmentActivity() {
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
                     Log.d("PlaybackActivity", "onIsPlayingChanged isPlaying=$isPlaying state=${player?.playbackState} pwr=${player?.playWhenReady}")
                     updateKeepScreenOnState("onIsPlayingChanged($isPlaying)")
+                    updatePipParams()
                     updatePipParams()
                 }
 
@@ -2791,8 +2906,7 @@ class PlaybackActivity : FragmentActivity() {
                     return true
                 }
                 KeyEvent.KEYCODE_MEDIA_STOP -> {
-                    player?.stop()
-                    finish()
+                    shutdownPlayback("BACK", goHome = false)
                     return true
                 }
                 KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_PAGE_UP -> {
@@ -2901,8 +3015,7 @@ class PlaybackActivity : FragmentActivity() {
                     return true
                 }
                 KeyEvent.KEYCODE_MEDIA_STOP -> {
-                    player?.stop()
-                    finish()
+                    shutdownPlayback("BACK", goHome = false)
                     return true
                 }
                 KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_PAGE_UP -> {

@@ -33,6 +33,10 @@ object FallbackPreferences {
     private const val KEY_VOD_SPEED = "pref_vod_playback_speed"
     private const val KEY_DEVICE_TIER_OVERRIDE = "pref_device_tier_override"
     private const val KEY_AUDIO_DELAY_MS = "pref_audio_delay_ms"
+    private const val KEY_PHONE_LEAVE_PLAYER_ACTION = "pref_phone_leave_player_action"
+
+    const val LEAVE_PLAYER_PIP = "pip"
+    const val LEAVE_PLAYER_STOP = "stop"
 
     const val BUFFER_PRESET_STANDARD = "Standard"
     const val BUFFER_PRESET_LARGE = "Large"
@@ -254,5 +258,17 @@ object FallbackPreferences {
 
     fun setAudioDelayMs(context: Context, delayMs: Int) {
         getPrefs(context).edit().putInt(KEY_AUDIO_DELAY_MS, delayMs.coerceIn(-500, 500)).apply()
+    }
+
+    fun normalizeLeavePlayerAction(raw: String?): String =
+        if (raw.equals(LEAVE_PLAYER_STOP, ignoreCase = true)) LEAVE_PLAYER_STOP else LEAVE_PLAYER_PIP
+
+    fun getPhoneLeavePlayerAction(context: Context): String =
+        normalizeLeavePlayerAction(getPrefs(context).getString(KEY_PHONE_LEAVE_PLAYER_ACTION, LEAVE_PLAYER_PIP))
+
+    fun setPhoneLeavePlayerAction(context: Context, action: String) {
+        getPrefs(context).edit()
+            .putString(KEY_PHONE_LEAVE_PLAYER_ACTION, normalizeLeavePlayerAction(action))
+            .apply()
     }
 }

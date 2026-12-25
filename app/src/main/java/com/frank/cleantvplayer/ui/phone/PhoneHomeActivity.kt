@@ -1493,7 +1493,8 @@ class PhoneHomeActivity : FragmentActivity() {
             "Use DNS-over-HTTPS (Cloudflare 1.1.1.1)",
             "Hardware Video Tunneling (applies on next playback)",
             "Third-Party Metadata Enrichment (TMDB / TVMaze / iptv-org)",
-            "CMCD Streaming Telemetry Headers (CTA-5004, default OFF)"
+            "CMCD Streaming Telemetry Headers (CTA-5004, default OFF)",
+            "When leaving player: Stop stream (instead of PiP)"
         )
         val checked = booleanArrayOf(
             com.frank.cleantvplayer.util.FallbackPreferences.isThaiSubtitlesEnabled(this),
@@ -1506,7 +1507,9 @@ class PhoneHomeActivity : FragmentActivity() {
             com.frank.cleantvplayer.util.FallbackPreferences.isDnsOverHttpsEnabled(this),
             com.frank.cleantvplayer.util.FallbackPreferences.isTunnelingEnabled(this),
             com.frank.cleantvplayer.util.FallbackPreferences.isThirdPartyMetadataEnabled(this),
-            com.frank.cleantvplayer.util.FallbackPreferences.isCmcdEnabled(this)
+            com.frank.cleantvplayer.util.FallbackPreferences.isCmcdEnabled(this),
+            com.frank.cleantvplayer.util.FallbackPreferences.getPhoneLeavePlayerAction(this) ==
+                com.frank.cleantvplayer.util.FallbackPreferences.LEAVE_PLAYER_STOP
         )
 
         val currentPreset = com.frank.cleantvplayer.util.FallbackPreferences.getPlaybackBufferPreset(this)
@@ -1525,6 +1528,11 @@ class PhoneHomeActivity : FragmentActivity() {
                     8 -> com.frank.cleantvplayer.util.FallbackPreferences.setTunnelingEnabled(this, isChecked)
                     9 -> com.frank.cleantvplayer.util.FallbackPreferences.setThirdPartyMetadataEnabled(this, isChecked)
                     10 -> com.frank.cleantvplayer.util.FallbackPreferences.setCmcdEnabled(this, isChecked)
+                    11 -> com.frank.cleantvplayer.util.FallbackPreferences.setPhoneLeavePlayerAction(
+                        this,
+                        if (isChecked) com.frank.cleantvplayer.util.FallbackPreferences.LEAVE_PLAYER_STOP
+                        else com.frank.cleantvplayer.util.FallbackPreferences.LEAVE_PLAYER_PIP
+                    )
                 }
             }
             .setNeutralButton("Buffer: $currentPreset") { _, _ ->

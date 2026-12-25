@@ -29,8 +29,8 @@ fun secretConfigProp(name: String): String =
 fun String.escapeBuildConfig(): String =
     replace("\\", "\\\\").replace("\"", "\\\"")
 
-val resolvedVersionCode = (project.findProperty("versionCode") as? String)?.toIntOrNull() ?: 121
-val resolvedVersionName = (project.findProperty("versionName") as? String)?.takeIf { it.isNotBlank() } ?: "1.53.0"
+val resolvedVersionCode = (project.findProperty("versionCode") as? String)?.toIntOrNull() ?: 122
+val resolvedVersionName = (project.findProperty("versionName") as? String)?.takeIf { it.isNotBlank() } ?: "1.53.1"
 val resolvedBuildDate: String = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
     timeZone = TimeZone.getTimeZone("UTC")
 }.format(Date())

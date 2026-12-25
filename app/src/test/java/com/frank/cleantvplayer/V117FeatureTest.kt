@@ -23,8 +23,8 @@ class V117FeatureTest {
 
     @Test
     fun buildConfig_versionIs1521Vc118() {
-        assertEquals("1.53.0", BuildConfig.VERSION_NAME)
-        assertEquals(121, BuildConfig.VERSION_CODE)
+        assertEquals("1.53.1", BuildConfig.VERSION_NAME)
+        assertEquals(122, BuildConfig.VERSION_CODE)
     }
 
     @Test

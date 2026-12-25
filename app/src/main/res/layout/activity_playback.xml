@@ -13,6 +13,26 @@
         app:show_timeout="5000"
         app:resize_mode="fit" />
 
+    <!-- Phone-only pinned Stop button (always GONE on Android TV) -->
+    <Button
+        android:id="@+id/btnPhoneStop"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:minWidth="48dp"
+        android:minHeight="48dp"
+        android:layout_gravity="top|start"
+        android:layout_margin="16dp"
+        android:text="■ Stop"
+        android:contentDescription="Stop stream"
+        android:textColor="@color/text_white"
+        android:background="@drawable/bg_player_control_btn"
+        app:backgroundTint="@null"
+        android:paddingStart="14dp"
+        android:paddingEnd="14dp"
+        android:textStyle="bold"
+        android:focusable="false"
+        android:visibility="gone" />
+
     <!-- Top Action Controls Overlay (Horizontally scrollable for portrait/narrow screens) -->
     <HorizontalScrollView
         android:id="@+id/topControlsScroll"

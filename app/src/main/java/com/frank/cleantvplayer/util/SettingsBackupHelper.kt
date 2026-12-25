@@ -86,6 +86,7 @@ data class SettingsBackup(
     @SerializedName("autoplayPrefs") val autoplayPrefs: Map<String, Boolean>? = null,
     @SerializedName("playerAspectMode") val playerAspectMode: Int? = null,
     @SerializedName("liveTimeshiftBuffer") val liveTimeshiftBuffer: Boolean? = null,
+    @SerializedName("phoneLeavePlayerAction") val phoneLeavePlayerAction: String? = null,
     @SerializedName("dvrScheduledJobs") val dvrScheduledJobs: List<DvrBackupJob>? = null,
     @SerializedName("dvrSeriesRules") val dvrSeriesRules: List<DvrBackupSeriesRule>? = null,
     @SerializedName("skippedUpdateVersionCode") val skippedUpdateVersionCode: Int? = null,
@@ -145,6 +146,7 @@ object SettingsBackupHelper {
             autoplayPrefs = AutoplayPreferences.getAllSeriesPreferences(context),
             playerAspectMode = FallbackPreferences.getPlayerAspectMode(context),
             liveTimeshiftBuffer = FallbackPreferences.isLiveTimeshiftBufferEnabled(context),
+            phoneLeavePlayerAction = FallbackPreferences.getPhoneLeavePlayerAction(context),
             dvrScheduledJobs = DvrScheduler.getScheduledJobs(context)
                 .filter { it.status == DvrScheduler.JobStatus.SCHEDULED }
                 .map { it.toBackupDto() },
@@ -279,6 +281,7 @@ object SettingsBackupHelper {
             !backup.autoplayPrefs.isNullOrEmpty() ||
             backup.playerAspectMode != null ||
             backup.liveTimeshiftBuffer != null ||
+            backup.phoneLeavePlayerAction != null ||
             !backup.dvrScheduledJobs.isNullOrEmpty() ||
             !backup.dvrSeriesRules.isNullOrEmpty()
         if (!hasAnyData) {
@@ -324,6 +327,7 @@ object SettingsBackupHelper {
         val snapBufferPreset = FallbackPreferences.getPlaybackBufferPreset(context)
         val snapAspectMode = FallbackPreferences.getPlayerAspectMode(context)
         val snapTimeshift = FallbackPreferences.isLiveTimeshiftBufferEnabled(context)
+        val snapLeaveAction = FallbackPreferences.getPhoneLeavePlayerAction(context)
         val snapDvrTuners = DvrScheduler.getMaxConcurrentTuners(context)
         val snapDvrProfile = DvrScheduler.getCompressionProfile(context)
         val snapDvrPrePad = DvrScheduler.getDefaultPrePaddingMs(context)
@@ -441,6 +445,10 @@ object SettingsBackupHelper {
             // Restore playback & autoplay preferences (optional for backward compatibility)
             backup.playerAspectMode?.let { FallbackPreferences.setPlayerAspectMode(context, it) }
             backup.liveTimeshiftBuffer?.let { FallbackPreferences.setLiveTimeshiftBufferEnabled(context, it) }
+            FallbackPreferences.setPhoneLeavePlayerAction(
+                context,
+                FallbackPreferences.normalizeLeavePlayerAction(backup.phoneLeavePlayerAction)
+            )
             backup.skippedUpdateVersionCode?.let { FallbackPreferences.setSkippedUpdateVersionCode(context, it) }
             backup.lastUpdateCheckMs?.let { FallbackPreferences.setLastUpdateCheckMs(context, it) }
             backup.autoplayPrefs?.let { AutoplayPreferences.restoreAllSeriesPreferences(context, it) }
@@ -537,6 +545,7 @@ object SettingsBackupHelper {
                 FallbackPreferences.setPlaybackBufferPreset(context, snapBufferPreset)
                 FallbackPreferences.setPlayerAspectMode(context, snapAspectMode)
                 FallbackPreferences.setLiveTimeshiftBufferEnabled(context, snapTimeshift)
+                FallbackPreferences.setPhoneLeavePlayerAction(context, snapLeaveAction)
                 DvrScheduler.setMaxConcurrentTuners(context, snapDvrTuners)
                 DvrScheduler.setCompressionProfile(context, snapDvrProfile)
                 DvrScheduler.setDefaultPrePaddingMs(context, snapDvrPrePad)
