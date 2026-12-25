@@ -1,6 +1,7 @@
 package com.frank.cleantvplayer.data
 
 import android.content.Context
+import android.os.Build
 import com.google.gson.Gson
 import java.io.File
 import java.security.MessageDigest
@@ -76,11 +77,21 @@ object SeriesDetailsCache {
                 val target = File(dir, filename)
                 val tmp = File(dir, "$filename.tmp")
                 tmp.writeText(gson.toJson(payload), Charsets.UTF_8)
-                if (!tmp.renameTo(target)) {
-                    target.writeText(tmp.readText(Charsets.UTF_8), Charsets.UTF_8)
-                    tmp.delete()
+                // Preserve live target file on rename failure: retry rename once instead of truncating target.
+                if (tmp.renameTo(target)) return@runCatching true
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    val moved = runCatching {
+                        java.nio.file.Files.move(
+                            tmp.toPath(),
+                            target.toPath(),
+                            java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                            java.nio.file.StandardCopyOption.ATOMIC_MOVE
+                        )
+                        true
+                    }.getOrDefault(false)
+                    if (moved) return@runCatching true
                 }
-                true
+                false
             }.getOrDefault(false)
         }
     }

@@ -354,7 +354,7 @@ class PhoneDetailsActivity : FragmentActivity() {
 
         if (isSeries) {
             val cachedDetails = if (sId > 0) {
-                com.frank.cleantvplayer.data.SeriesDetailsCache.get(this, sId)
+                com.frank.cleantvplayer.data.SeriesDetailsCache.getAllowStale(this, sId)
             } else null
             val positions = if (sId > 0) positionRepo.getPositionsForSeries(sId) else emptyList()
             val resolved = com.frank.cleantvplayer.playback.SeriesPlaybackSequencer
@@ -389,8 +389,8 @@ class PhoneDetailsActivity : FragmentActivity() {
         val item = mediaItem ?: return
         val isSeries = item.type.equals("SERIES", ignoreCase = true)
         val sId = item.streamId ?: -1
-        val (targetSeason, targetEpisode) = if (isSeries && sId > 0 && !restart) {
-            val cachedDetails = com.frank.cleantvplayer.data.SeriesDetailsCache.get(this, sId)
+        val (targetSeason, targetEpisode) = if (isSeries && sId > 0) {
+            val cachedDetails = com.frank.cleantvplayer.data.SeriesDetailsCache.getAllowStale(this, sId)
             val resolved = com.frank.cleantvplayer.playback.SeriesPlaybackSequencer
                 .resolveSeriesActionTarget(
                     details = cachedDetails,

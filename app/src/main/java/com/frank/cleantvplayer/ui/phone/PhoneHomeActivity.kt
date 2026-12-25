@@ -304,7 +304,7 @@ class PhoneHomeActivity : FragmentActivity() {
                     val effectiveSeason = healedPos?.season ?: item.seasonNumber
                     val effectiveEpisode = healedPos?.episode ?: item.episodeNumber
                     val targetMediaId = if (isSeries && sId > 0 && effectiveSeason != null && effectiveEpisode != null &&
-                        effectiveSeason > 0 && effectiveEpisode > 0 &&
+                        effectiveSeason >= 0 && effectiveEpisode >= 0 &&
                         !com.frank.cleantvplayer.playback.SeriesPlaybackSequencer.isSuspectDefaultS1E1(
                             item.title, effectiveSeason, effectiveEpisode
                         )
@@ -374,7 +374,7 @@ class PhoneHomeActivity : FragmentActivity() {
                                     startActivity(intent)
                                 }
                                 1 -> {
-                                    positionRepo.clearPosition(item.id)
+                                    positionRepo.clearCanonicalAndLegacy(item.streamId ?: -1, item.id)
                                     refreshContinueWatching()
                                 }
                             }
@@ -934,7 +934,7 @@ class PhoneHomeActivity : FragmentActivity() {
                 val healed = positionRepo.healPoisonedEntryIfNeeded(pos)
                 val isSeries = healed.type.equals("SERIES", ignoreCase = true)
                 val targetMediaId = if (isSeries && healed.streamId > 0 && healed.season != null && healed.episode != null &&
-                    healed.season > 0 && healed.episode > 0
+                    healed.season >= 0 && healed.episode >= 0
                 ) {
                     com.frank.cleantvplayer.playback.SeriesPlaybackSequencer.canonicalEpisodeMediaId(
                         healed.streamId, healed.season, healed.episode

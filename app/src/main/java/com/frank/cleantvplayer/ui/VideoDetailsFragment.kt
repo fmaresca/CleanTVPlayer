@@ -146,7 +146,7 @@ class VideoDetailsFragment : DetailsSupportFragment() {
 
         if (isSeries) {
             val cachedDetails = if (sId > 0) {
-                com.frank.cleantvplayer.data.SeriesDetailsCache.get(requireContext(), sId)
+                com.frank.cleantvplayer.data.SeriesDetailsCache.getAllowStale(requireContext(), sId)
             } else null
             val positions = if (sId > 0) repo.getPositionsForSeries(sId) else emptyList()
             val resolved = com.frank.cleantvplayer.playback.SeriesPlaybackSequencer
@@ -300,7 +300,7 @@ class VideoDetailsFragment : DetailsSupportFragment() {
                     val isSeries = item.type.equals("SERIES", ignoreCase = true)
                     val sId = item.streamId ?: -1
                     val (targetSeason, targetEpisode) = if (isSeries && sId > 0) {
-                        val cachedDetails = com.frank.cleantvplayer.data.SeriesDetailsCache.get(requireContext(), sId)
+                        val cachedDetails = com.frank.cleantvplayer.data.SeriesDetailsCache.getAllowStale(requireContext(), sId)
                         val resolved = com.frank.cleantvplayer.playback.SeriesPlaybackSequencer
                             .resolveSeriesActionTarget(
                                 details = cachedDetails,
@@ -341,8 +341,19 @@ class VideoDetailsFragment : DetailsSupportFragment() {
                 ACTION_RESTART -> {
                     val isSeries = item.type.equals("SERIES", ignoreCase = true)
                     val sId = item.streamId ?: -1
-                    val targetSeason = if (isSeries) item.seasonNumber else null
-                    val targetEpisode = if (isSeries) item.episodeNumber else null
+                    val (targetSeason, targetEpisode) = if (isSeries && sId > 0) {
+                        val cachedDetails = com.frank.cleantvplayer.data.SeriesDetailsCache.getAllowStale(requireContext(), sId)
+                        val resolved = com.frank.cleantvplayer.playback.SeriesPlaybackSequencer
+                            .resolveSeriesActionTarget(
+                                details = cachedDetails,
+                                positionsForSeries = repo.getPositionsForSeries(sId),
+                                explicitSeason = item.seasonNumber,
+                                explicitEpisode = item.episodeNumber
+                            )
+                        resolved.season to resolved.episode
+                    } else if (isSeries) {
+                        item.seasonNumber to item.episodeNumber
+                    } else null to null
                     val targetMediaId = if (isSeries && sId > 0 && targetSeason != null && targetEpisode != null &&
                         targetSeason >= 0 && targetEpisode >= 0 &&
                         !com.frank.cleantvplayer.playback.SeriesPlaybackSequencer.isSuspectDefaultS1E1(
@@ -604,8 +615,15 @@ class VideoDetailsFragment : DetailsSupportFragment() {
                         com.frank.cleantvplayer.data.SeriesDetailsCache.put(requireContext(), resolvedSeriesId, listSeason)
                     }
                     val cwSeason = if (resolvedSeriesId > 0) {
-                        PlaybackPositionRepository.getInstance(requireContext())
-                            .getLatestSeriesPosition(resolvedSeriesId)?.season
+                        val posList = PlaybackPositionRepository.getInstance(requireContext())
+                            .getPositionsForSeries(resolvedSeriesId)
+                        com.frank.cleantvplayer.playback.SeriesPlaybackSequencer
+                            .resolveSeriesActionTarget(
+                                details = listSeason,
+                                positionsForSeries = posList,
+                                explicitSeason = seriesItem.seasonNumber,
+                                explicitEpisode = seriesItem.episodeNumber
+                            ).season
                     } else null
                     var cwRowIndex = -1
                     sorted.forEach { season ->

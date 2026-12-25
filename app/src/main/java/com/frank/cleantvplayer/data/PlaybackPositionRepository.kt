@@ -286,7 +286,10 @@ class PlaybackPositionRepository private constructor(context: Context) {
         val map = loadMap()
         var changed = false
         if (canonicalId.isNotBlank() && map.remove(canonicalId) != null) changed = true
-        if (seriesId > 0 && map.remove(seriesId.toString()) != null) changed = true
+        if (seriesId > 0) {
+            if (map.remove(seriesId.toString()) != null) changed = true
+            if (map.remove("series_$seriesId") != null) changed = true
+        }
         if (changed) saveMap(map)
     }
 
