@@ -109,6 +109,6 @@ class V122AutoplayHardeningTest {
 
         assertNotNull(SeriesDetailsCache.get(null, streamId = 77, nowMs = t0 + 1_000L))
         assertNull(SeriesDetailsCache.get(null, streamId = 77, nowMs = t0 + SeriesDetailsCache.CACHE_TTL_MS + 1L))
-        assertNotNull(SeriesDetailsCache.getAllowStale(null, streamId = 77))
+        assertNotNull(SeriesDetailsCache.getAllowStale(null, streamId = 77, nowMs = t0 + SeriesDetailsCache.CACHE_TTL_MS + 1L))
     }
 }

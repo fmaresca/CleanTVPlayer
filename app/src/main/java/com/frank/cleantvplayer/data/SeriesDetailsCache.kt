@@ -3,14 +3,19 @@ package com.frank.cleantvplayer.data
 import android.content.Context
 import com.google.gson.Gson
 import java.io.File
+import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * M1 (v1.53.1-vc122): 6-hour TTL in-memory + disk cache for [ListSeason] per seriesId.
- * Enables offline Up-Next CW + Watch Next publishing even if connectivity drops before STATE_ENDED.
+ * M1 (v1.53.2-vc123): Origin/account-scoped, atomic 6-hour TTL cache for [ListSeason] per seriesId.
+ * - Rejects future timestamps (> now + 5 min).
+ * - Caps stale offline fallback at 30 days.
+ * - Writes atomically via temp file + rename under lock.
  */
 object SeriesDetailsCache {
     const val CACHE_TTL_MS = 6L * 60L * 60L * 1000L
+    const val STALE_CAP_MS = 30L * 24L * 60L * 60L * 1000L
+    const val FUTURE_SKEW_MS = 5L * 60L * 1000L
     private const val CACHE_SUBDIR = "series_details_cache"
 
     private data class CacheEntry(
@@ -19,17 +24,64 @@ object SeriesDetailsCache {
     )
 
     private val gson = Gson()
-    private val memory = ConcurrentHashMap<Int, CacheEntry>()
+    private val fileLock = Any()
+    private val memory = ConcurrentHashMap<String, CacheEntry>()
 
-    fun put(context: Context?, streamId: Int, details: ListSeason, nowMs: Long = System.currentTimeMillis()) {
+    fun buildCacheKey(streamId: Int, originKey: String = ""): String {
+        val rawOrigin = originKey.trim().lowercase()
+        val scope = if (rawOrigin.isEmpty()) "default" else sha256Short(rawOrigin)
+        return "${scope}_series_$streamId"
+    }
+
+    private fun sha256Short(input: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
+        return digest.take(8).joinToString("") { "%02x".format(it) }
+    }
+
+    private fun resolveOriginKey(context: Context?): String {
+        if (context == null) return ""
+        return runCatching {
+            val base = ProviderConfig.load(context).baseUrl
+            val user = AuthRepository(context).getSavedUsername().orEmpty()
+            "$base|$user"
+        }.getOrDefault("")
+    }
+
+    private fun isEntryFresh(savedAtMs: Long, maxAgeMs: Long, nowMs: Long): Boolean {
+        if (savedAtMs <= 0L) return false
+        if (savedAtMs > nowMs + FUTURE_SKEW_MS) return false
+        return (nowMs - savedAtMs) <= maxAgeMs
+    }
+
+    fun put(
+        context: Context?,
+        streamId: Int,
+        details: ListSeason,
+        nowMs: Long = System.currentTimeMillis(),
+        originKey: String? = null
+    ) {
         if (streamId <= 0 || details.seasons.isEmpty()) return
+        val key = buildCacheKey(streamId, originKey ?: resolveOriginKey(context))
         val entry = CacheEntry(savedAtMs = nowMs, details = details)
-        memory[streamId] = entry
+        memory[key] = entry
         context?.let { ctx ->
+            writeAtomic(File(ctx.applicationContext.cacheDir, CACHE_SUBDIR), "$key.json", entry)
+        }
+    }
+
+    fun writeAtomic(dir: File, filename: String, payload: Any): Boolean {
+        return synchronized(fileLock) {
             runCatching {
-                val dir = File(ctx.applicationContext.cacheDir, CACHE_SUBDIR).apply { if (!exists()) mkdirs() }
-                File(dir, "series_$streamId.json").writeText(gson.toJson(entry), Charsets.UTF_8)
-            }
+                if (!dir.exists()) dir.mkdirs()
+                val target = File(dir, filename)
+                val tmp = File(dir, "$filename.tmp")
+                tmp.writeText(gson.toJson(payload), Charsets.UTF_8)
+                if (!tmp.renameTo(target)) {
+                    target.writeText(tmp.readText(Charsets.UTF_8), Charsets.UTF_8)
+                    tmp.delete()
+                }
+                true
+            }.getOrDefault(false)
         }
     }
 
@@ -37,21 +89,25 @@ object SeriesDetailsCache {
         context: Context?,
         streamId: Int,
         maxAgeMs: Long = CACHE_TTL_MS,
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = System.currentTimeMillis(),
+        originKey: String? = null
     ): ListSeason? {
         if (streamId <= 0) return null
-        memory[streamId]?.let { entry ->
-            if (entry.details != null && (nowMs - entry.savedAtMs) <= maxAgeMs) {
+        val key = buildCacheKey(streamId, originKey ?: resolveOriginKey(context))
+        memory[key]?.let { entry ->
+            if (entry.details != null && isEntryFresh(entry.savedAtMs, maxAgeMs, nowMs)) {
                 return entry.details
             }
         }
-        val file = context?.let { File(File(it.applicationContext.cacheDir, CACHE_SUBDIR), "series_$streamId.json") }
+        val file = context?.let { File(File(it.applicationContext.cacheDir, CACHE_SUBDIR), "$key.json") }
         if (file != null && file.exists()) {
-            val parsed = runCatching {
-                gson.fromJson(file.readText(Charsets.UTF_8), CacheEntry::class.java)
-            }.getOrNull()
-            if (parsed?.details != null && (nowMs - parsed.savedAtMs) <= maxAgeMs) {
-                memory[streamId] = parsed
+            val parsed = synchronized(fileLock) {
+                runCatching {
+                    gson.fromJson(file.readText(Charsets.UTF_8), CacheEntry::class.java)
+                }.getOrNull()
+            }
+            if (parsed?.details != null && isEntryFresh(parsed.savedAtMs, maxAgeMs, nowMs)) {
+                memory[key] = parsed
                 return parsed.details
             }
         }
@@ -59,10 +115,14 @@ object SeriesDetailsCache {
     }
 
     /**
-     * Returns any cached entry even if stale (used as offline fallback when network is unavailable).
+     * Offline fallback capped at 30 days (rejects future timestamps and entries older than 30 days).
      */
-    fun getAllowStale(context: Context?, streamId: Int): ListSeason? =
-        get(context, streamId, maxAgeMs = Long.MAX_VALUE)
+    fun getAllowStale(
+        context: Context?,
+        streamId: Int,
+        nowMs: Long = System.currentTimeMillis(),
+        originKey: String? = null
+    ): ListSeason? = get(context, streamId, maxAgeMs = STALE_CAP_MS, nowMs = nowMs, originKey = originKey)
 
     fun clearMemoryForTest() {
         memory.clear()

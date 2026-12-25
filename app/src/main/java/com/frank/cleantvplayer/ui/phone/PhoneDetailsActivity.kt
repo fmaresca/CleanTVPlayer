@@ -356,8 +356,15 @@ class PhoneDetailsActivity : FragmentActivity() {
             val cachedDetails = if (sId > 0) {
                 com.frank.cleantvplayer.data.SeriesDetailsCache.get(this, sId)
             } else null
-            binding.btnPlay.text = com.frank.cleantvplayer.playback.SeriesPlaybackSequencer
-                .formatPlayButtonLabel(pos, cachedDetails)
+            val positions = if (sId > 0) positionRepo.getPositionsForSeries(sId) else emptyList()
+            val resolved = com.frank.cleantvplayer.playback.SeriesPlaybackSequencer
+                .resolveSeriesActionTarget(
+                    details = cachedDetails,
+                    positionsForSeries = positions,
+                    explicitSeason = item?.seasonNumber,
+                    explicitEpisode = item?.episodeNumber
+                )
+            binding.btnPlay.text = resolved.label
             val showRestart = pos != null && (!pos.isWatched && (pos.positionMs > 0L || pos.isUpNext))
             binding.btnRestart.visibility = if (showRestart) View.VISIBLE else View.GONE
             if (showRestart) {
@@ -382,17 +389,19 @@ class PhoneDetailsActivity : FragmentActivity() {
         val item = mediaItem ?: return
         val isSeries = item.type.equals("SERIES", ignoreCase = true)
         val sId = item.streamId ?: -1
-        val latestPos = if (isSeries && sId > 0 && !restart) {
-            positionRepo.getLatestSeriesPosition(sId)?.let { positionRepo.healPoisonedEntryIfNeeded(it) }
-        } else null
-        val targetSeason = if (isSeries) {
-            if (restart) item.seasonNumber else (latestPos?.season ?: item.seasonNumber)
-        } else item.seasonNumber
-        val targetEpisode = if (isSeries) {
-            if (restart) item.episodeNumber else (latestPos?.episode ?: item.episodeNumber)
-        } else item.episodeNumber
+        val (targetSeason, targetEpisode) = if (isSeries && sId > 0 && !restart) {
+            val cachedDetails = com.frank.cleantvplayer.data.SeriesDetailsCache.get(this, sId)
+            val resolved = com.frank.cleantvplayer.playback.SeriesPlaybackSequencer
+                .resolveSeriesActionTarget(
+                    details = cachedDetails,
+                    positionsForSeries = positionRepo.getPositionsForSeries(sId),
+                    explicitSeason = item.seasonNumber,
+                    explicitEpisode = item.episodeNumber
+                )
+            resolved.season to resolved.episode
+        } else item.seasonNumber to item.episodeNumber
         val targetMediaId = if (isSeries && sId > 0 && targetSeason != null && targetEpisode != null &&
-            targetSeason > 0 && targetEpisode > 0 &&
+            targetSeason >= 0 && targetEpisode >= 0 &&
             !com.frank.cleantvplayer.playback.SeriesPlaybackSequencer.isSuspectDefaultS1E1(
                 item.title, targetSeason, targetEpisode
             )
@@ -402,7 +411,7 @@ class PhoneDetailsActivity : FragmentActivity() {
             )
         } else getItemId()
         if (restart && targetMediaId.isNotBlank()) {
-            positionRepo.clearPosition(targetMediaId)
+            positionRepo.clearCanonicalAndLegacy(sId, targetMediaId)
         }
         val intent = Intent(this, PlaybackActivity::class.java).apply {
             if (!isSeries) {
@@ -477,9 +486,11 @@ class PhoneDetailsActivity : FragmentActivity() {
                     }
                 }
                 if (details != null && details.seasons.isNotEmpty()) {
+                    com.frank.cleantvplayer.data.SeriesDetailsCache.put(this@PhoneDetailsActivity, seriesId, details)
                     seasonsList.clear()
                     seasonsList.addAll(com.frank.cleantvplayer.playback.SeriesPlaybackSequencer.sortedSeasons(details))
                     renderSeasonChips()
+                    updatePlayButtons()
                 } else {
                     Toast.makeText(this@PhoneDetailsActivity, "Episodes unavailable", Toast.LENGTH_SHORT).show()
                 }

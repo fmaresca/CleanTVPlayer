@@ -30,7 +30,7 @@
         android:paddingStart="14dp"
         android:paddingEnd="14dp"
         android:textStyle="bold"
-        android:focusable="false"
+        android:focusable="true"
         android:visibility="gone" />
 
     <!-- Top Action Controls Overlay (Horizontally scrollable for portrait/narrow screens) -->

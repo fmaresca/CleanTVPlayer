@@ -39,14 +39,14 @@ object SeriesPlaybackSequencer {
         if (title.isNullOrBlank()) return null
         val candidates = listOf(SXXEXX_REGEX, VERBOSE_SE_REGEX, X_NOTATION_REGEX)
         for (regex in candidates) {
-            val match = regex.findAll(title).lastOrNull { m ->
+            val match = regex.findAll(title).firstOrNull { m ->
                 if (regex === X_NOTATION_REGEX) {
                     val token = m.value.lowercase()
-                    if (token in RESOLUTION_EXCLUSION_SET) return@lastOrNull false
-                    val sNum = m.groupValues[1].toIntOrNull() ?: return@lastOrNull false
-                    val eNum = m.groupValues[2].toIntOrNull() ?: return@lastOrNull false
-                    // Guard against common resolutions like 24x36 or 60x60 etc. while keeping 1x01..99x999
-                    if (eNum >= 480 && sNum >= 20) return@lastOrNull false
+                    if (token in RESOLUTION_EXCLUSION_SET) return@firstOrNull false
+                    val sNum = m.groupValues[1].toIntOrNull() ?: return@firstOrNull false
+                    val eNum = m.groupValues[2].toIntOrNull() ?: return@firstOrNull false
+                    // m6: NxN guard season <= 50 && episode < 480 (rejects 1920x1080, 60x600, etc.)
+                    if (sNum > 50 || eNum >= 480) return@firstOrNull false
                 }
                 true
             } ?: continue
@@ -125,7 +125,11 @@ object SeriesPlaybackSequencer {
         return when (parts.size) {
             3 -> parts[0] * 3600 + parts[1] * 60 + parts[2]
             2 -> parts[0] * 60 + parts[1]
-            else -> Regex("\\d+").find(clean)?.value?.toIntOrNull() ?: 0
+            else -> {
+                val n = Regex("\\d+").find(clean)?.value?.toIntOrNull() ?: return 0
+                // Normalize plain integers < 300 as minutes so they compare fairly against mm:ss/hh:mm:ss
+                if (n < 300) n * 60 else n
+            }
         }
     }
 
@@ -247,6 +251,65 @@ object SeriesPlaybackSequencer {
         }
 
         return ordered.firstOrNull { it.season >= 1 } ?: ordered.first()
+    }
+
+    data class ResolvedSeriesTarget(
+        val season: Int,
+        val episode: Int,
+        val label: String,
+        val isReplay: Boolean = false
+    )
+
+    /**
+     * M5: Single unified resolver guaranteeing Play button label and Play/Restart/External action
+     * ALWAYS target the exact same (season, episode).
+     */
+    fun resolveSeriesActionTarget(
+        details: ListSeason?,
+        positionsForSeries: List<PlaybackPosition>,
+        explicitSeason: Int? = null,
+        explicitEpisode: Int? = null
+    ): ResolvedSeriesTarget {
+        val sortedPositions = positionsForSeries.sortedByDescending { it.updatedAt }
+        val inProgress = sortedPositions.firstOrNull {
+            !it.isWatched && !it.isUpNext && it.positionMs > 0L &&
+                it.season != null && it.episode != null && it.season >= 0 && it.episode >= 0
+        }
+        if (inProgress != null) {
+            return ResolvedSeriesTarget(inProgress.season!!, inProgress.episode!!, "▶ Resume S${inProgress.season}E${inProgress.episode}")
+        }
+        val upNext = sortedPositions.firstOrNull {
+            it.isUpNext && !it.isWatched &&
+                it.season != null && it.episode != null && it.season >= 0 && it.episode >= 0
+        }
+        if (upNext != null) {
+            return ResolvedSeriesTarget(upNext.season!!, upNext.episode!!, "▶ Play Next: S${upNext.season}E${upNext.episode}")
+        }
+        val lastWatched = sortedPositions.firstOrNull {
+            it.isWatched && it.season != null && it.episode != null && it.season >= 0 && it.episode >= 0
+        }
+        if (lastWatched != null) {
+            val next = details?.let { findNextEpisode(it, lastWatched.season!!, lastWatched.episode!!) }
+            if (next != null) {
+                return ResolvedSeriesTarget(next.season, next.episodeNumber, "▶ Play Next: S${next.season}E${next.episodeNumber}")
+            }
+            return ResolvedSeriesTarget(
+                lastWatched.season!!,
+                lastWatched.episode!!,
+                "▶ Replay S${lastWatched.season}E${lastWatched.episode}",
+                isReplay = true
+            )
+        }
+        if (explicitSeason != null && explicitEpisode != null && explicitSeason >= 0 && explicitEpisode >= 0) {
+            return ResolvedSeriesTarget(explicitSeason, explicitEpisode, "▶ Play S${explicitSeason}E${explicitEpisode}")
+        }
+        val firstEp = details?.let { sortedEpisodes(it) }?.let { list ->
+            list.firstOrNull { it.season >= 1 } ?: list.firstOrNull()
+        }
+        if (firstEp != null) {
+            return ResolvedSeriesTarget(firstEp.season, firstEp.episodeNumber, "▶ Play S${firstEp.season}E${firstEp.episodeNumber}")
+        }
+        return ResolvedSeriesTarget(1, 1, "▶ Play S1E1")
     }
 
     fun formatPlayButtonLabel(latestPosition: PlaybackPosition?): String =

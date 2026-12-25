@@ -282,11 +282,21 @@ class PlaybackPositionRepository private constructor(context: Context) {
     }
 
     @Synchronized
+    fun clearCanonicalAndLegacy(seriesId: Int, canonicalId: String) {
+        val map = loadMap()
+        var changed = false
+        if (canonicalId.isNotBlank() && map.remove(canonicalId) != null) changed = true
+        if (seriesId > 0 && map.remove(seriesId.toString()) != null) changed = true
+        if (changed) saveMap(map)
+    }
+
+    @Synchronized
     fun getPositionsForSeries(streamId: Int): List<PlaybackPosition> {
         if (streamId <= 0) return emptyList()
         val map = loadMap()
         return map.values
             .filter { it.type.equals("SERIES", ignoreCase = true) && it.streamId == streamId }
+            .map { healPoisonedEntryIfNeeded(it) }
             .sortedByDescending { it.updatedAt }
     }
 

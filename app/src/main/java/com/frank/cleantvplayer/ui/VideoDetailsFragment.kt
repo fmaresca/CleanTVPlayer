@@ -148,10 +148,15 @@ class VideoDetailsFragment : DetailsSupportFragment() {
             val cachedDetails = if (sId > 0) {
                 com.frank.cleantvplayer.data.SeriesDetailsCache.get(requireContext(), sId)
             } else null
-            val label = com.frank.cleantvplayer.playback.SeriesPlaybackSequencer
-                .formatPlayButtonLabel(pos, cachedDetails)
-                .removePrefix("▶ ")
-            actionsAdapter.add(Action(ACTION_PLAY, label))
+            val positions = if (sId > 0) repo.getPositionsForSeries(sId) else emptyList()
+            val resolved = com.frank.cleantvplayer.playback.SeriesPlaybackSequencer
+                .resolveSeriesActionTarget(
+                    details = cachedDetails,
+                    positionsForSeries = positions,
+                    explicitSeason = currentItem.seasonNumber,
+                    explicitEpisode = currentItem.episodeNumber
+                )
+            actionsAdapter.add(Action(ACTION_PLAY, resolved.label.removePrefix("▶ ")))
             if (hasResume || pos?.isUpNext == true) {
                 actionsAdapter.add(Action(ACTION_RESTART, "Restart from beginning"))
             }
@@ -294,17 +299,19 @@ class VideoDetailsFragment : DetailsSupportFragment() {
                 ACTION_PLAY -> {
                     val isSeries = item.type.equals("SERIES", ignoreCase = true)
                     val sId = item.streamId ?: -1
-                    val latestSeriesPos = if (isSeries && sId > 0) {
-                        repo.getLatestSeriesPosition(sId)?.let { repo.healPoisonedEntryIfNeeded(it) }
-                    } else null
-                    val targetSeason = if (isSeries) {
-                        latestSeriesPos?.season ?: item.seasonNumber
-                    } else item.seasonNumber
-                    val targetEpisode = if (isSeries) {
-                        latestSeriesPos?.episode ?: item.episodeNumber
-                    } else item.episodeNumber
+                    val (targetSeason, targetEpisode) = if (isSeries && sId > 0) {
+                        val cachedDetails = com.frank.cleantvplayer.data.SeriesDetailsCache.get(requireContext(), sId)
+                        val resolved = com.frank.cleantvplayer.playback.SeriesPlaybackSequencer
+                            .resolveSeriesActionTarget(
+                                details = cachedDetails,
+                                positionsForSeries = repo.getPositionsForSeries(sId),
+                                explicitSeason = item.seasonNumber,
+                                explicitEpisode = item.episodeNumber
+                            )
+                        resolved.season to resolved.episode
+                    } else item.seasonNumber to item.episodeNumber
                     val targetMediaId = if (isSeries && sId > 0 && targetSeason != null && targetEpisode != null &&
-                        targetSeason > 0 && targetEpisode > 0 &&
+                        targetSeason >= 0 && targetEpisode >= 0 &&
                         !com.frank.cleantvplayer.playback.SeriesPlaybackSequencer.isSuspectDefaultS1E1(
                             item.title, targetSeason, targetEpisode
                         )
@@ -337,7 +344,7 @@ class VideoDetailsFragment : DetailsSupportFragment() {
                     val targetSeason = if (isSeries) item.seasonNumber else null
                     val targetEpisode = if (isSeries) item.episodeNumber else null
                     val targetMediaId = if (isSeries && sId > 0 && targetSeason != null && targetEpisode != null &&
-                        targetSeason > 0 && targetEpisode > 0 &&
+                        targetSeason >= 0 && targetEpisode >= 0 &&
                         !com.frank.cleantvplayer.playback.SeriesPlaybackSequencer.isSuspectDefaultS1E1(
                             item.title, targetSeason, targetEpisode
                         )
@@ -346,7 +353,7 @@ class VideoDetailsFragment : DetailsSupportFragment() {
                             sId, targetSeason, targetEpisode
                         )
                     } else itemId
-                    repo.clearPosition(targetMediaId)
+                    repo.clearCanonicalAndLegacy(sId, targetMediaId)
                     val intent = Intent(requireContext(), PlaybackActivity::class.java).apply {
                         if (!isSeries) {
                             putExtra(PlaybackActivity.EXTRA_STREAM_URL, item.streamUrl)

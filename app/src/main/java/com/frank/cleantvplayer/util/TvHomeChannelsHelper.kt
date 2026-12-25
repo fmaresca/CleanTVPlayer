@@ -24,7 +24,7 @@ object TvHomeChannelsHelper {
         val position = com.frank.cleantvplayer.data.PlaybackPositionRepository
             .getInstance(context)
             .healPoisonedEntryIfNeeded(rawPosition)
-        if (position.type.equals("LIVE", ignoreCase = true) || position.isWatched) return
+        if (position.type.equals("LIVE", ignoreCase = true)) return
 
         scope.launch {
             watchNextMutex.withLock {
@@ -39,6 +39,51 @@ object TvHomeChannelsHelper {
                     } else {
                         position.id
                     }
+                    val dedupeKey = if (isSeries && position.streamId > 0) {
+                        "series_${position.streamId}"
+                    } else {
+                        canonicalId
+                    }
+
+                    // Helper: delete canonical + legacy provider IDs with 1 retry; return false if delete fails.
+                    fun deleteExisting(): Boolean {
+                        repeat(2) { attempt ->
+                            val ok = runCatching {
+                                context.contentResolver.delete(
+                                    TvContractCompat.WatchNextPrograms.CONTENT_URI,
+                                    "${TvContractCompat.WatchNextPrograms.COLUMN_INTERNAL_PROVIDER_ID} = ?",
+                                    arrayOf(dedupeKey)
+                                )
+                                if (isSeries && position.id != dedupeKey) {
+                                    context.contentResolver.delete(
+                                        TvContractCompat.WatchNextPrograms.CONTENT_URI,
+                                        "${TvContractCompat.WatchNextPrograms.COLUMN_INTERNAL_PROVIDER_ID} = ?",
+                                        arrayOf(position.id)
+                                    )
+                                }
+                                if (isSeries && rawPosition.id != dedupeKey && rawPosition.id != position.id) {
+                                    context.contentResolver.delete(
+                                        TvContractCompat.WatchNextPrograms.CONTENT_URI,
+                                        "${TvContractCompat.WatchNextPrograms.COLUMN_INTERNAL_PROVIDER_ID} = ?",
+                                        arrayOf(rawPosition.id)
+                                    )
+                                }
+                                true
+                            }.getOrDefault(false)
+                            if (ok) return true
+                            if (attempt == 0) Thread.sleep(50L)
+                        }
+                        return false
+                    }
+
+                    // Remove existing Watch Next card when marked watched/finale
+                    if (position.isWatched) {
+                        deleteExisting()
+                        return@withLock
+                    }
+
+                    if (!deleteExisting()) return@withLock
+
                     val intent = Intent(context, PlaybackActivity::class.java).apply {
                         // m7: omit stale EXTRA_STREAM_URL on SERIES Watch Next cards so fresh links resolve
                         if (!isSeries && !position.streamUrl.isNullOrBlank()) {
@@ -54,12 +99,6 @@ object TvHomeChannelsHelper {
                         )
                     }
 
-                    // Dedupe existing WatchNext entry by canonical internal provider ID (and remove legacy id)
-                    val dedupeKey = if (isSeries && position.streamId > 0) {
-                        "series_${position.streamId}"
-                    } else {
-                        canonicalId
-                    }
                     val builder = WatchNextProgram.Builder()
                         .setType(
                             if (isSeries) TvContractCompat.WatchNextPrograms.TYPE_TV_EPISODE
@@ -77,22 +116,7 @@ object TvHomeChannelsHelper {
                         builder.setPosterArtUri(Uri.parse(position.posterUrl))
                     }
 
-                    val program = builder.build()
-                    runCatching {
-                        context.contentResolver.delete(
-                            TvContractCompat.WatchNextPrograms.CONTENT_URI,
-                            "${TvContractCompat.WatchNextPrograms.COLUMN_INTERNAL_PROVIDER_ID} = ?",
-                            arrayOf(dedupeKey)
-                        )
-                        if (isSeries && position.id != dedupeKey) {
-                            context.contentResolver.delete(
-                                TvContractCompat.WatchNextPrograms.CONTENT_URI,
-                                "${TvContractCompat.WatchNextPrograms.COLUMN_INTERNAL_PROVIDER_ID} = ?",
-                                arrayOf(position.id)
-                            )
-                        }
-                    }
-                    context.contentResolver.insert(TvContractCompat.WatchNextPrograms.CONTENT_URI, program.toContentValues())
+                    context.contentResolver.insert(TvContractCompat.WatchNextPrograms.CONTENT_URI, builder.build().toContentValues())
                 } catch (e: Exception) {
                     // Fail gracefully on devices without TvProvider
                     e.printStackTrace()
