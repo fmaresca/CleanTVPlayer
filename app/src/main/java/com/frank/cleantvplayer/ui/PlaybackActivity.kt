@@ -485,6 +485,7 @@ class PlaybackActivity : FragmentActivity() {
         nextEpisodeTransitionInFlight = false
         nearEndPrefetchTriggered = false
         error90Latched = false
+        isShuttingDown = false
         setIntent(newIntent)
         releasePlaybackForNewIntent()
         applyPlaybackIntent(newIntent)
@@ -1204,14 +1205,23 @@ class PlaybackActivity : FragmentActivity() {
         com.frank.cleantvplayer.data.FavoritesRepository.getInstance(this).addChangeListener(favoritesChangeListener)
         if (::binding.isInitialized) setupFavoriteButton()
         explicitPipRequested = false
+        isShuttingDown = false
         updatePipParams()
-        // H1: if Up-Next card is visible on return to foreground and no countdown is active, show "Up Next ready"
-        if (::binding.isInitialized &&
-            binding.layoutNextEpisode.visibility == View.VISIBLE &&
-            nextEpisodeCountdownJob?.isActive != true
-        ) {
-            binding.tvNextEpisodeCountdown.text = "Up Next ready"
-            binding.btnPlayNextNow.requestFocus()
+        // H1: Home-during-fetch / background return handling
+        if (::binding.isInitialized && mediaType.equals("SERIES", ignoreCase = true) && streamId > 0) {
+            val countdownActive = nextEpisodeCountdownJob?.isActive == true
+            val cardVisible = binding.layoutNextEpisode.visibility == View.VISIBLE
+            if (cardVisible && !countdownActive) {
+                if (binding.tvNextEpisodeCountdown.text?.toString() != "Up Next ready") {
+                    binding.tvNextEpisodeCountdown.text = "Up Next ready"
+                    binding.btnPlayNextNow.requestFocus()
+                }
+            } else if (!cardVisible && !countdownActive && episodeEndedHandled &&
+                hasKnownEpisodeIdentity && endedResolveJob?.isActive != true
+            ) {
+                Log.d("DaoTV-Autoplay", "onResume re-resolving Up Next ready card after Home-during-fetch")
+                handleEpisodeEnded(forceOfferOnly = true)
+            }
         }
         updateKeepScreenOnState("onResume")
     }
@@ -1585,6 +1595,19 @@ class PlaybackActivity : FragmentActivity() {
                         }
                     }
                     updateKeepScreenOnState("onPlaybackStateChanged($playbackState)")
+                }
+
+                override fun onPositionDiscontinuity(
+                    oldPosition: Player.PositionInfo,
+                    newPosition: Player.PositionInfo,
+                    reason: Int
+                ) {
+                    if (reason == Player.DISCONTINUITY_REASON_SEEK &&
+                        newPosition.positionMs < oldPosition.positionMs
+                    ) {
+                        val dur = player?.duration ?: 0L
+                        handleBackwardSeekReset(newPosition.positionMs, dur)
+                    }
                 }
 
                 override fun onTracksChanged(tracks: Tracks) {
@@ -2957,23 +2980,30 @@ class PlaybackActivity : FragmentActivity() {
         }
     }
 
-    private fun seekBackwardMs(stepMs: Long) {
-        val currentExo = player ?: return
-        val target = (currentExo.currentPosition - stepMs).coerceAtLeast(0L)
-        currentExo.seekTo(target)
-        // H2: seek-back immediately cancels active countdown & resets latches when < 10%
-        if (nextEpisodeCountdownJob?.isActive == true) {
+    private fun handleBackwardSeekReset(targetMs: Long, durationMs: Long) {
+        val cancelledCountdown = nextEpisodeCountdownJob?.isActive == true
+        if (cancelledCountdown) {
             nextEpisodeCountdownJob?.cancel()
             nextEpisodeCountdownJob = null
-            binding.layoutNextEpisode.visibility = View.GONE
             Log.d("DaoTV-Autoplay", "Seek-back cancelled active countdown")
         }
-        val dur = currentExo.duration
-        if (dur > 0L && (target.toDouble() / dur.toDouble()) < 0.10) {
+        // Always hide Up-Next layout on seek-back (even if stale "Up Next ready" card)
+        if (::binding.isInitialized && binding.layoutNextEpisode.visibility == View.VISIBLE) {
+            binding.layoutNextEpisode.visibility = View.GONE
+        }
+        val belowEndThreshold = durationMs > 0L && (targetMs.toDouble() / durationMs.toDouble()) < 0.95
+        if (cancelledCountdown || belowEndThreshold) {
             episodeEndedHandled = false
             nearEndPrefetchTriggered = false
             error90Latched = false
         }
+    }
+
+    private fun seekBackwardMs(stepMs: Long) {
+        val currentExo = player ?: return
+        val target = (currentExo.currentPosition - stepMs).coerceAtLeast(0L)
+        currentExo.seekTo(target)
+        handleBackwardSeekReset(target, currentExo.duration)
         showSeekFeedback("-${stepMs / 1000}s")
     }
 

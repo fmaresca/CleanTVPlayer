@@ -917,7 +917,7 @@ class MainBrowseFragment : BrowseSupportFragment() {
             .healPoisonedEntryIfNeeded(pos)
         val isSeries = healed.type.equals("SERIES", ignoreCase = true)
         val targetMediaId = if (isSeries && healed.streamId > 0 && healed.season != null && healed.episode != null &&
-            healed.season > 0 && healed.episode > 0
+            healed.season >= 0 && healed.episode >= 0
         ) {
             com.frank.cleantvplayer.playback.SeriesPlaybackSequencer.canonicalEpisodeMediaId(
                 healed.streamId, healed.season, healed.episode
@@ -1125,7 +1125,7 @@ class MainBrowseFragment : BrowseSupportFragment() {
                             when (which) {
                                 0 -> resumePlaybackPosition(item)
                                 1 -> {
-                                    repo.clearPosition(item.id)
+                                    repo.clearCanonicalAndLegacy(item.streamId ?: -1, item.id)
                                     refreshContinueWatchingRow()
                                     com.frank.cleantvplayer.tv.HomeScreenSyncManager.triggerSync(requireContext().applicationContext, "cw_remove")
                                 }

@@ -38,6 +38,7 @@ class VideoDetailsFragment : DetailsSupportFragment() {
     private lateinit var detailsOverview: DetailsOverviewRow
     private lateinit var actionsAdapter: ArrayObjectAdapter
     private var playableTrailerUrl: String? = null
+    private var userMovedDpadFocus: Boolean = false
     private var lastDetailsRowPos: Int = 0
     private var lastDetailsCardPos: Int = 0
     private var pendingRestoreDetailsFocus: Boolean = false
@@ -640,7 +641,7 @@ class VideoDetailsFragment : DetailsSupportFragment() {
                             rowsAdapter.add(ListRow(header, seasonAdapter))
                         }
                     }
-                    if (cwRowIndex >= 0) {
+                    if (cwRowIndex >= 0 && !userMovedDpadFocus) {
                         setSelectedPosition(cwRowIndex, true)
                     }
                     updateActions()
