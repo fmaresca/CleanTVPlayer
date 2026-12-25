@@ -370,7 +370,8 @@ class PlaybackPositionRepository private constructor(context: Context) {
     @Synchronized
     fun getContinueWatching(sinceMs: Long? = null): List<PlaybackPosition> {
         val map = loadMap()
-        return filterAndDeduplicateContinueWatching(map.values, sinceMs)
+        val healed = map.values.map { healPoisonedEntryIfNeeded(it) }
+        return filterAndDeduplicateContinueWatching(healed, sinceMs)
     }
 
     @Synchronized

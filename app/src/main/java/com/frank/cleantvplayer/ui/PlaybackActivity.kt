@@ -93,8 +93,19 @@ class PlaybackActivity : FragmentActivity() {
     private var stopAtEpisodeEnd: Boolean = false
 
     // F2: Auto-play next episode
+    private data class EpisodeSnapshot(
+        val streamId: Int,
+        val season: Int,
+        val episode: Int,
+        val generation: Long
+    )
+
     private var nextEpisodeCountdownJob: Job? = null
+    private var nextEpisodeFetchJob: Job? = null
+    private var seriesDetailsPrefetchJob: Job? = null
     private var nextEpisodeTarget: EpisodeDetail? = null
+    private var nextEpisodeTransitionInFlight: Boolean = false
+    private var nearEndPrefetchTriggered: Boolean = false
     private var episodeEndedHandled: Boolean = false
     private var resolveStreamJob: Job? = null
     private var resolveStreamJob2: Job? = null
@@ -452,10 +463,28 @@ class PlaybackActivity : FragmentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        setIntent(intent)
+        transitionToIntent(intent)
+    }
+
+    internal fun transitionToIntent(newIntent: Intent) {
+        if (isFinishing || isDestroyed) return
+        val fromS = seriesSeason
+        val fromE = seriesEpisode
+        val fromId = streamId
+        if (::binding.isInitialized) {
+            binding.layoutNextEpisode.visibility = View.GONE
+        }
+        nextEpisodeTarget = null
+        nextEpisodeTransitionInFlight = false
+        nearEndPrefetchTriggered = false
+        setIntent(newIntent)
         releasePlaybackForNewIntent()
-        applyPlaybackIntent(intent)
-        startPlaybackFromIntent(intent)
+        applyPlaybackIntent(newIntent)
+        val gen = epgZapGeneration.get()
+        if (mediaType.equals("SERIES", ignoreCase = true)) {
+            Log.d("DaoTV-Autoplay", "transitionToIntent id=$fromId->$streamId S${fromS}E${fromE}->S${seriesSeason}E${seriesEpisode} gen=$gen")
+        }
+        startPlaybackFromIntent(newIntent)
     }
 
     private fun releasePlaybackForNewIntent() {
@@ -463,6 +492,7 @@ class PlaybackActivity : FragmentActivity() {
         if (::binding.isInitialized) {
             bufferingTimeoutRunnable?.let { binding.root.removeCallbacks(it) }
             mainFeedbackRunnable?.let { binding.tvSeekFeedback.removeCallbacks(it) }
+            binding.layoutNextEpisode.visibility = View.GONE
         }
         multiViewBinding?.let { mv ->
             multiViewFeedbackRunnable?.let { mv.tvMultiViewFeedback.removeCallbacks(it) }
@@ -479,10 +509,16 @@ class PlaybackActivity : FragmentActivity() {
         resolveStreamJob = null
         resolveStreamJob2?.cancel()
         resolveStreamJob2 = null
+        nextEpisodeFetchJob?.cancel()
+        nextEpisodeFetchJob = null
+        seriesDetailsPrefetchJob?.cancel()
+        seriesDetailsPrefetchJob = null
         epgZapGeneration.incrementAndGet()
         epgBannerGeneration.incrementAndGet()
         pane2ZapGeneration.incrementAndGet()
         episodeEndedHandled = false
+        nearEndPrefetchTriggered = false
+        nextEpisodeTransitionInFlight = false
         previousLiveChannel = null
         sleepTimerJob?.cancel()
         sleepTimerJob = null
@@ -543,13 +579,13 @@ class PlaybackActivity : FragmentActivity() {
             dataUri.getQueryParameter("isLive")?.let { isLive = it.toBoolean() }
             dataUri.getQueryParameter("mediaType")?.let { if (it.isNotBlank()) mediaType = it }
             dataUri.getQueryParameter("season")?.toIntOrNull()?.let {
-                if (it > 0) {
+                if (it >= 0) {
                     parsedSeason = it
                     hasSeason = true
                 }
             }
             dataUri.getQueryParameter("episode")?.toIntOrNull()?.let {
-                if (it > 0) {
+                if (it >= 0) {
                     parsedEpisode = it
                     hasEpisode = true
                 }
@@ -661,10 +697,14 @@ class PlaybackActivity : FragmentActivity() {
 
     private fun startPlaybackFromIntent(intent: Intent) {
         episodeEndedHandled = false
+        nearEndPrefetchTriggered = false
+        nextEpisodeTransitionInFlight = false
         setupTopControls()
 
         if (isLive) {
             loadLiveChannelsList()
+        } else if (mediaType.equals("SERIES", ignoreCase = true) && streamId > 0) {
+            prefetchSeriesDetails(streamId)
         }
 
         if (activeStreamUrl.isNullOrBlank() && streamId > 0) {
@@ -773,6 +813,10 @@ class PlaybackActivity : FragmentActivity() {
         resolveStreamJob = null
         resolveStreamJob2?.cancel()
         resolveStreamJob2 = null
+        nextEpisodeFetchJob?.cancel()
+        nextEpisodeFetchJob = null
+        seriesDetailsPrefetchJob?.cancel()
+        seriesDetailsPrefetchJob = null
         subtitleFetchJob?.cancel()
         subtitleFetchJob = null
         saveJob?.cancel()
@@ -1466,15 +1510,23 @@ class PlaybackActivity : FragmentActivity() {
                             finish()
                             return
                         }
+                        val isSeries = mediaType.equals("SERIES", ignoreCase = true)
+                        if (isSeries && streamId > 0) {
+                            if (episodeEndedHandled) {
+                                updateKeepScreenOnState("onPlaybackStateChanged(STATE_ENDED_DUP)")
+                                return
+                            }
+                            episodeEndedHandled = true
+                        }
                         if (!isLive && mediaId.isNotBlank()) {
                             val exo = player
                             val duration = exo?.duration ?: 0L
                             val type = when {
                                 activeStreamUrl?.startsWith("/") == true || activeStreamUrl?.startsWith("file://") == true -> "RECORDING"
-                                mediaType.equals("SERIES", ignoreCase = true) -> "SERIES"
+                                isSeries -> "SERIES"
                                 else -> "MOVIE"
                             }
-                            val saveEpisodeIdentity = mediaType.equals("SERIES", ignoreCase = true) && hasKnownEpisodeIdentity
+                            val saveEpisodeIdentity = isSeries && hasKnownEpisodeIdentity
                             val posRepo = PlaybackPositionRepository.getInstance(this@PlaybackActivity)
                             posRepo.markWatched(
                                 id = mediaId,
@@ -1486,14 +1538,13 @@ class PlaybackActivity : FragmentActivity() {
                                 season = if (saveEpisodeIdentity) seriesSeason else null,
                                 episode = if (saveEpisodeIdentity) seriesEpisode else null
                             )
-                            if (!mediaType.equals("SERIES", ignoreCase = true)) {
+                            if (!isSeries) {
                                 posRepo.getPosition(mediaId)?.let { pos ->
                                     TvHomeChannelsHelper.updateWatchNext(this@PlaybackActivity, pos)
                                 }
                             }
                         }
-                        if (mediaType.equals("SERIES", ignoreCase = true) && streamId > 0 && !episodeEndedHandled) {
-                            episodeEndedHandled = true
+                        if (isSeries && streamId > 0) {
                             handleEpisodeEnded()
                         }
                     }
@@ -1829,6 +1880,25 @@ class PlaybackActivity : FragmentActivity() {
                 }
             }, reconnectWait)
             return
+        }
+
+        // M3: terminal player error handling for SERIES after all retries exhausted.
+        if (mediaType.equals("SERIES", ignoreCase = true) && streamId > 0 && hasKnownEpisodeIdentity) {
+            val pos = player?.currentPosition ?: 0L
+            val dur = player?.duration ?: 0L
+            if (dur > 0L) {
+                val ratio = pos.toDouble() / dur.toDouble()
+                if (ratio >= 0.95 && !episodeEndedHandled) {
+                    episodeEndedHandled = true
+                    saveCurrentPlaybackPosition()
+                    handleEpisodeEnded()
+                    return
+                } else if (ratio in 0.90..<0.95) {
+                    saveCurrentPlaybackPosition()
+                    handleEpisodeEnded(forceOfferOnly = true)
+                    return
+                }
+            }
         }
 
         val errorDetail = if (!effectiveNamed.isNullOrBlank()) {
@@ -2245,78 +2315,197 @@ class PlaybackActivity : FragmentActivity() {
         binding.btnSubtitles.text = if (code != null) "CC: $code" else "CC: On"
     }
 
-    private fun handleEpisodeEnded() {
-        val authRepo = AuthRepository(this)
-        val token = authRepo.token
-        if (token.isBlank() || streamId <= 0 || !hasKnownEpisodeIdentity) return
-        val autoplayEnabled = com.frank.cleantvplayer.util.AutoplayPreferences.isAutoplayEnabled(this, streamId.toString())
-
-        lifecycleScope.launch(Dispatchers.IO) {
-            val client = MediaApiClient.getInstance(this@PlaybackActivity)
-            val details = client.getSeriesDetails(streamId, token) ?: return@launch
-            val nextEp = com.frank.cleantvplayer.playback.SeriesPlaybackSequencer
-                .findNextEpisode(details, seriesSeason, seriesEpisode)
-
-            if (nextEp != null) {
-                val nextTitle = "$baseSeriesTitle - S${nextEp.season}E${nextEp.episodeNumber}: ${nextEp.name}"
-                val nextPoster = nextEp.cover ?: nextEp.backdrop ?: posterUrl
-                val posRepo = PlaybackPositionRepository.getInstance(this@PlaybackActivity)
-                posRepo.saveUpNextPosition(
-                    seriesId = streamId,
-                    title = nextTitle,
-                    season = nextEp.season,
-                    episode = nextEp.episodeNumber,
-                    posterUrl = nextPoster,
-                    tmdbId = tmdbId,
-                    imdbId = imdbId
-                )
-                val nextMediaId = com.frank.cleantvplayer.playback.SeriesPlaybackSequencer
-                    .canonicalEpisodeMediaId(streamId, nextEp.season, nextEp.episodeNumber)
-                posRepo.getPosition(nextMediaId)?.let { nextPos ->
-                    TvHomeChannelsHelper.updateWatchNext(this@PlaybackActivity, nextPos)
-                }
-
-                if (autoplayEnabled) {
-                    nextEpisodeTarget = nextEp
-                    withContext(Dispatchers.Main) {
-                        if (isFinishing || isDestroyed) return@withContext
-                        showNextEpisodeCountdown(nextEp)
-                    }
-                }
+    private fun prefetchSeriesDetails(targetStreamId: Int) {
+        if (targetStreamId <= 0) return
+        seriesDetailsPrefetchJob?.cancel()
+        val snapGen = epgZapGeneration.get()
+        seriesDetailsPrefetchJob = lifecycleScope.launch(Dispatchers.IO) {
+            if (com.frank.cleantvplayer.data.SeriesDetailsCache.get(this@PlaybackActivity, targetStreamId) != null) {
+                return@launch
+            }
+            val token = AuthRepository(this@PlaybackActivity).token
+            if (token.isBlank()) return@launch
+            val fetched = runCatching {
+                MediaApiClient.getInstance(this@PlaybackActivity).getSeriesDetails(targetStreamId, token)
+            }.getOrNull()
+            if (fetched != null && fetched.seasons.isNotEmpty()) {
+                com.frank.cleantvplayer.data.SeriesDetailsCache.put(this@PlaybackActivity, targetStreamId, fetched)
+                Log.d("DaoTV-Autoplay", "Prefetched series details id=$targetStreamId seasons=${fetched.seasons.size} gen=$snapGen")
             }
         }
     }
 
-    private fun showNextEpisodeCountdown(episode: EpisodeDetail) {
+    private fun isSnapshotCurrent(snap: EpisodeSnapshot): Boolean =
+        !isFinishing && !isDestroyed &&
+            snap.generation == epgZapGeneration.get() &&
+            snap.streamId == streamId &&
+            snap.season == seriesSeason &&
+            snap.episode == seriesEpisode
+
+    private suspend fun loadSeriesDetailsWithCacheAndFallback(targetStreamId: Int): com.frank.cleantvplayer.data.ListSeason? {
+        com.frank.cleantvplayer.data.SeriesDetailsCache.get(this, targetStreamId)?.let { return it }
+        val authRepo = AuthRepository(this)
+        var token = authRepo.token
+        if (token.isBlank() && authRepo.hasSavedCredentials()) {
+            val u = authRepo.getSavedUsername().orEmpty()
+            val p = authRepo.getSavedPassword().orEmpty()
+            if (u.isNotBlank() && p.isNotBlank()) {
+                token = runCatching { authRepo.login(u, p).token.orEmpty() }.getOrDefault("")
+            }
+        }
+        if (token.isNotBlank()) {
+            val fetched = runCatching {
+                MediaApiClient.getInstance(this).getSeriesDetails(targetStreamId, token)
+            }.getOrNull()
+            if (fetched != null && fetched.seasons.isNotEmpty()) {
+                com.frank.cleantvplayer.data.SeriesDetailsCache.put(this, targetStreamId, fetched)
+                return fetched
+            }
+        }
+        // Offline / error fallback: accept stale cache if present
+        return com.frank.cleantvplayer.data.SeriesDetailsCache.getAllowStale(this, targetStreamId)
+    }
+
+    private fun prefetchNextEpisodeNearEnd() {
+        if (nearEndPrefetchTriggered || !mediaType.equals("SERIES", ignoreCase = true) ||
+            streamId <= 0 || !hasKnownEpisodeIdentity
+        ) return
+        nearEndPrefetchTriggered = true
+        val snap = EpisodeSnapshot(streamId, seriesSeason, seriesEpisode, epgZapGeneration.get())
+        nextEpisodeFetchJob?.cancel()
+        nextEpisodeFetchJob = lifecycleScope.launch(Dispatchers.IO) {
+            val details = loadSeriesDetailsWithCacheAndFallback(snap.streamId) ?: return@launch
+            if (!isSnapshotCurrent(snap)) return@launch
+            val nextEp = com.frank.cleantvplayer.playback.SeriesPlaybackSequencer
+                .findNextEpisode(details, snap.season, snap.episode) ?: return@launch
+            if (!isSnapshotCurrent(snap)) return@launch
+            val nextTitle = "$baseSeriesTitle - S${nextEp.season}E${nextEp.episodeNumber}: ${nextEp.name}"
+            val nextPoster = nextEp.cover ?: nextEp.backdrop ?: posterUrl
+            val posRepo = PlaybackPositionRepository.getInstance(this@PlaybackActivity)
+            posRepo.saveUpNextPosition(
+                seriesId = snap.streamId,
+                title = nextTitle,
+                season = nextEp.season,
+                episode = nextEp.episodeNumber,
+                posterUrl = nextPoster,
+                tmdbId = tmdbId,
+                imdbId = imdbId
+            )
+            val nextMediaId = com.frank.cleantvplayer.playback.SeriesPlaybackSequencer
+                .canonicalEpisodeMediaId(snap.streamId, nextEp.season, nextEp.episodeNumber)
+            posRepo.getPosition(nextMediaId)?.let { nextPos ->
+                TvHomeChannelsHelper.updateWatchNext(this@PlaybackActivity, nextPos)
+            }
+            nextEpisodeTarget = nextEp
+            Log.d("DaoTV-Autoplay", "Near-end cached S${nextEp.season}E${nextEp.episodeNumber} gen=${snap.generation}")
+        }
+    }
+
+    private fun handleEpisodeEnded(forceOfferOnly: Boolean = false) {
+        if (streamId <= 0 || !hasKnownEpisodeIdentity) return
+        val snap = EpisodeSnapshot(streamId, seriesSeason, seriesEpisode, epgZapGeneration.get())
+        val autoplayEnabled = !forceOfferOnly &&
+            com.frank.cleantvplayer.util.AutoplayPreferences.isAutoplayEnabled(this, snap.streamId.toString())
+
+        nextEpisodeFetchJob?.cancel()
+        nextEpisodeFetchJob = lifecycleScope.launch(Dispatchers.IO) {
+            val details = loadSeriesDetailsWithCacheAndFallback(snap.streamId)
+            if (!isSnapshotCurrent(snap)) return@launch
+            if (details == null) {
+                withContext(Dispatchers.Main) {
+                    if (isSnapshotCurrent(snap)) {
+                        Toast.makeText(
+                            this@PlaybackActivity,
+                            "Couldn't load next episode — check connection",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
+                return@launch
+            }
+            val nextEp = com.frank.cleantvplayer.playback.SeriesPlaybackSequencer
+                .findNextEpisode(details, snap.season, snap.episode) ?: return@launch
+            if (!isSnapshotCurrent(snap)) return@launch
+
+            val nextTitle = "$baseSeriesTitle - S${nextEp.season}E${nextEp.episodeNumber}: ${nextEp.name}"
+            val nextPoster = nextEp.cover ?: nextEp.backdrop ?: posterUrl
+            val posRepo = PlaybackPositionRepository.getInstance(this@PlaybackActivity)
+            posRepo.saveUpNextPosition(
+                seriesId = snap.streamId,
+                title = nextTitle,
+                season = nextEp.season,
+                episode = nextEp.episodeNumber,
+                posterUrl = nextPoster,
+                tmdbId = tmdbId,
+                imdbId = imdbId
+            )
+            val nextMediaId = com.frank.cleantvplayer.playback.SeriesPlaybackSequencer
+                .canonicalEpisodeMediaId(snap.streamId, nextEp.season, nextEp.episodeNumber)
+            posRepo.getPosition(nextMediaId)?.let { nextPos ->
+                TvHomeChannelsHelper.updateWatchNext(this@PlaybackActivity, nextPos)
+            }
+
+            if (!isSnapshotCurrent(snap)) return@launch
+            nextEpisodeTarget = nextEp
+            withContext(Dispatchers.Main) {
+                if (!isSnapshotCurrent(snap)) return@withContext
+                showNextEpisodeCountdown(nextEp, snap, startCountdown = autoplayEnabled)
+            }
+        }
+    }
+
+    private fun showNextEpisodeCountdown(
+        episode: EpisodeDetail,
+        snap: EpisodeSnapshot = EpisodeSnapshot(streamId, seriesSeason, seriesEpisode, epgZapGeneration.get()),
+        startCountdown: Boolean = true
+    ) {
+        val isTv = com.frank.cleantvplayer.util.DeviceModeManager.isTv(this)
         binding.layoutNextEpisode.visibility = View.VISIBLE
-        binding.tvNextEpisodeTitle.text = episode.displayTitle
+        binding.tvNextEpisodeTitle.text = "S${episode.season}E${episode.episodeNumber}: ${episode.name.ifBlank { "Episode ${episode.episodeNumber}" }}"
+        binding.btnPlayNextNow.isFocusable = true
+        binding.btnCancelNext.isFocusable = true
         binding.btnPlayNextNow.setOnClickListener {
-            playNextEpisode(episode)
+            if (isSnapshotCurrent(snap)) {
+                playNextEpisode(episode)
+            }
         }
         binding.btnCancelNext.setOnClickListener {
             nextEpisodeCountdownJob?.cancel()
-            binding.layoutNextEpisode.visibility = View.GONE
-            binding.playerView.requestFocus()
+            nextEpisodeCountdownJob = null
+            binding.tvNextEpisodeCountdown.text = "Autoplay cancelled"
+            binding.btnPlayNextNow.requestFocus()
         }
         binding.root.post {
             if (binding.layoutNextEpisode.visibility == View.VISIBLE) {
-                binding.btnPlayNextNow.requestFocus()
+                // M4: default Cancel on TV so accidental DPAD_CENTER doesn't force-skip.
+                if (isTv && startCountdown) binding.btnCancelNext.requestFocus()
+                else binding.btnPlayNextNow.requestFocus()
             }
         }
 
         nextEpisodeCountdownJob?.cancel()
+        if (!startCountdown) {
+            binding.tvNextEpisodeCountdown.text = "Up Next ready"
+            return
+        }
         nextEpisodeCountdownJob = lifecycleScope.launch(Dispatchers.Main) {
             for (sec in 5 downTo 1) {
-                binding.tvNextEpisodeCountdown.text = "Next episode starts in ${sec}s..."
+                if (!isSnapshotCurrent(snap)) return@launch
+                binding.tvNextEpisodeCountdown.text = "Next: S${episode.season}E${episode.episodeNumber} starts in ${sec}s"
                 delay(1000L)
             }
+            if (!isSnapshotCurrent(snap)) return@launch
             playNextEpisode(episode)
         }
     }
 
     private fun playNextEpisode(episode: EpisodeDetail) {
+        if (nextEpisodeTransitionInFlight || isFinishing || isDestroyed) return
+        nextEpisodeTransitionInFlight = true
         nextEpisodeCountdownJob?.cancel()
-        episodeEndedHandled = false
+        nextEpisodeCountdownJob = null
+        nextEpisodeFetchJob?.cancel()
+        nextEpisodeFetchJob = null
         binding.layoutNextEpisode.visibility = View.GONE
         val epMediaId = if (streamId > 0) {
             com.frank.cleantvplayer.playback.SeriesPlaybackSequencer.canonicalEpisodeMediaId(
@@ -2329,7 +2518,7 @@ class PlaybackActivity : FragmentActivity() {
         }
         val epTitle = "$baseSeriesTitle - S${episode.season}E${episode.episodeNumber}: ${episode.name}"
 
-        val intent = Intent(this, PlaybackActivity::class.java).apply {
+        val nextIntent = Intent(this, PlaybackActivity::class.java).apply {
             putExtra(EXTRA_STREAM_ID, streamId)
             putExtra(EXTRA_MEDIA_ID, epMediaId)
             putExtra(EXTRA_TITLE, epTitle)
@@ -2350,8 +2539,8 @@ class PlaybackActivity : FragmentActivity() {
                 }
             }
         }
-        startActivity(intent)
-        finish()
+        // B1/A1: deterministic in-place transition — NO startActivity(), NO finish().
+        transitionToIntent(nextIntent)
     }
 
     private fun setupFavoriteButton() {
@@ -2793,9 +2982,16 @@ class PlaybackActivity : FragmentActivity() {
             // Step 2: BACK/ESCAPE dismisses overlays before exiting
             if (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_ESCAPE) {
                 if (binding.layoutNextEpisode.visibility == View.VISIBLE) {
-                    nextEpisodeCountdownJob?.cancel()
-                    binding.layoutNextEpisode.visibility = View.GONE
-                    binding.playerView.requestFocus()
+                    if (nextEpisodeCountdownJob?.isActive == true) {
+                        // M4: BACK cancels countdown and keeps static Play Next focused
+                        nextEpisodeCountdownJob?.cancel()
+                        nextEpisodeCountdownJob = null
+                        binding.tvNextEpisodeCountdown.text = "Autoplay cancelled"
+                        binding.btnPlayNextNow.requestFocus()
+                    } else {
+                        binding.layoutNextEpisode.visibility = View.GONE
+                        binding.playerView.requestFocus()
+                    }
                     return true
                 }
                 if (controlsVisible) {
@@ -3097,6 +3293,9 @@ class PlaybackActivity : FragmentActivity() {
                 else -> "MOVIE"
             }
             val saveEpisodeIdentity = mediaType.equals("SERIES", ignoreCase = true) && hasKnownEpisodeIdentity
+            if (saveEpisodeIdentity && (current.toDouble() / duration.toDouble()) < 0.10) {
+                episodeEndedHandled = false
+            }
             PlaybackPositionRepository.getInstance(this).savePosition(
                 id = mediaId,
                 title = videoTitle,
@@ -3110,6 +3309,11 @@ class PlaybackActivity : FragmentActivity() {
                 season = if (saveEpisodeIdentity) seriesSeason else null,
                 episode = if (saveEpisodeIdentity) seriesEpisode else null
             )
+            if (saveEpisodeIdentity && !nearEndPrefetchTriggered &&
+                ((current.toDouble() / duration.toDouble()) >= 0.95 || (duration - current) <= 30_000L)
+            ) {
+                prefetchNextEpisodeNearEnd()
+            }
         }
     }
 

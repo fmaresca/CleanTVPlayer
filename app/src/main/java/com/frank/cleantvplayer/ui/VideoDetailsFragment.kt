@@ -145,7 +145,11 @@ class VideoDetailsFragment : DetailsSupportFragment() {
         val hasResume = pos != null && pos.positionMs > 0 && !pos.isWatched
 
         if (isSeries) {
-            val label = com.frank.cleantvplayer.playback.SeriesPlaybackSequencer.formatPlayButtonLabel(pos)
+            val cachedDetails = if (sId > 0) {
+                com.frank.cleantvplayer.data.SeriesDetailsCache.get(requireContext(), sId)
+            } else null
+            val label = com.frank.cleantvplayer.playback.SeriesPlaybackSequencer
+                .formatPlayButtonLabel(pos, cachedDetails)
                 .removePrefix("▶ ")
             actionsAdapter.add(Action(ACTION_PLAY, label))
             if (hasResume || pos?.isUpNext == true) {
@@ -586,18 +590,35 @@ class VideoDetailsFragment : DetailsSupportFragment() {
                         }
                     )
 
-                    com.frank.cleantvplayer.playback.SeriesPlaybackSequencer
+                    val resolvedSeriesId = seriesItem.streamId ?: -1
+                    val sorted = com.frank.cleantvplayer.playback.SeriesPlaybackSequencer
                         .sortedSeasons(listSeason)
-                        .forEach { season ->
-                            val seasonAdapter = ArrayObjectAdapter(cardPresenter)
-                            season.episodes.forEach { episode ->
-                                seasonAdapter.add(episode)
-                            }
-                            if (seasonAdapter.size() > 0) {
-                                val header = HeaderItem(season.seasonNumber.toLong(), "Season ${season.seasonNumber}")
-                                rowsAdapter.add(ListRow(header, seasonAdapter))
-                            }
+                    if (listSeason != null && resolvedSeriesId > 0) {
+                        com.frank.cleantvplayer.data.SeriesDetailsCache.put(requireContext(), resolvedSeriesId, listSeason)
+                    }
+                    val cwSeason = if (resolvedSeriesId > 0) {
+                        PlaybackPositionRepository.getInstance(requireContext())
+                            .getLatestSeriesPosition(resolvedSeriesId)?.season
+                    } else null
+                    var cwRowIndex = -1
+                    sorted.forEach { season ->
+                        val seasonAdapter = ArrayObjectAdapter(cardPresenter)
+                        season.episodes.forEach { episode ->
+                            seasonAdapter.add(episode)
                         }
+                        if (seasonAdapter.size() > 0) {
+                            val headerTitle = if (season.seasonNumber == 0) "Specials" else "Season ${season.seasonNumber}"
+                            val header = HeaderItem(season.seasonNumber.toLong(), headerTitle)
+                            if (cwSeason != null && season.seasonNumber == cwSeason && cwRowIndex < 0) {
+                                cwRowIndex = rowsAdapter.size()
+                            }
+                            rowsAdapter.add(ListRow(header, seasonAdapter))
+                        }
+                    }
+                    if (cwRowIndex >= 0) {
+                        setSelectedPosition(cwRowIndex, true)
+                    }
+                    updateActions()
                 }
             } catch (e: Exception) {
                 e.printStackTrace()
@@ -618,12 +639,12 @@ class VideoDetailsFragment : DetailsSupportFragment() {
                     val posRepo = PlaybackPositionRepository.getInstance(requireContext())
                     val latestPos = posRepo.getLatestSeriesPosition(sId)?.let { posRepo.healPoisonedEntryIfNeeded(it) }
                     val fromLatest = if (latestPos?.season != null && latestPos.episode != null &&
-                        latestPos.season > 0 && latestPos.episode > 0
+                        latestPos.season >= 0 && latestPos.episode >= 0
                     ) {
                         latestPos.season to latestPos.episode
                     } else null
                     val fromItem = if (item.seasonNumber != null && item.episodeNumber != null &&
-                        item.seasonNumber > 0 && item.episodeNumber > 0 &&
+                        item.seasonNumber >= 0 && item.episodeNumber >= 0 &&
                         !com.frank.cleantvplayer.playback.SeriesPlaybackSequencer.isSuspectDefaultS1E1(
                             item.title, item.seasonNumber, item.episodeNumber
                         )

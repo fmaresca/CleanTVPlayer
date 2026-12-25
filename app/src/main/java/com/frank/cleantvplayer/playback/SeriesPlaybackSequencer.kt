@@ -15,7 +15,9 @@ import com.frank.cleantvplayer.ui.PlaybackActivity
 object SeriesPlaybackSequencer {
 
     private val SXXEXX_REGEX = Regex("\\bS(\\d{1,3})\\s*E(\\d{1,3})\\b", RegexOption.IGNORE_CASE)
+    // m6: restrict NxN season/episode notation to 1-2 digit season (<= 99) and avoid video resolutions like 1920x1080 / 720x480
     private val X_NOTATION_REGEX = Regex("\\b(\\d{1,2})x(\\d{1,3})\\b", RegexOption.IGNORE_CASE)
+    private val RESOLUTION_EXCLUSION_SET = setOf("16x9", "4x3", "1x1")
     private val VERBOSE_SE_REGEX = Regex("\\bSeason\\s+(\\d{1,2})\\s+Episode\\s+(\\d{1,3})\\b", RegexOption.IGNORE_CASE)
 
     fun canonicalEpisodeMediaId(seriesId: Int, season: Int, episode: Int): String =
@@ -37,7 +39,17 @@ object SeriesPlaybackSequencer {
         if (title.isNullOrBlank()) return null
         val candidates = listOf(SXXEXX_REGEX, VERBOSE_SE_REGEX, X_NOTATION_REGEX)
         for (regex in candidates) {
-            val match = regex.findAll(title).lastOrNull() ?: continue
+            val match = regex.findAll(title).lastOrNull { m ->
+                if (regex === X_NOTATION_REGEX) {
+                    val token = m.value.lowercase()
+                    if (token in RESOLUTION_EXCLUSION_SET) return@lastOrNull false
+                    val sNum = m.groupValues[1].toIntOrNull() ?: return@lastOrNull false
+                    val eNum = m.groupValues[2].toIntOrNull() ?: return@lastOrNull false
+                    // Guard against common resolutions like 24x36 or 60x60 etc. while keeping 1x01..99x999
+                    if (eNum >= 480 && sNum >= 20) return@lastOrNull false
+                }
+                true
+            } ?: continue
             val s = match.groupValues[1].toIntOrNull() ?: continue
             val e = match.groupValues[2].toIntOrNull() ?: continue
             if (s >= 0 && e >= 0) {
@@ -55,7 +67,7 @@ object SeriesPlaybackSequencer {
         if (season != 1 || episode != 1) return false
         val parsed = parseEpisodeFromTitle(title) ?: return false
         val (ps, pe) = parsed
-        return ps >= 1 && pe >= 1 && !(ps == 1 && pe == 1)
+        return ps >= 0 && pe >= 0 && !(ps == 1 && pe == 1)
     }
 
     /**
@@ -103,10 +115,24 @@ object SeriesPlaybackSequencer {
         if (firstCmp != 0) firstCmp else ka.second.compareTo(kb.second)
     }
 
+    private fun hasPlayableUrl(ep: EpisodeDetail): Boolean =
+        !ep.hd.isNullOrBlank() || !ep.sd.isNullOrBlank() || !ep.uhd.isNullOrBlank()
+
+    private fun parseRuntimeSeconds(runtime: String?): Int {
+        if (runtime.isNullOrBlank()) return 0
+        val clean = runtime.trim()
+        val parts = clean.split(":").mapNotNull { it.toIntOrNull() }
+        return when (parts.size) {
+            3 -> parts[0] * 3600 + parts[1] * 60 + parts[2]
+            2 -> parts[0] * 60 + parts[1]
+            else -> Regex("\\d+").find(clean)?.value?.toIntOrNull() ?: 0
+        }
+    }
+
     /**
      * Returns seasons sorted ascending with regular seasons (>= 1) first and
-     * specials (0 / negative) last. Episodes within each season are deduplicated
-     * by episodeNumber and sorted ascending, with normalized season numbers.
+     * specials (0 / negative) last. On duplicate episode numbers within a season (m2),
+     * prefers an entry with a non-blank playable stream URL, then longest duration.
      */
     fun sortedSeasons(details: ListSeason?): List<SeriesSeason> {
         if (details == null || details.seasons.isEmpty()) return emptyList()
@@ -115,11 +141,31 @@ object SeriesPlaybackSequencer {
             .entries
             .sortedWith(compareBy(seasonComparator) { it.key })
             .map { (seasonNum, seasonGroups) ->
-                val dedupedEpisodes = seasonGroups
+                val rawEpisodes = seasonGroups
                     .flatMap { it.episodes }
                     .map { it.copy(season = seasonNum) }
-                    .distinctBy { it.episodeNumber }
-                    .sortedBy { it.episodeNumber }
+                var droppedDuplicates = 0
+                val dedupedEpisodes = rawEpisodes
+                    .groupBy { it.episodeNumber }
+                    .entries
+                    .sortedBy { it.key }
+                    .map { (_, candidates) ->
+                        if (candidates.size > 1) {
+                            droppedDuplicates += candidates.size - 1
+                        }
+                        candidates.maxWithOrNull(
+                            compareBy<EpisodeDetail> { hasPlayableUrl(it) }
+                                .thenBy { parseRuntimeSeconds(it.runtime) }
+                        ) ?: candidates.first()
+                    }
+                if (droppedDuplicates > 0) {
+                    runCatching {
+                        android.util.Log.d(
+                            "DaoTV-Autoplay",
+                            "Dropped $droppedDuplicates duplicate episode(s) in season=$seasonNum"
+                        )
+                    }
+                }
                 SeriesSeason(seasonNumber = seasonNum, episodes = dedupedEpisodes)
             }
             .filter { it.episodes.isNotEmpty() }
@@ -203,8 +249,16 @@ object SeriesPlaybackSequencer {
         return ordered.firstOrNull { it.season >= 1 } ?: ordered.first()
     }
 
-    fun formatPlayButtonLabel(latestPosition: PlaybackPosition?): String {
-        if (latestPosition == null) return "▶ Play S1E1"
+    fun formatPlayButtonLabel(latestPosition: PlaybackPosition?): String =
+        formatPlayButtonLabel(latestPosition, details = null)
+
+    fun formatPlayButtonLabel(latestPosition: PlaybackPosition?, details: ListSeason?): String {
+        if (latestPosition == null) {
+            val firstEp = details?.let { sortedEpisodes(it) }?.let { list ->
+                list.firstOrNull { ep -> ep.season >= 1 } ?: list.firstOrNull()
+            }
+            return if (firstEp != null) "▶ Play S${firstEp.season}E${firstEp.episodeNumber}" else "▶ Play S1E1"
+        }
         val s = latestPosition.season
         val e = latestPosition.episode
         if (s == null || e == null || s < 0 || e < 0) {
@@ -213,6 +267,12 @@ object SeriesPlaybackSequencer {
         return when {
             latestPosition.isUpNext && !latestPosition.isWatched -> "▶ Play Next: S${s}E${e}"
             !latestPosition.isWatched && latestPosition.positionMs > 0 -> "▶ Resume S${s}E${e}"
+            latestPosition.isWatched && details != null -> {
+                val next = findNextEpisode(details, s, e)
+                if (next != null) "▶ Play Next: S${next.season}E${next.episodeNumber}"
+                else "▶ Replay S${s}E${e}"
+            }
+            latestPosition.isWatched -> "▶ Replay S${s}E${e}"
             else -> "▶ Play S1E1"
         }
     }

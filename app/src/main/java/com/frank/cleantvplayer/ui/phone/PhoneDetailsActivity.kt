@@ -353,7 +353,11 @@ class PhoneDetailsActivity : FragmentActivity() {
         } else null
 
         if (isSeries) {
-            binding.btnPlay.text = com.frank.cleantvplayer.playback.SeriesPlaybackSequencer.formatPlayButtonLabel(pos)
+            val cachedDetails = if (sId > 0) {
+                com.frank.cleantvplayer.data.SeriesDetailsCache.get(this, sId)
+            } else null
+            binding.btnPlay.text = com.frank.cleantvplayer.playback.SeriesPlaybackSequencer
+                .formatPlayButtonLabel(pos, cachedDetails)
             val showRestart = pos != null && (!pos.isWatched && (pos.positionMs > 0L || pos.isUpNext))
             binding.btnRestart.visibility = if (showRestart) View.VISIBLE else View.GONE
             if (showRestart) {
@@ -512,7 +516,7 @@ class PhoneDetailsActivity : FragmentActivity() {
         selectedSeasonIdx = defaultIdx
         seasonsList.forEachIndexed { index, season ->
             val button = Button(this).apply {
-                text = "Season ${season.seasonNumber}"
+                text = if (season.seasonNumber == 0) "Specials" else "Season ${season.seasonNumber}"
                 textSize = 12f
                 minHeight = 0
                 minWidth = 0
@@ -579,12 +583,12 @@ class PhoneDetailsActivity : FragmentActivity() {
                 val (resolvedSeason, resolvedEpisode) = if (isSeries) {
                     val latestPos = positionRepo.getLatestSeriesPosition(sId)?.let { positionRepo.healPoisonedEntryIfNeeded(it) }
                     val fromLatest = if (latestPos?.season != null && latestPos.episode != null &&
-                        latestPos.season > 0 && latestPos.episode > 0
+                        latestPos.season >= 0 && latestPos.episode >= 0
                     ) {
                         latestPos.season to latestPos.episode
                     } else null
                     val fromItem = if (item.seasonNumber != null && item.episodeNumber != null &&
-                        item.seasonNumber > 0 && item.episodeNumber > 0 &&
+                        item.seasonNumber >= 0 && item.episodeNumber >= 0 &&
                         !com.frank.cleantvplayer.playback.SeriesPlaybackSequencer.isSuspectDefaultS1E1(
                             item.title, item.seasonNumber, item.episodeNumber
                         )
