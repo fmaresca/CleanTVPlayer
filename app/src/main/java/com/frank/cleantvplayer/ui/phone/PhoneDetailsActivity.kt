@@ -592,27 +592,20 @@ class PhoneDetailsActivity : FragmentActivity() {
             lifecycleScope.launch(Dispatchers.IO) {
                 val isSeries = item.type.equals("SERIES", ignoreCase = true)
                 val (resolvedSeason, resolvedEpisode) = if (isSeries) {
-                    val latestPos = positionRepo.getLatestSeriesPosition(sId)?.let { positionRepo.healPoisonedEntryIfNeeded(it) }
-                    val fromLatest = if (latestPos?.season != null && latestPos.episode != null &&
-                        latestPos.season >= 0 && latestPos.episode >= 0
-                    ) {
-                        latestPos.season to latestPos.episode
-                    } else null
-                    val fromItem = if (item.seasonNumber != null && item.episodeNumber != null &&
-                        item.seasonNumber >= 0 && item.episodeNumber >= 0 &&
-                        !com.frank.cleantvplayer.playback.SeriesPlaybackSequencer.isSuspectDefaultS1E1(
-                            item.title, item.seasonNumber, item.episodeNumber
+                    val details = com.frank.cleantvplayer.data.SeriesDetailsCache.getAllowStale(this@PhoneDetailsActivity, sId)
+                        ?: apiClient.getSeriesDetails(sId, authRepository.token)?.also { fresh ->
+                            if (fresh.seasons.isNotEmpty()) {
+                                com.frank.cleantvplayer.data.SeriesDetailsCache.put(this@PhoneDetailsActivity, sId, fresh)
+                            }
+                        }
+                    val target = com.frank.cleantvplayer.playback.SeriesPlaybackSequencer
+                        .resolveSeriesActionTarget(
+                            details = details,
+                            positionsForSeries = positionRepo.getPositionsForSeries(sId),
+                            explicitSeason = item.seasonNumber,
+                            explicitEpisode = item.episodeNumber
                         )
-                    ) {
-                        item.seasonNumber to item.episodeNumber
-                    } else null
-                    val fromTitle = com.frank.cleantvplayer.playback.SeriesPlaybackSequencer.parseEpisodeFromTitle(item.title)
-                    fromLatest ?: fromItem ?: fromTitle ?: run {
-                        val details = apiClient.getSeriesDetails(sId, authRepository.token)
-                        val target = com.frank.cleantvplayer.playback.SeriesPlaybackSequencer
-                            .resolveTargetEpisodeForSeries(details, positionRepo.getPositionsForSeries(sId))
-                        if (target != null) target.season to target.episodeNumber else (1 to 1)
-                    }
+                    target.season to target.episode
                 } else {
                     (item.seasonNumber ?: 1) to (item.episodeNumber ?: 1)
                 }

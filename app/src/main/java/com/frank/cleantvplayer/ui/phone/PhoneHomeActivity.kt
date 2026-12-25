@@ -301,8 +301,8 @@ class PhoneHomeActivity : FragmentActivity() {
                     val sId = item.streamId ?: -1
                     val rawPos = positionRepo.getPosition(item.id)
                     val healedPos = rawPos?.let { positionRepo.healPoisonedEntryIfNeeded(it) }
-                    val effectiveSeason = healedPos?.season ?: item.seasonNumber
-                    val effectiveEpisode = healedPos?.episode ?: item.episodeNumber
+                    val effectiveSeason = item.seasonNumber ?: healedPos?.season
+                    val effectiveEpisode = item.episodeNumber ?: healedPos?.episode
                     val targetMediaId = if (isSeries && sId > 0 && effectiveSeason != null && effectiveEpisode != null &&
                         effectiveSeason >= 0 && effectiveEpisode >= 0 &&
                         !com.frank.cleantvplayer.playback.SeriesPlaybackSequencer.isSuspectDefaultS1E1(
@@ -342,10 +342,10 @@ class PhoneHomeActivity : FragmentActivity() {
                                     val sId = item.streamId ?: -1
                                     val rawPos = positionRepo.getPosition(item.id)
                                     val healedPos = rawPos?.let { positionRepo.healPoisonedEntryIfNeeded(it) }
-                                    val effectiveSeason = healedPos?.season ?: item.seasonNumber
-                                    val effectiveEpisode = healedPos?.episode ?: item.episodeNumber
+                                    val effectiveSeason = item.seasonNumber ?: healedPos?.season
+                                    val effectiveEpisode = item.episodeNumber ?: healedPos?.episode
                                     val targetMediaId = if (isSeries && sId > 0 && effectiveSeason != null && effectiveEpisode != null &&
-                                        effectiveSeason > 0 && effectiveEpisode > 0 &&
+                                        effectiveSeason >= 0 && effectiveEpisode >= 0 &&
                                         !com.frank.cleantvplayer.playback.SeriesPlaybackSequencer.isSuspectDefaultS1E1(
                                             item.title, effectiveSeason, effectiveEpisode
                                         )
