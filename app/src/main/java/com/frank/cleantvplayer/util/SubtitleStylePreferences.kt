@@ -79,8 +79,21 @@ object SubtitleStylePreferences {
             .apply()
     }
 
+    @Volatile
+    private var cachedThaiTypeface: android.graphics.Typeface? = null
+
+    fun getThaiTypeface(context: Context): android.graphics.Typeface? {
+        cachedThaiTypeface?.let { return it }
+        return runCatching {
+            androidx.core.content.res.ResourcesCompat.getFont(
+                context.applicationContext,
+                com.frank.cleantvplayer.R.font.noto_sans_thai_subset
+            )
+        }.getOrNull()?.also { cachedThaiTypeface = it }
+    }
+
     fun getBottomPaddingFraction(context: Context): Float {
-        return if (getPosition(context) == POS_BOTTOM) 0.08f else 0.78f
+        return if (getPosition(context) == POS_BOTTOM) 0.10f else 0.78f
     }
 
     fun getFractionalTextSize(context: Context): Float {
@@ -91,7 +104,7 @@ object SubtitleStylePreferences {
         }
     }
 
-    fun getCaptionStyle(context: Context): CaptionStyleCompat {
+    fun getCaptionStyle(context: Context, useThaiFont: Boolean = false): CaptionStyleCompat {
         val fgColor = when (getColor(context)) {
             COLOR_YELLOW -> Color.parseColor("#FFEB3B")
             COLOR_CYAN -> Color.parseColor("#00E5FF")
@@ -104,13 +117,15 @@ object SubtitleStylePreferences {
             else -> Color.parseColor("#B0000000") // Translucent Black
         }
 
+        val typeface = if (useThaiFont) getThaiTypeface(context) else null
+
         return CaptionStyleCompat(
             fgColor,
             bgColor,
             Color.TRANSPARENT,
-            CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW,
+            CaptionStyleCompat.EDGE_TYPE_OUTLINE,
             Color.BLACK,
-            null
+            typeface
         )
     }
 

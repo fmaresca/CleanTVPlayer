@@ -1396,6 +1396,7 @@ class PlaybackActivity : FragmentActivity() {
                         }
                     }
                     updateSubtitleButtonLabel()
+                    applyCurrentSubtitleStyle()
                 }
 
                 override fun onPlayerError(error: PlaybackException) {
@@ -1977,11 +1978,30 @@ class PlaybackActivity : FragmentActivity() {
         dlg.show()
     }
 
+    private fun isThaiSubtitleSelected(): Boolean {
+        val groups = player?.currentTracks?.groups ?: return false
+        for (group in groups) {
+            if (group.type == androidx.media3.common.C.TRACK_TYPE_TEXT) {
+                for (i in 0 until group.length) {
+                    if (group.isTrackSelected(i)) {
+                        val fmt = group.getTrackFormat(i)
+                        val lang = fmt.language.orEmpty().lowercase()
+                        val label = fmt.label.orEmpty().lowercase()
+                        if (lang.startsWith("th") || label.contains("thai") || label.contains("[th")) {
+                            return true
+                        }
+                    }
+                }
+            }
+        }
+        return false
+    }
+
     private fun applyStyleToSubtitleView(subView: androidx.media3.ui.SubtitleView?) {
         subView ?: return
         subView.setApplyEmbeddedStyles(false)
         subView.setFractionalTextSize(SubtitleStylePreferences.getFractionalTextSize(this))
-        subView.setStyle(SubtitleStylePreferences.getCaptionStyle(this))
+        subView.setStyle(SubtitleStylePreferences.getCaptionStyle(this, useThaiFont = isThaiSubtitleSelected()))
         subView.setBottomPaddingFraction(SubtitleStylePreferences.getBottomPaddingFraction(this))
     }
 
@@ -2321,6 +2341,12 @@ class PlaybackActivity : FragmentActivity() {
                     }
                     .create()
                 trackOverlayDialog(dlg)
+                dlg.setOnShowListener {
+                    dlg.listView?.let { lv ->
+                        lv.requestFocus()
+                        lv.setSelection(if (ccOn) 1 else 0)
+                    }
+                }
                 dlg.show()
                 return@setOnClickListener
             }

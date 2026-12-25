@@ -20,8 +20,8 @@ class V116AuditFixTest {
 
     @Test
     fun buildConfig_versionIsValid() {
-        assertEquals("1.52.3", BuildConfig.VERSION_NAME)
-        assertEquals(120, BuildConfig.VERSION_CODE)
+        assertEquals("1.53.0", BuildConfig.VERSION_NAME)
+        assertEquals(121, BuildConfig.VERSION_CODE)
     }
 
     @Test

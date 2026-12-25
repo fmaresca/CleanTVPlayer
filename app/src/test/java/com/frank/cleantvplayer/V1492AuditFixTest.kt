@@ -737,14 +737,14 @@ class V1492AuditFixTest {
 
     @Test
     fun testSubtitlePositionMigrationV14922() {
-        // 1. Fresh install defaults to Bottom (0.08f)
+        // 1. Fresh install defaults to Bottom (0.10f in v1.53.0 for 10-foot TV control clearance)
         val (freshCtx, freshPrefs) = createFakeContext()
         assertEquals(
             com.frank.cleantvplayer.util.SubtitleStylePreferences.POS_BOTTOM,
             com.frank.cleantvplayer.util.SubtitleStylePreferences.getPosition(freshCtx)
         )
         assertEquals(
-            0.08f,
+            0.10f,
             com.frank.cleantvplayer.util.SubtitleStylePreferences.getBottomPaddingFraction(freshCtx),
             0.001f
         )
@@ -765,7 +765,7 @@ class V1492AuditFixTest {
             com.frank.cleantvplayer.util.SubtitleStylePreferences.getPosition(upgradeCtx)
         )
         assertEquals(
-            0.08f,
+            0.10f,
             com.frank.cleantvplayer.util.SubtitleStylePreferences.getBottomPaddingFraction(upgradeCtx),
             0.001f
         )

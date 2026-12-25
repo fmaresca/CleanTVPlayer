@@ -96,18 +96,28 @@ class ThaiSubtitleManager(
         onStatus(SubtitleStatus.Searching("Searching Thai subtitles..."))
         var authErrorMsg: String? = null
         var networkErrorMsg: String? = null
+        var lastErrorType: SubtitleErrorType? = null
 
         // Tier 1: SubDL API v1
         val tier1Result = try {
             fetchFromSubdl(query, language = "TH", outputDir = outputDir)
         } catch (ce: CancellationException) {
             throw ce
+        } catch (err: SubtitleSizeExceededException) {
+            val (t, msg) = classifySubtitleError(err, provider = "SubDL")
+            lastErrorType = t
+            networkErrorMsg = msg
+            null
         } catch (err: SubtitleHttpException) {
-            authErrorMsg = err.message
+            val (t, msg) = classifySubtitleError(err, httpCode = err.code, provider = "SubDL")
+            lastErrorType = t
+            authErrorMsg = if (t == SubtitleErrorType.AUTH_QUOTA) err.message else msg
             onStatus(SubtitleStatus.Searching(err.message))
             null
         } catch (ioe: java.io.IOException) {
-            networkErrorMsg = "Network error while searching SubDL"
+            val (t, msg) = classifySubtitleError(ioe, provider = "SubDL")
+            lastErrorType = t
+            networkErrorMsg = msg
             null
         } catch (_: Exception) {
             null
@@ -122,12 +132,21 @@ class ThaiSubtitleManager(
             fetchFromOpenSubtitles(query, language = "th", outputDir = outputDir)
         } catch (ce: CancellationException) {
             throw ce
+        } catch (err: SubtitleSizeExceededException) {
+            val (t, msg) = classifySubtitleError(err, provider = "OpenSubtitles")
+            lastErrorType = t
+            networkErrorMsg = msg
+            null
         } catch (err: SubtitleHttpException) {
-            authErrorMsg = err.message
+            val (t, msg) = classifySubtitleError(err, httpCode = err.code, provider = "OpenSubtitles")
+            lastErrorType = t
+            authErrorMsg = if (t == SubtitleErrorType.AUTH_QUOTA) err.message else msg
             onStatus(SubtitleStatus.Searching(err.message))
             null
         } catch (ioe: java.io.IOException) {
-            networkErrorMsg = networkErrorMsg ?: "Network error while searching OpenSubtitles"
+            val (t, msg) = classifySubtitleError(ioe, provider = "OpenSubtitles")
+            if (lastErrorType == null) lastErrorType = t
+            networkErrorMsg = networkErrorMsg ?: msg
             null
         } catch (_: Exception) {
             null
@@ -153,8 +172,16 @@ class ThaiSubtitleManager(
 
         if (config.geminiApiKey.isBlank()) {
             when {
-                authErrorMsg != null -> onStatus(SubtitleStatus.Error(authErrorMsg))
-                networkErrorMsg != null -> onStatus(SubtitleStatus.Error(networkErrorMsg))
+                authErrorMsg != null -> {
+                    com.frank.cleantvplayer.util.DeviceCapabilities.lastErrorClass =
+                        "Subtitle:${lastErrorType?.label ?: "Auth/Quota"}"
+                    onStatus(SubtitleStatus.Error(authErrorMsg))
+                }
+                networkErrorMsg != null -> {
+                    com.frank.cleantvplayer.util.DeviceCapabilities.lastErrorClass =
+                        "Subtitle:${lastErrorType?.label ?: "Network"}"
+                    onStatus(SubtitleStatus.Error(networkErrorMsg))
+                }
                 config.subdlApiKey.isBlank() && config.openSubtitlesApiKey.isBlank() -> onStatus(
                     SubtitleStatus.NotFound(
                         "No Thai subtitles found. SubDL/OpenSubtitles not configured; add keys in Options & Settings → Subtitle API Keys, or import a local .srt."
@@ -799,7 +826,10 @@ class ThaiSubtitleManager(
                 }
                 return null
             }
-            response.body?.bytes()
+            val bodyStream = response.body?.byteStream() ?: return null
+            val tempDir = File(cacheDir ?: outputDir, "subtitles").apply { if (!exists()) mkdirs() }
+            val tempFile = File.createTempFile("dl_", ".tmp", tempDir)
+            streamToTempFile(bodyStream, tempFile, MAX_DOWNLOAD_BYTES.toLong())
         }
 
         if (shouldRetryWithFreshAuth) {
@@ -815,27 +845,38 @@ class ThaiSubtitleManager(
             throw SubtitleHttpException(401, "Subtitle download auth failed after session refresh")
         }
 
-        if (bytes == null || bytes.isEmpty()) return null
-
-        val extracted: Pair<String, ByteArray> = if (candidate.isZipArchive || isZipHeader(bytes)) {
-            extractSubtitleFromZip(bytes, query) ?: return null
-        } else {
-            val defaultFormat = detectSubtitleFormat(candidate.label)
-                ?: detectSubtitleFormat(candidate.downloadUrl.substringBefore('?'))
-                ?: SubtitleFormat.SRT
-            defaultFormat.extension to bytes
+        if (bytes == null || !bytes.exists() || bytes.length() == 0L) {
+            bytes?.delete()
+            return null
         }
 
-        val ext = extracted.first
-        val subBytes = extracted.second
-        val safeBase = candidate.label
-            .removeSuffix(".srt")
-            .removeSuffix(".vtt")
-            .replace(Regex("[^a-zA-Z0-9._-]"), "_")
-            .take(80)
-        val rawFile = File(outputDir, "${candidate.source.name.lowercase()}_${safeBase}.$ext")
-        rawFile.writeBytes(subBytes)
-        return SubtitleEncodingNormalizer.ensureThaiUtf8File(rawFile, outputDir)
+        return try {
+            val header = ByteArray(4)
+            val headerRead = bytes.inputStream().use { it.read(header) }
+            val isZip = candidate.isZipArchive || (headerRead >= 4 && isZipHeader(header))
+            val extracted: Pair<String, ByteArray> = if (isZip) {
+                extractSubtitleFromZipFile(bytes, query) ?: return null
+            } else {
+                val defaultFormat = detectSubtitleFormat(candidate.label)
+                    ?: detectSubtitleFormat(candidate.downloadUrl.substringBefore('?'))
+                    ?: SubtitleFormat.SRT
+                defaultFormat.extension to bytes.readBytes()
+            }
+
+            val ext = extracted.first
+            val subBytes = extracted.second
+            val safeBase = candidate.label
+                .removeSuffix(".srt")
+                .removeSuffix(".vtt")
+                .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+                .take(80)
+            val rawFile = File(outputDir, "${candidate.source.name.lowercase()}_${safeBase}.$ext")
+            rawFile.writeBytes(subBytes)
+            pruneSubtitleCache(bytes.parentFile ?: outputDir)
+            SubtitleEncodingNormalizer.ensureThaiUtf8File(rawFile, outputDir)
+        } finally {
+            bytes.delete()
+        }
     }
 
     internal fun extractSrtFromZip(zipBytes: ByteArray, query: SubtitleSearchQuery): ByteArray? =
@@ -898,9 +939,29 @@ class ThaiSubtitleManager(
         maxEntryBytes: Int = MAX_ZIP_ENTRY_BYTES,
         maxTotalBytes: Int = MAX_ZIP_TOTAL_BYTES
     ): Pair<String, ByteArray>? {
+        return extractSubtitleFromZipStream(ByteArrayInputStream(zipBytes), query, maxEntryBytes, maxTotalBytes)
+    }
+
+    internal fun extractSubtitleFromZipFile(
+        zipFile: File,
+        query: SubtitleSearchQuery,
+        maxEntryBytes: Int = MAX_ZIP_ENTRY_BYTES,
+        maxTotalBytes: Int = MAX_ZIP_TOTAL_BYTES
+    ): Pair<String, ByteArray>? {
+        return zipFile.inputStream().use { fis ->
+            extractSubtitleFromZipStream(fis, query, maxEntryBytes, maxTotalBytes)
+        }
+    }
+
+    private fun extractSubtitleFromZipStream(
+        inputStream: java.io.InputStream,
+        query: SubtitleSearchQuery,
+        maxEntryBytes: Int = MAX_ZIP_ENTRY_BYTES,
+        maxTotalBytes: Int = MAX_ZIP_TOTAL_BYTES
+    ): Pair<String, ByteArray>? {
         val entries = mutableListOf<ZipSubtitleEntry>()
         var totalUncompressed = 0
-        ZipInputStream(ByteArrayInputStream(zipBytes)).use { zis ->
+        ZipInputStream(inputStream).use { zis ->
             var entry = zis.nextEntry
             while (entry != null) {
                 if (!entry.isDirectory) {
@@ -1050,10 +1111,118 @@ class ThaiSubtitleManager(
     private fun SubdlUnpackFile.langOrDefault(fallback: String): String =
         language?.takeIf { it.isNotBlank() } ?: fallback
 
+    enum class SubtitleErrorType(val label: String) {
+        OFFLINE("Offline / No Network"),
+        DNS("DNS Resolution Failed"),
+        TIMEOUT("Connection Timed Out"),
+        TLS("TLS / Certificate Error"),
+        AUTH_QUOTA("API Key / Rate Limit / Auth Error"),
+        SIZE_EXCEEDED("Download Size Limit Exceeded"),
+        NOT_FOUND("No Subtitles Found"),
+        OTHER("Subtitle Error")
+    }
+
+    class SubtitleSizeExceededException(message: String) : java.io.IOException(message)
+
     companion object {
-        const val MAX_ZIP_ENTRY_BYTES = 5 * 1024 * 1024
-        const val MAX_ZIP_TOTAL_BYTES = 10 * 1024 * 1024
+        const val MAX_DOWNLOAD_BYTES = 2 * 1024 * 1024 // 2 MB raw download cap
+        const val MAX_ZIP_ENTRY_BYTES = 4 * 1024 * 1024 // 4 MB decompressed entry cap
+        const val MAX_ZIP_TOTAL_BYTES = 4 * 1024 * 1024 // 4 MB total decompressed cap
+        const val MAX_CACHE_FILES = 20
+        const val MAX_CACHE_DIR_BYTES = 10L * 1024L * 1024L
         const val OPENSUBTITLES_ATTRIBUTION = "Subtitles provided by OpenSubtitles.com"
+
+        fun classifySubtitleError(
+            throwable: Throwable?,
+            httpCode: Int? = null,
+            provider: String = "Subtitle service"
+        ): Pair<SubtitleErrorType, String> {
+            if (httpCode != null) {
+                return when (httpCode) {
+                    401, 403 -> SubtitleErrorType.AUTH_QUOTA to "$provider auth failed (HTTP $httpCode). Check API key in Settings."
+                    429 -> SubtitleErrorType.AUTH_QUOTA to formatQuotaMessage(httpCode, provider)
+                    404 -> SubtitleErrorType.NOT_FOUND to "No subtitles found on $provider."
+                    else -> SubtitleErrorType.OTHER to "$provider error (HTTP $httpCode)"
+                }
+            }
+            return when (throwable) {
+                is SubtitleSizeExceededException ->
+                    SubtitleErrorType.SIZE_EXCEEDED to (throwable.message ?: "Subtitle file exceeded 2 MB safety limit")
+                is java.net.UnknownHostException ->
+                    SubtitleErrorType.DNS to "DNS lookup failed for $provider. Check internet/DNS settings."
+                is java.net.SocketTimeoutException ->
+                    SubtitleErrorType.TIMEOUT to "$provider connection timed out. Please try again."
+                is javax.net.ssl.SSLException ->
+                    SubtitleErrorType.TLS to "TLS/certificate error connecting to $provider."
+                is java.net.ConnectException, is java.net.NoRouteToHostException ->
+                    SubtitleErrorType.OFFLINE to "No network connection while reaching $provider."
+                is java.io.IOException -> {
+                    val m = throwable.message.orEmpty().lowercase(Locale.US)
+                    when {
+                        "network is unreachable" in m || "offline" in m || "failed to connect" in m ->
+                            SubtitleErrorType.OFFLINE to "No network connection while reaching $provider."
+                        "unable to resolve host" in m ->
+                            SubtitleErrorType.DNS to "DNS lookup failed for $provider. Check internet/DNS settings."
+                        "timeout" in m || "timed out" in m ->
+                            SubtitleErrorType.TIMEOUT to "$provider connection timed out. Please try again."
+                        "ssl" in m || "tls" in m || "handshake" in m || "cert" in m ->
+                            SubtitleErrorType.TLS to "TLS/certificate error connecting to $provider."
+                        else -> SubtitleErrorType.OTHER to "Network error while contacting $provider."
+                    }
+                }
+                else -> SubtitleErrorType.OTHER to "Subtitle error while contacting $provider."
+            }
+        }
+
+        fun streamToTempFile(
+            input: java.io.InputStream,
+            destFile: File,
+            maxBytes: Long = MAX_DOWNLOAD_BYTES.toLong()
+        ): File {
+            destFile.parentFile?.let { if (!it.exists()) it.mkdirs() }
+            try {
+                destFile.outputStream().use { out ->
+                    val buffer = ByteArray(8192)
+                    var total = 0L
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read <= 0) break
+                        total += read
+                        if (total > maxBytes) {
+                            throw SubtitleSizeExceededException(
+                                "Subtitle download exceeded ${maxBytes / (1024L * 1024L)} MB safety limit"
+                            )
+                        }
+                        out.write(buffer, 0, read)
+                    }
+                }
+                return destFile
+            } catch (t: Throwable) {
+                runCatching { destFile.delete() }
+                throw t
+            }
+        }
+
+        fun pruneSubtitleCache(
+            dir: File,
+            maxFiles: Int = MAX_CACHE_FILES,
+            maxBytes: Long = MAX_CACHE_DIR_BYTES
+        ): Int {
+            if (!dir.exists() || !dir.isDirectory) return 0
+            val files = dir.listFiles()?.filter { it.isFile }?.sortedByDescending { it.lastModified() }
+                ?: return 0
+            var deleted = 0
+            var runningBytes = 0L
+            files.forEachIndexed { idx, f ->
+                val len = f.length()
+                if (idx >= maxFiles || runningBytes + len > maxBytes) {
+                    if (runCatching { f.delete() }.getOrDefault(false)) deleted++
+                } else {
+                    runningBytes += len
+                }
+            }
+            return deleted
+        }
 
         fun formatQuotaMessage(code: Int, provider: String): String =
             if (code == 429) "$provider quota/rate limit reached (HTTP 429). Please try again later."
@@ -1188,6 +1357,12 @@ class ThaiSubtitleManager(
                     }
                 }
                 .create()
+            dlg.setOnShowListener {
+                dlg.listView?.let { lv ->
+                    lv.requestFocus()
+                    lv.setSelection(0)
+                }
+            }
             onDialogCreated?.invoke(dlg)
             dlg.show()
         }
