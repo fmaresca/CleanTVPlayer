@@ -389,7 +389,7 @@ class PhoneDetailsActivity : FragmentActivity() {
         val item = mediaItem ?: return
         val isSeries = item.type.equals("SERIES", ignoreCase = true)
         val sId = item.streamId ?: -1
-        val (targetSeason, targetEpisode) = if (isSeries && sId > 0) {
+        val (targetSeason, targetEpisode, shouldClearSavedPosition) = if (isSeries && sId > 0) {
             val cachedDetails = com.frank.cleantvplayer.data.SeriesDetailsCache.getAllowStale(this, sId)
             val resolved = com.frank.cleantvplayer.playback.SeriesPlaybackSequencer
                 .resolveSeriesActionTarget(
@@ -398,8 +398,12 @@ class PhoneDetailsActivity : FragmentActivity() {
                     explicitSeason = item.seasonNumber,
                     explicitEpisode = item.episodeNumber
                 )
-            resolved.season to resolved.episode
-        } else item.seasonNumber to item.episodeNumber
+            val canClear = !resolved.isReplay && (
+                resolved.label.startsWith("▶ Resume") ||
+                    resolved.label.startsWith("▶ Play Next")
+                )
+            Triple(resolved.season, resolved.episode, canClear)
+        } else Triple(item.seasonNumber, item.episodeNumber, true)
         val targetMediaId = if (isSeries && sId > 0 && targetSeason != null && targetEpisode != null &&
             targetSeason >= 0 && targetEpisode >= 0 &&
             !com.frank.cleantvplayer.playback.SeriesPlaybackSequencer.isSuspectDefaultS1E1(
@@ -410,7 +414,7 @@ class PhoneDetailsActivity : FragmentActivity() {
                 sId, targetSeason, targetEpisode
             )
         } else getItemId()
-        if (restart && targetMediaId.isNotBlank()) {
+        if (restart && shouldClearSavedPosition && targetMediaId.isNotBlank()) {
             positionRepo.clearCanonicalAndLegacy(sId, targetMediaId)
         }
         val intent = Intent(this, PlaybackActivity::class.java).apply {
@@ -592,12 +596,19 @@ class PhoneDetailsActivity : FragmentActivity() {
             lifecycleScope.launch(Dispatchers.IO) {
                 val isSeries = item.type.equals("SERIES", ignoreCase = true)
                 val (resolvedSeason, resolvedEpisode) = if (isSeries) {
-                    val details = com.frank.cleantvplayer.data.SeriesDetailsCache.getAllowStale(this@PhoneDetailsActivity, sId)
-                        ?: apiClient.getSeriesDetails(sId, authRepository.token)?.also { fresh ->
-                            if (fresh.seasons.isNotEmpty()) {
-                                com.frank.cleantvplayer.data.SeriesDetailsCache.put(this@PhoneDetailsActivity, sId, fresh)
-                            }
-                        }
+                    val details = com.frank.cleantvplayer.data.SeriesDetailsCache.fetchWithRelogin(
+                        context = this@PhoneDetailsActivity,
+                        streamId = sId,
+                        initialToken = authRepository.token,
+                        hasSavedCredentials = authRepository.hasSavedCredentials(),
+                        login = {
+                            val u = authRepository.getSavedUsername().orEmpty()
+                            val p = authRepository.getSavedPassword().orEmpty()
+                            if (u.isNotBlank() && p.isNotBlank()) authRepository.login(u, p).token.orEmpty() else ""
+                        },
+                        fetch = { tok -> apiClient.getSeriesDetails(sId, tok) },
+                        allowStaleFallback = true
+                    )
                     val target = com.frank.cleantvplayer.playback.SeriesPlaybackSequencer
                         .resolveSeriesActionTarget(
                             details = details,

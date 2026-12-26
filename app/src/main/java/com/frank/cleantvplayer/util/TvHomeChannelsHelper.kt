@@ -124,4 +124,30 @@ object TvHomeChannelsHelper {
             }
         }
     }
+
+    /**
+     * Removes any stale Android TV Watch Next card for [streamId] (e.g. on confirmed series finale).
+     */
+    fun removeSeriesWatchNext(context: Context, streamId: Int) {
+        if (streamId <= 0) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        if (!DeviceModeManager.isTv(context)) return
+        val dedupeKey = "series_$streamId"
+        scope.launch {
+            watchNextMutex.withLock {
+                repeat(2) { attempt ->
+                    val ok = runCatching {
+                        context.contentResolver.delete(
+                            TvContractCompat.WatchNextPrograms.CONTENT_URI,
+                            "${TvContractCompat.WatchNextPrograms.COLUMN_INTERNAL_PROVIDER_ID} = ?",
+                            arrayOf(dedupeKey)
+                        )
+                        true
+                    }.getOrDefault(false)
+                    if (ok) return@withLock
+                    if (attempt == 0) Thread.sleep(50L)
+                }
+            }
+        }
+    }
 }

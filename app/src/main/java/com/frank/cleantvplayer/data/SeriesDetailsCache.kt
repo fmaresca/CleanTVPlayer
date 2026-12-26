@@ -138,4 +138,63 @@ object SeriesDetailsCache {
     fun clearMemoryForTest() {
         memory.clear()
     }
+
+    /**
+     * Unified cache-miss fetch with blank-token login + 1 expired-token re-login retry.
+     * Caches only non-empty seasons via [put].
+     */
+    suspend fun fetchWithRelogin(
+        context: Context?,
+        streamId: Int,
+        initialToken: String,
+        hasSavedCredentials: Boolean,
+        login: suspend () -> String,
+        fetch: suspend (token: String) -> ListSeason?,
+        allowStaleFallback: Boolean = false
+    ): ListSeason? {
+        if (streamId <= 0) return null
+        get(context, streamId)?.let { return it }
+        var token = initialToken
+        if (token.isBlank() && hasSavedCredentials) {
+            token = try {
+                login()
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (_: Exception) {
+                ""
+            }
+        }
+        if (token.isNotBlank()) {
+            var fetched = try {
+                fetch(token)
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (_: Exception) {
+                null
+            }
+            if ((fetched == null || fetched.seasons.isEmpty()) && hasSavedCredentials) {
+                val refreshedToken = try {
+                    login()
+                } catch (ce: kotlinx.coroutines.CancellationException) {
+                    throw ce
+                } catch (_: Exception) {
+                    ""
+                }
+                if (refreshedToken.isNotBlank()) {
+                    fetched = try {
+                        fetch(refreshedToken)
+                    } catch (ce: kotlinx.coroutines.CancellationException) {
+                        throw ce
+                    } catch (_: Exception) {
+                        null
+                    }
+                }
+            }
+            if (fetched != null && fetched.seasons.isNotEmpty()) {
+                put(context, streamId, fetched)
+                return fetched
+            }
+        }
+        return if (allowStaleFallback) getAllowStale(context, streamId) else null
+    }
 }

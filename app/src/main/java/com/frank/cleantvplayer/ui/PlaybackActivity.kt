@@ -114,6 +114,8 @@ class PlaybackActivity : FragmentActivity() {
     private var error90Latched: Boolean = false
     private var explicitPipRequested: Boolean = false
     private var episodeEndedHandled: Boolean = false
+    private var autoplayExplicitlyCancelled: Boolean = false
+    private var finaleResolvedForGeneration: Long = -1L
     private var resolveStreamJob: Job? = null
     private var resolveStreamJob2: Job? = null
     private val pane2ZapGeneration = java.util.concurrent.atomic.AtomicLong(0L)
@@ -528,6 +530,8 @@ class PlaybackActivity : FragmentActivity() {
         epgBannerGeneration.incrementAndGet()
         pane2ZapGeneration.incrementAndGet()
         episodeEndedHandled = false
+        autoplayExplicitlyCancelled = false
+        finaleResolvedForGeneration = -1L
         nearEndPrefetchTriggered = false
         error90Latched = false
         nextEpisodeTransitionInFlight = false
@@ -709,6 +713,8 @@ class PlaybackActivity : FragmentActivity() {
 
     private fun startPlaybackFromIntent(intent: Intent) {
         episodeEndedHandled = false
+        autoplayExplicitlyCancelled = false
+        finaleResolvedForGeneration = -1L
         nearEndPrefetchTriggered = false
         error90Latched = false
         nextEpisodeTransitionInFlight = false
@@ -1211,12 +1217,14 @@ class PlaybackActivity : FragmentActivity() {
         if (::binding.isInitialized && mediaType.equals("SERIES", ignoreCase = true) && streamId > 0) {
             val countdownActive = nextEpisodeCountdownJob?.isActive == true
             val cardVisible = binding.layoutNextEpisode.visibility == View.VISIBLE
+            val finaleResolved = finaleResolvedForGeneration == epgZapGeneration.get()
             if (cardVisible && !countdownActive) {
-                if (binding.tvNextEpisodeCountdown.text?.toString() != "Up Next ready") {
+                if (!autoplayExplicitlyCancelled && binding.tvNextEpisodeCountdown.text?.toString() != "Up Next ready") {
                     binding.tvNextEpisodeCountdown.text = "Up Next ready"
                     binding.btnPlayNextNow.requestFocus()
                 }
             } else if (!cardVisible && !countdownActive && episodeEndedHandled &&
+                !autoplayExplicitlyCancelled && !finaleResolved &&
                 hasKnownEpisodeIdentity && endedResolveJob?.isActive != true
             ) {
                 Log.d("DaoTV-Autoplay", "onResume re-resolving Up Next ready card after Home-during-fetch")
@@ -2382,16 +2390,21 @@ class PlaybackActivity : FragmentActivity() {
         seriesDetailsPrefetchJob?.cancel()
         val snapGen = epgZapGeneration.get()
         seriesDetailsPrefetchJob = lifecycleScope.launch(Dispatchers.IO) {
-            if (com.frank.cleantvplayer.data.SeriesDetailsCache.get(this@PlaybackActivity, targetStreamId) != null) {
-                return@launch
-            }
-            val token = AuthRepository(this@PlaybackActivity).token
-            if (token.isBlank()) return@launch
-            val fetched = runCatching {
-                MediaApiClient.getInstance(this@PlaybackActivity).getSeriesDetails(targetStreamId, token)
-            }.getOrNull()
+            val authRepo = AuthRepository(this@PlaybackActivity)
+            val fetched = com.frank.cleantvplayer.data.SeriesDetailsCache.fetchWithRelogin(
+                context = this@PlaybackActivity,
+                streamId = targetStreamId,
+                initialToken = authRepo.token,
+                hasSavedCredentials = authRepo.hasSavedCredentials(),
+                login = {
+                    val u = authRepo.getSavedUsername().orEmpty()
+                    val p = authRepo.getSavedPassword().orEmpty()
+                    if (u.isNotBlank() && p.isNotBlank()) authRepo.login(u, p).token.orEmpty() else ""
+                },
+                fetch = { tok -> MediaApiClient.getInstance(this@PlaybackActivity).getSeriesDetails(targetStreamId, tok) },
+                allowStaleFallback = false
+            )
             if (fetched != null && fetched.seasons.isNotEmpty()) {
-                com.frank.cleantvplayer.data.SeriesDetailsCache.put(this@PlaybackActivity, targetStreamId, fetched)
                 Log.d("DaoTV-Autoplay", "Prefetched series details id=$targetStreamId seasons=${fetched.seasons.size} gen=$snapGen")
             }
         }
@@ -2405,61 +2418,20 @@ class PlaybackActivity : FragmentActivity() {
             snap.episode == seriesEpisode
 
     private suspend fun loadSeriesDetailsWithCacheAndFallback(targetStreamId: Int): com.frank.cleantvplayer.data.ListSeason? {
-        com.frank.cleantvplayer.data.SeriesDetailsCache.get(this, targetStreamId)?.let { return it }
         val authRepo = AuthRepository(this)
-        var token = authRepo.token
-        val hasCreds = authRepo.hasSavedCredentials()
-        if (token.isBlank() && hasCreds) {
-            val u = authRepo.getSavedUsername().orEmpty()
-            val p = authRepo.getSavedPassword().orEmpty()
-            if (u.isNotBlank() && p.isNotBlank()) {
-                token = try {
-                    authRepo.login(u, p).token.orEmpty()
-                } catch (ce: kotlinx.coroutines.CancellationException) {
-                    throw ce
-                } catch (_: Exception) {
-                    ""
-                }
-            }
-        }
-        if (token.isNotBlank()) {
-            var fetched = try {
-                MediaApiClient.getInstance(this).getSeriesDetails(targetStreamId, token)
-            } catch (ce: kotlinx.coroutines.CancellationException) {
-                throw ce
-            } catch (_: Exception) {
-                null
-            }
-            // M1: expired non-blank token -> 1 saved-credential refresh + 1 retry
-            if ((fetched == null || fetched.seasons.isEmpty()) && hasCreds) {
+        return com.frank.cleantvplayer.data.SeriesDetailsCache.fetchWithRelogin(
+            context = this,
+            streamId = targetStreamId,
+            initialToken = authRepo.token,
+            hasSavedCredentials = authRepo.hasSavedCredentials(),
+            login = {
                 val u = authRepo.getSavedUsername().orEmpty()
                 val p = authRepo.getSavedPassword().orEmpty()
-                if (u.isNotBlank() && p.isNotBlank()) {
-                    val refreshedToken = try {
-                        authRepo.login(u, p).token.orEmpty()
-                    } catch (ce: kotlinx.coroutines.CancellationException) {
-                        throw ce
-                    } catch (_: Exception) {
-                        ""
-                    }
-                    if (refreshedToken.isNotBlank()) {
-                        fetched = try {
-                            MediaApiClient.getInstance(this).getSeriesDetails(targetStreamId, refreshedToken)
-                        } catch (ce: kotlinx.coroutines.CancellationException) {
-                            throw ce
-                        } catch (_: Exception) {
-                            null
-                        }
-                    }
-                }
-            }
-            if (fetched != null && fetched.seasons.isNotEmpty()) {
-                com.frank.cleantvplayer.data.SeriesDetailsCache.put(this, targetStreamId, fetched)
-                return fetched
-            }
-        }
-        // Offline / error fallback: accept stale cache capped at 30 days
-        return com.frank.cleantvplayer.data.SeriesDetailsCache.getAllowStale(this, targetStreamId)
+                if (u.isNotBlank() && p.isNotBlank()) authRepo.login(u, p).token.orEmpty() else ""
+            },
+            fetch = { tok -> MediaApiClient.getInstance(this).getSeriesDetails(targetStreamId, tok) },
+            allowStaleFallback = true
+        )
     }
 
     private fun captureEpisodeSnapshot(): EpisodeSnapshot = EpisodeSnapshot(
@@ -2485,7 +2457,13 @@ class PlaybackActivity : FragmentActivity() {
             val details = loadSeriesDetailsWithCacheAndFallback(snap.streamId) ?: return@launch
             if (!isSnapshotCurrent(snap)) return@launch
             val nextEp = com.frank.cleantvplayer.playback.SeriesPlaybackSequencer
-                .findNextEpisode(details, snap.season, snap.episode) ?: return@launch
+                .findNextEpisode(details, snap.season, snap.episode)
+            if (nextEp == null) {
+                finaleResolvedForGeneration = snap.generation
+                TvHomeChannelsHelper.removeSeriesWatchNext(this@PlaybackActivity, snap.streamId)
+                Log.d("DaoTV-Autoplay", "Series finale confirmed id=${snap.streamId} S${snap.season}E${snap.episode} gen=${snap.generation}")
+                return@launch
+            }
             if (!isSnapshotCurrent(snap)) return@launch
             val nextTitle = "${snap.baseTitle} - S${nextEp.season}E${nextEp.episodeNumber}: ${nextEp.name}"
             val nextPoster = nextEp.cover ?: nextEp.backdrop ?: snap.posterUrl
@@ -2535,7 +2513,13 @@ class PlaybackActivity : FragmentActivity() {
                 return@launch
             }
             val nextEp = com.frank.cleantvplayer.playback.SeriesPlaybackSequencer
-                .findNextEpisode(details, snap.season, snap.episode) ?: return@launch
+                .findNextEpisode(details, snap.season, snap.episode)
+            if (nextEp == null) {
+                finaleResolvedForGeneration = snap.generation
+                TvHomeChannelsHelper.removeSeriesWatchNext(this@PlaybackActivity, snap.streamId)
+                Log.d("DaoTV-Autoplay", "Series finale confirmed id=${snap.streamId} S${snap.season}E${snap.episode} gen=${snap.generation}")
+                return@launch
+            }
             if (!isSnapshotCurrent(snap)) return@launch
 
             val nextTitle = "${snap.baseTitle} - S${nextEp.season}E${nextEp.episodeNumber}: ${nextEp.name}"
@@ -2586,6 +2570,7 @@ class PlaybackActivity : FragmentActivity() {
             }
         }
         binding.btnCancelNext.setOnClickListener {
+            autoplayExplicitlyCancelled = true
             nextEpisodeCountdownJob?.cancel()
             nextEpisodeCountdownJob = null
             binding.tvNextEpisodeCountdown.text = "Autoplay cancelled"
@@ -2994,6 +2979,8 @@ class PlaybackActivity : FragmentActivity() {
         val belowEndThreshold = durationMs > 0L && (targetMs.toDouble() / durationMs.toDouble()) < 0.95
         if (cancelledCountdown || belowEndThreshold) {
             episodeEndedHandled = false
+            autoplayExplicitlyCancelled = false
+            finaleResolvedForGeneration = -1L
             nearEndPrefetchTriggered = false
             error90Latched = false
         }
@@ -3009,6 +2996,11 @@ class PlaybackActivity : FragmentActivity() {
 
     private fun seekForwardMs(stepMs: Long) {
         val currentExo = player ?: return
+        if (nextEpisodeCountdownJob?.isActive == true) {
+            nextEpisodeCountdownJob?.cancel()
+            nextEpisodeCountdownJob = null
+            Log.d("DaoTV-Autoplay", "Seek-forward cancelled active countdown")
+        }
         val dur = if (currentExo.duration > 0) currentExo.duration else Long.MAX_VALUE
         val target = (currentExo.currentPosition + stepMs).coerceAtMost(dur)
         currentExo.seekTo(target)
@@ -3131,6 +3123,7 @@ class PlaybackActivity : FragmentActivity() {
                 if (binding.layoutNextEpisode.visibility == View.VISIBLE) {
                     if (nextEpisodeCountdownJob?.isActive == true) {
                         // M4: BACK cancels countdown and keeps static Play Next focused
+                        autoplayExplicitlyCancelled = true
                         nextEpisodeCountdownJob?.cancel()
                         nextEpisodeCountdownJob = null
                         binding.tvNextEpisodeCountdown.text = "Autoplay cancelled"

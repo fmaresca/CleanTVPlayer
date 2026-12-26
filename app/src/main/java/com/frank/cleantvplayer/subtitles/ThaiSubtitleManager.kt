@@ -643,6 +643,14 @@ class ThaiSubtitleManager(
         val formattedSrt = SrtParser.format(translatedCues)
         targetFile.parentFile?.mkdirs()
         AtomicFileHelper.writeTextAtomic(targetFile, formattedSrt)
+        targetFile.parentFile?.let { dir ->
+            pruneSubtitleCache(
+                dir = dir,
+                maxFiles = MAX_CACHE_FILES,
+                maxBytes = MAX_CACHE_DIR_BYTES,
+                preserveFile = targetFile
+            )
+        }
         return targetFile
     }
 
@@ -873,7 +881,14 @@ class ThaiSubtitleManager(
             val rawFile = File(outputDir, "${candidate.source.name.lowercase()}_${safeBase}.$ext")
             rawFile.writeBytes(subBytes)
             pruneSubtitleCache(bytes.parentFile ?: outputDir)
-            SubtitleEncodingNormalizer.ensureThaiUtf8File(rawFile, outputDir)
+            val finalFile = SubtitleEncodingNormalizer.ensureThaiUtf8File(rawFile, outputDir)
+            pruneSubtitleCache(
+                dir = outputDir,
+                maxFiles = MAX_CACHE_FILES,
+                maxBytes = MAX_CACHE_DIR_BYTES,
+                preserveFile = finalFile
+            )
+            finalFile
         } finally {
             bytes.delete()
         }
@@ -1206,18 +1221,33 @@ class ThaiSubtitleManager(
         fun pruneSubtitleCache(
             dir: File,
             maxFiles: Int = MAX_CACHE_FILES,
-            maxBytes: Long = MAX_CACHE_DIR_BYTES
+            maxBytes: Long = MAX_CACHE_DIR_BYTES,
+            preserveFile: File? = null
         ): Int {
             if (!dir.exists() || !dir.isDirectory) return 0
             val files = dir.listFiles()?.filter { it.isFile }?.sortedByDescending { it.lastModified() }
                 ?: return 0
+            val preservePath = preserveFile?.let { runCatching { it.canonicalPath }.getOrDefault(it.absolutePath) }
             var deleted = 0
+            var keptCount = 0
             var runningBytes = 0L
-            files.forEachIndexed { idx, f ->
+            val preservedInDir = if (preservePath != null) {
+                files.firstOrNull { f ->
+                    val fp = runCatching { f.canonicalPath }.getOrDefault(f.absolutePath)
+                    fp == preservePath
+                }
+            } else null
+            if (preservedInDir != null) {
+                keptCount = 1
+                runningBytes = preservedInDir.length()
+            }
+            files.forEach { f ->
+                if (preservedInDir != null && f === preservedInDir) return@forEach
                 val len = f.length()
-                if (idx >= maxFiles || runningBytes + len > maxBytes) {
+                if (keptCount >= maxFiles || runningBytes + len > maxBytes) {
                     if (runCatching { f.delete() }.getOrDefault(false)) deleted++
                 } else {
+                    keptCount++
                     runningBytes += len
                 }
             }

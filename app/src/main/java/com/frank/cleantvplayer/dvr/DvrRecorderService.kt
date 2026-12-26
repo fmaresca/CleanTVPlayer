@@ -199,7 +199,13 @@ class DvrRecorderService : Service() {
         private const val RESULT_NOTIFICATION_BASE_ID = 2100
         private const val SECONDARY_PROGRESS_BASE_ID = 2010
         private const val MIN_FREE_BYTES = 50L * 1024L * 1024L
+        internal const val MIN_RECORDING_FREE_BYTES = 1536L * 1024L * 1024L // 1.5 GiB safety floor
         private const val STORAGE_CHECK_INTERVAL_MS = 30_000L
+
+        internal fun hasSufficientRecordingSpace(
+            availableBytes: Long,
+            minBytes: Long = MIN_RECORDING_FREE_BYTES
+        ): Boolean = availableBytes >= minBytes
     }
 
     override fun onCreate() {
@@ -756,6 +762,21 @@ class DvrRecorderService : Service() {
 
         val dvrDir = getExternalFilesDir("DVR") ?: File(filesDir, "DVR")
         if (!dvrDir.exists()) dvrDir.mkdirs()
+
+        val availBytes = try {
+            StatFs(dvrDir.path).availableBytes
+        } catch (_: Exception) {
+            Long.MAX_VALUE
+        }
+        if (!hasSufficientRecordingSpace(availBytes)) {
+            val availMb = (availBytes / (1024L * 1024L)).coerceAtLeast(0L)
+            val msg = "Low storage (${availMb} MB free). Need at least 1.5 GB free to record."
+            showResultNotification("Recording cancelled", "$title: $msg")
+            withContext(Dispatchers.Main) {
+                android.widget.Toast.makeText(applicationContext, msg, android.widget.Toast.LENGTH_LONG).show()
+            }
+            return
+        }
 
         val sanitizedTitle = title.replace(Regex("[^a-zA-Z0-9.-]"), "_")
         val timestamp = System.currentTimeMillis()

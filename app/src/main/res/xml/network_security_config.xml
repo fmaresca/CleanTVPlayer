@@ -15,9 +15,8 @@
 
     <!-- Scoped ISRG Root X1 anchor for Fire OS 6 (Android 7.1) subtitle/metadata hosts ONLY -->
     <domain-config cleartextTrafficPermitted="false">
-        <domain includeSubdomains="false">api.subdl.com</domain>
-        <domain includeSubdomains="false">dl.subdl.com</domain>
-        <domain includeSubdomains="false">api.opensubtitles.com</domain>
+        <domain includeSubdomains="true">subdl.com</domain>
+        <domain includeSubdomains="true">opensubtitles.com</domain>
         <domain includeSubdomains="false">api.tvmaze.com</domain>
         <domain includeSubdomains="false">www.tvmaze.com</domain>
         <domain includeSubdomains="false">iptv-org.github.io</domain>
