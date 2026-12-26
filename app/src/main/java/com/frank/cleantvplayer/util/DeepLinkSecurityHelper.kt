@@ -202,6 +202,12 @@ object DeepLinkSecurityHelper {
         val requestProperties: Map<String, String>
     )
 
+    /**
+     * Strips CR/LF control characters and trims header values to prevent HTTP header injection.
+     */
+    fun sanitizeHeaderValue(raw: String?): String? =
+        raw?.replace("\r", "")?.replace("\n", "")?.trim()?.takeIf { it.isNotEmpty() }
+
     fun resolvePlaybackHeaders(
         streamUrl: String?,
         configuredHosts: Set<String>,
@@ -213,14 +219,17 @@ object DeepLinkSecurityHelper {
         if (isUntrustedExternal) {
             return ScopedPlaybackHeaders(userAgent = "DaoTV/External", requestProperties = emptyMap())
         }
+        val cleanCustomUa = sanitizeHeaderValue(customUserAgent)
+        val cleanProviderUa = sanitizeHeaderValue(providerUserAgent) ?: "DaoTV/External"
+        val cleanReferrer = sanitizeHeaderValue(customReferrer)
         val isProviderHost = streamUrl.isNullOrBlank() || isHostMatchingProvider(streamUrl, configuredHosts)
         val ua = when {
-            !customUserAgent.isNullOrBlank() -> customUserAgent
-            isProviderHost -> providerUserAgent
+            cleanCustomUa != null -> cleanCustomUa
+            isProviderHost -> cleanProviderUa
             else -> "DaoTV/External"
         }
-        val props = if (!customReferrer.isNullOrBlank()) {
-            mapOf("Referer" to customReferrer)
+        val props = if (cleanReferrer != null) {
+            mapOf("Referer" to cleanReferrer)
         } else {
             emptyMap()
         }

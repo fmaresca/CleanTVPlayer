@@ -356,11 +356,7 @@ class VideoDetailsFragment : DetailsSupportFragment() {
                                 explicitSeason = item.seasonNumber,
                                 explicitEpisode = item.episodeNumber
                             )
-                        val canClear = !resolved.isReplay && (
-                            resolved.label.startsWith("▶ Resume") ||
-                                resolved.label.startsWith("▶ Play Next")
-                            )
-                        Triple(resolved.season, resolved.episode, canClear)
+                        Triple(resolved.season, resolved.episode, resolved.isClearableForRestart)
                     } else if (isSeries) {
                         Triple(item.seasonNumber, item.episodeNumber, true)
                     } else Triple(null, null, true)
@@ -569,6 +565,7 @@ class VideoDetailsFragment : DetailsSupportFragment() {
 
     private fun loadSeriesSeasonsAndEpisodes(seriesItem: MediaItem) {
         val seriesCode = seriesItem.streamId ?: return
+        userMovedDpadFocus = false
         lifecycleScope.launch(Dispatchers.IO) {
             try {
                 val authRepo = AuthRepository(requireContext())

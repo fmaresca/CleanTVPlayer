@@ -20,16 +20,21 @@ data class LiveChannelEntry(
     val isImported: Boolean = false
 )
 
-/** 2-channel ring buffer for instant Previous-Channel toggle in Live TV. */
+/** 2-channel ring buffer for instant Previous-Channel toggle in Live TV (with repeat debounce). */
 class LiveChannelRingBuffer {
     private var current: LiveChannelEntry? = null
     private var previous: LiveChannelEntry? = null
+    private var lastFlipMs: Long = 0L
 
     fun record(entry: LiveChannelEntry) {
         val cur = current
         if (cur != null && cur.streamId == entry.streamId && cur.streamUrl == entry.streamUrl) return
         if (cur != null) previous = cur
         current = entry
+    }
+
+    fun seedIfEmpty(entry: LiveChannelEntry) {
+        if (current == null) current = entry
     }
 
     fun peekPrevious(): LiveChannelEntry? = previous
@@ -42,9 +47,39 @@ class LiveChannelRingBuffer {
         return prev
     }
 
+    fun flipDebounced(nowMs: Long, minIntervalMs: Long = 250L): LiveChannelEntry? {
+        if (nowMs - lastFlipMs < minIntervalMs) return null
+        val flipped = flip() ?: return null
+        lastFlipMs = nowMs
+        return flipped
+    }
+
     fun clear() {
         current = null
         previous = null
+        lastFlipMs = 0L
+    }
+}
+
+/**
+ * Pure-Kotlin helper that builds the active Live TV zap list preserving order,
+ * excluding hidden channels and duplicates.
+ */
+object LiveZapListBuilder {
+    fun build(
+        items: List<LiveChannelEntry>,
+        hiddenKeys: Set<String> = emptySet(),
+        dedupe: Boolean = true
+    ): List<LiveChannelEntry> {
+        val seen = HashSet<String>()
+        val result = ArrayList<LiveChannelEntry>(items.size)
+        for (item in items) {
+            val key = if (item.streamId > 0) "id:${item.streamId}" else "url:${item.streamUrl.trim().lowercase()}"
+            if (key in hiddenKeys || item.streamId.toString() in hiddenKeys) continue
+            if (dedupe && !seen.add(key)) continue
+            result.add(item)
+        }
+        return result
     }
 }
 

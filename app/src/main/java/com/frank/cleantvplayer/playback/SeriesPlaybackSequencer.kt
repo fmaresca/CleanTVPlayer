@@ -257,8 +257,13 @@ object SeriesPlaybackSequencer {
         val season: Int,
         val episode: Int,
         val label: String,
-        val isReplay: Boolean = false
-    )
+        val isReplay: Boolean = false,
+        val isInProgress: Boolean = false,
+        val isUpNext: Boolean = false
+    ) {
+        val isClearableForRestart: Boolean
+            get() = !isReplay && (isInProgress || isUpNext)
+    }
 
     /**
      * M5: Single unified resolver guaranteeing Play button label and Play/Restart/External action
@@ -276,14 +281,24 @@ object SeriesPlaybackSequencer {
                 it.season != null && it.episode != null && it.season >= 0 && it.episode >= 0
         }
         if (inProgress != null) {
-            return ResolvedSeriesTarget(inProgress.season!!, inProgress.episode!!, "▶ Resume S${inProgress.season}E${inProgress.episode}")
+            return ResolvedSeriesTarget(
+                inProgress.season!!,
+                inProgress.episode!!,
+                "▶ Resume S${inProgress.season}E${inProgress.episode}",
+                isInProgress = true
+            )
         }
         val upNext = sortedPositions.firstOrNull {
             it.isUpNext && !it.isWatched &&
                 it.season != null && it.episode != null && it.season >= 0 && it.episode >= 0
         }
         if (upNext != null) {
-            return ResolvedSeriesTarget(upNext.season!!, upNext.episode!!, "▶ Play Next: S${upNext.season}E${upNext.episode}")
+            return ResolvedSeriesTarget(
+                upNext.season!!,
+                upNext.episode!!,
+                "▶ Play Next: S${upNext.season}E${upNext.episode}",
+                isUpNext = true
+            )
         }
         val lastWatched = sortedPositions.firstOrNull {
             it.isWatched && it.season != null && it.episode != null && it.season >= 0 && it.episode >= 0
@@ -291,7 +306,12 @@ object SeriesPlaybackSequencer {
         if (lastWatched != null) {
             val next = details?.let { findNextEpisode(it, lastWatched.season!!, lastWatched.episode!!) }
             if (next != null) {
-                return ResolvedSeriesTarget(next.season, next.episodeNumber, "▶ Play Next: S${next.season}E${next.episodeNumber}")
+                return ResolvedSeriesTarget(
+                    next.season,
+                    next.episodeNumber,
+                    "▶ Play Next: S${next.season}E${next.episodeNumber}",
+                    isUpNext = true
+                )
             }
             return ResolvedSeriesTarget(
                 lastWatched.season!!,

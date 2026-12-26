@@ -398,11 +398,7 @@ class PhoneDetailsActivity : FragmentActivity() {
                     explicitSeason = item.seasonNumber,
                     explicitEpisode = item.episodeNumber
                 )
-            val canClear = !resolved.isReplay && (
-                resolved.label.startsWith("▶ Resume") ||
-                    resolved.label.startsWith("▶ Play Next")
-                )
-            Triple(resolved.season, resolved.episode, canClear)
+            Triple(resolved.season, resolved.episode, resolved.isClearableForRestart)
         } else Triple(item.seasonNumber, item.episodeNumber, true)
         val targetMediaId = if (isSeries && sId > 0 && targetSeason != null && targetEpisode != null &&
             targetSeason >= 0 && targetEpisode >= 0 &&

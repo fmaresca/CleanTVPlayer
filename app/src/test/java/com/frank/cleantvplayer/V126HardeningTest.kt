@@ -186,7 +186,7 @@ class V126HardeningTest {
         assertTrue(src.contains("private var autoplayExplicitlyCancelled: Boolean = false"))
         assertTrue(src.contains("private var finaleResolvedForGeneration: Long = -1L"))
         assertTrue(src.contains("TvHomeChannelsHelper.removeSeriesWatchNext(this@PlaybackActivity, snap.streamId)"))
-        assertTrue(src.contains("Seek-forward cancelled active countdown"))
+        assertTrue(src.contains("handleForwardSeekCleanup()"))
         assertTrue(src.contains("!autoplayExplicitlyCancelled"))
     }
 }

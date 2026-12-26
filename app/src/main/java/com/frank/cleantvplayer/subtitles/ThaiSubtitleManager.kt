@@ -159,6 +159,7 @@ class ThaiSubtitleManager(
         // Tier 3: English .srt + Gemini AI Translation (triggered only when Tier 1 and Tier 2 return zero Thai subtitles)
         val cachedFile = resolveTranslationCacheFile(query, outputDir)
         if (cachedFile.exists() && cachedFile.length() > 0L) {
+            runCatching { cachedFile.setLastModified(System.currentTimeMillis()) }
             val normalizedCache = SubtitleEncodingNormalizer.ensureThaiUtf8File(cachedFile, outputDir)
             val label = "${query.title} [TH AI Cached]"
             onStatus(SubtitleStatus.Loaded(label, SubtitleSource.AI_TRANSLATED_CACHED, "Thai subtitles loaded"))
@@ -648,7 +649,8 @@ class ThaiSubtitleManager(
                 dir = dir,
                 maxFiles = MAX_CACHE_FILES,
                 maxBytes = MAX_CACHE_DIR_BYTES,
-                preserveFile = targetFile
+                preserveFile = targetFile,
+                thaiCacheOnly = true
             )
         }
         return targetFile
@@ -886,7 +888,8 @@ class ThaiSubtitleManager(
                 dir = outputDir,
                 maxFiles = MAX_CACHE_FILES,
                 maxBytes = MAX_CACHE_DIR_BYTES,
-                preserveFile = finalFile
+                preserveFile = finalFile,
+                thaiCacheOnly = true
             )
             finalFile
         } finally {
@@ -1218,14 +1221,33 @@ class ThaiSubtitleManager(
             }
         }
 
+        private val pruneLock = Any()
+
+        private val THAI_CACHE_PREFIXES = listOf(
+            "subdl_",
+            "opensubtitles_",
+            "ai_",
+            "thai_",
+            "th_",
+            "en_"
+        )
+
+        fun isThaiCacheFile(file: File): Boolean {
+            val name = file.name.lowercase(Locale.US)
+            return THAI_CACHE_PREFIXES.any { name.startsWith(it) } || name.contains("_ai_th") || name.endsWith(".th.srt")
+        }
+
         fun pruneSubtitleCache(
             dir: File,
             maxFiles: Int = MAX_CACHE_FILES,
             maxBytes: Long = MAX_CACHE_DIR_BYTES,
-            preserveFile: File? = null
-        ): Int {
+            preserveFile: File? = null,
+            thaiCacheOnly: Boolean = false
+        ): Int = synchronized(pruneLock) {
             if (!dir.exists() || !dir.isDirectory) return 0
-            val files = dir.listFiles()?.filter { it.isFile }?.sortedByDescending { it.lastModified() }
+            val files = dir.listFiles()
+                ?.filter { it.isFile && (!thaiCacheOnly || isThaiCacheFile(it)) }
+                ?.sortedByDescending { it.lastModified() }
                 ?: return 0
             val preservePath = preserveFile?.let { runCatching { it.canonicalPath }.getOrDefault(it.absolutePath) }
             var deleted = 0
@@ -1251,7 +1273,7 @@ class ThaiSubtitleManager(
                     runningBytes += len
                 }
             }
-            return deleted
+            deleted
         }
 
         fun formatQuotaMessage(code: Int, provider: String): String =
