@@ -34,7 +34,23 @@ class LiveChannelRingBuffer {
     }
 
     fun seedIfEmpty(entry: LiveChannelEntry) {
-        if (current == null) current = entry
+        if (current == null) {
+            current = entry
+            previous = null
+        }
+    }
+
+    /**
+     * Atomically records a channel tune from [oldEntry] to [newEntry] so
+     * A -> B -> C always recalls B (never A) and preserves headers.
+     */
+    fun transition(oldEntry: LiveChannelEntry?, newEntry: LiveChannelEntry) {
+        if (oldEntry != null && !(oldEntry.streamId == newEntry.streamId && oldEntry.streamUrl == newEntry.streamUrl)) {
+            previous = oldEntry
+        } else if (current != null && !(current!!.streamId == newEntry.streamId && current!!.streamUrl == newEntry.streamUrl)) {
+            previous = current
+        }
+        current = newEntry
     }
 
     fun peekPrevious(): LiveChannelEntry? = previous
@@ -63,7 +79,8 @@ class LiveChannelRingBuffer {
 
 /**
  * Pure-Kotlin helper that builds the active Live TV zap list preserving order,
- * excluding hidden channels and duplicates.
+ * excluding hidden channels, and deduplicating across ALL three pairs:
+ * provider-vs-provider, imported-vs-imported, and provider-vs-imported.
  */
 object LiveZapListBuilder {
     fun build(
@@ -71,12 +88,26 @@ object LiveZapListBuilder {
         hiddenKeys: Set<String> = emptySet(),
         dedupe: Boolean = true
     ): List<LiveChannelEntry> {
-        val seen = HashSet<String>()
+        val seenIds = HashSet<Int>()
+        val seenUrls = HashSet<String>()
         val result = ArrayList<LiveChannelEntry>(items.size)
         for (item in items) {
-            val key = if (item.streamId > 0) "id:${item.streamId}" else "url:${item.streamUrl.trim().lowercase()}"
-            if (key in hiddenKeys || item.streamId.toString() in hiddenKeys) continue
-            if (dedupe && !seen.add(key)) continue
+            val normUrl = item.streamUrl.trim().lowercase()
+            val idKey = if (item.streamId > 0) "id:${item.streamId}" else null
+            val urlKey = if (normUrl.isNotEmpty()) "url:$normUrl" else null
+            if ((idKey != null && idKey in hiddenKeys) ||
+                (item.streamId > 0 && item.streamId.toString() in hiddenKeys) ||
+                (urlKey != null && urlKey in hiddenKeys)
+            ) {
+                continue
+            }
+            if (dedupe) {
+                val dupId = item.streamId > 0 && item.streamId in seenIds
+                val dupUrl = normUrl.isNotEmpty() && normUrl in seenUrls
+                if (dupId || dupUrl) continue
+                if (item.streamId > 0) seenIds.add(item.streamId)
+                if (normUrl.isNotEmpty()) seenUrls.add(normUrl)
+            }
             result.add(item)
         }
         return result

@@ -882,7 +882,11 @@ class ThaiSubtitleManager(
                 .take(80)
             val rawFile = File(outputDir, "${candidate.source.name.lowercase()}_${safeBase}.$ext")
             rawFile.writeBytes(subBytes)
-            pruneSubtitleCache(bytes.parentFile ?: outputDir)
+            pruneSubtitleCache(
+                dir = bytes.parentFile ?: outputDir,
+                preserveFile = bytes,
+                thaiCacheOnly = true
+            )
             val finalFile = SubtitleEncodingNormalizer.ensureThaiUtf8File(rawFile, outputDir)
             pruneSubtitleCache(
                 dir = outputDir,
@@ -1223,18 +1227,30 @@ class ThaiSubtitleManager(
 
         private val pruneLock = Any()
 
-        private val THAI_CACHE_PREFIXES = listOf(
+        private val THAI_CACHE_STRONG_PREFIXES = listOf(
             "subdl_",
             "opensubtitles_",
+            "thai_"
+        )
+
+        private val THAI_CACHE_EXT_PREFIXES = listOf(
             "ai_",
-            "thai_",
             "th_",
             "en_"
         )
 
+        private val SUBTITLE_EXTENSIONS = listOf(".srt", ".vtt", ".ass")
+
         fun isThaiCacheFile(file: File): Boolean {
-            val name = file.name.lowercase(Locale.US)
-            return THAI_CACHE_PREFIXES.any { name.startsWith(it) } || name.contains("_ai_th") || name.endsWith(".th.srt")
+            var name = file.name.lowercase(Locale.US)
+            while (name.startsWith("utf8_")) {
+                name = name.removePrefix("utf8_")
+            }
+            if (name.startsWith("saf_import_")) return false
+            val hasSubExt = SUBTITLE_EXTENSIONS.any { name.endsWith(it) }
+            if (THAI_CACHE_STRONG_PREFIXES.any { name.startsWith(it) }) return hasSubExt
+            if (THAI_CACHE_EXT_PREFIXES.any { name.startsWith(it) }) return hasSubExt
+            return hasSubExt && (name.contains("_ai_th") || name.endsWith(".th.srt"))
         }
 
         fun pruneSubtitleCache(

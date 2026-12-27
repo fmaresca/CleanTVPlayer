@@ -188,7 +188,7 @@ class PlaybackActivity : FragmentActivity() {
     private var posterUrl2: String? = null
     private var multiViewBinding: ActivityPlaybackMultiviewBinding? = null
     private var liveChannelsList: List<MultiViewPickerItem> = emptyList()
-    private var previousLiveChannel: MultiViewPickerItem? = null
+    private var consecutiveUrlErrors2: Int = 0
     private var mainBufferStats: com.frank.cleantvplayer.util.BufferDiagnosticsTracker.SessionStats? = null
     private var splitBufferStats: com.frank.cleantvplayer.util.BufferDiagnosticsTracker.SessionStats? = null
     private var mainAnalyticsListener: androidx.media3.exoplayer.analytics.AnalyticsListener? = null
@@ -535,7 +535,8 @@ class PlaybackActivity : FragmentActivity() {
         nearEndPrefetchTriggered = false
         error90Latched = false
         nextEpisodeTransitionInFlight = false
-        previousLiveChannel = null
+        liveChannelRingBuffer.clear()
+        consecutiveUrlErrors2 = 0
         sleepTimerJob?.cancel()
         sleepTimerJob = null
         nextEpisodeCountdownJob?.cancel()
@@ -1645,14 +1646,14 @@ class PlaybackActivity : FragmentActivity() {
         }
         val lastRingBuffer = liveChannelRingBuffer
         if (isLive && !activeStreamUrl.isNullOrBlank()) {
-            lastRingBuffer.record(
+            lastRingBuffer.seedIfEmpty(
                 com.frank.cleantvplayer.playback.LiveChannelEntry(
                     streamUrl = activeStreamUrl.orEmpty(),
                     title = videoTitle,
                     streamId = streamId,
                     logoUrl = intent.getStringExtra(EXTRA_POSTER_URL),
-                    userAgent = customUserAgent,
-                    httpReferrer = customReferrer,
+                    userAgent = com.frank.cleantvplayer.util.DeepLinkSecurityHelper.sanitizeHeaderValue(customUserAgent),
+                    httpReferrer = com.frank.cleantvplayer.util.DeepLinkSecurityHelper.sanitizeHeaderValue(customReferrer),
                     isImported = isImported
                 )
             )
@@ -1739,9 +1740,80 @@ class PlaybackActivity : FragmentActivity() {
             .show()
     }
 
+    private fun refreshLiveEpgBanner(targetStreamId: Int, targetTitle: String, favKeyOverride: String = "") {
+        val favRepo = com.frank.cleantvplayer.data.FavoritesRepository.getInstance(this)
+        val favKey = favKeyOverride.ifBlank { if (targetStreamId > 0) targetStreamId.toString() else mediaId }
+        val starPrefix = if (favKey.isNotBlank() && favRepo.isFavorite("LIVE", favKey)) "★ " else ""
+        val bannerGen = epgBannerGeneration.incrementAndGet()
+        val quickInfo = com.frank.cleantvplayer.data.StationInfoResolver.resolve(
+            com.frank.cleantvplayer.data.Channel(streamId = targetStreamId, name = targetTitle)
+        )
+        showSeekFeedback(quickInfo.formatBannerLines(targetTitle, starPrefix), 3500L)
+        if (targetStreamId > 0 && quickInfo.nowProgram == null && quickInfo.nextProgram == null) {
+            lifecycleScope.launch(Dispatchers.IO) {
+                try {
+                    val token = AuthRepository(this@PlaybackActivity).token
+                    com.frank.cleantvplayer.data.EpgCategoryHelper.loadGroupedChannels(
+                        this@PlaybackActivity,
+                        MediaApiClient.getInstance(this@PlaybackActivity),
+                        token
+                    )
+                    if (epgBannerGeneration.get() != bannerGen) return@launch
+                    val refreshed = com.frank.cleantvplayer.data.StationInfoResolver.resolve(
+                        com.frank.cleantvplayer.data.Channel(streamId = targetStreamId, name = targetTitle)
+                    )
+                    if (refreshed.nowProgram != null || refreshed.nextProgram != null) {
+                        withContext(Dispatchers.Main) {
+                            if (epgBannerGeneration.get() == bannerGen) {
+                                showSeekFeedback(refreshed.formatBannerLines(targetTitle, starPrefix), 3500L)
+                            }
+                        }
+                    }
+                } catch (_: Exception) {}
+            }
+        }
+    }
+
     internal fun flipToPreviousLiveChannel(): Boolean {
         if (!isLive) return false
-        val prev = liveChannelRingBuffer.flipDebounced(android.os.SystemClock.elapsedRealtime()) ?: return false
+        val prev = liveChannelRingBuffer.flipDebounced(android.os.SystemClock.elapsedRealtime(), 250L) ?: return false
+        val cleanUa = com.frank.cleantvplayer.util.DeepLinkSecurityHelper.sanitizeHeaderValue(prev.userAgent)
+        val cleanRef = com.frank.cleantvplayer.util.DeepLinkSecurityHelper.sanitizeHeaderValue(prev.httpReferrer)
+        val newMediaId = if (prev.streamId > 0) {
+            prev.streamId.toString()
+        } else if (prev.streamUrl.isNotBlank()) {
+            com.frank.cleantvplayer.data.ImportedChannel.generateId(prev.streamUrl)
+        } else {
+            prev.title.replace(Regex("[^a-zA-Z0-9]"), "_")
+        }
+
+        if (isMultiView && focusedPane == 2) {
+            resolveStreamJob2?.cancel()
+            resolveStreamJob2 = null
+            pane2ZapGeneration.incrementAndGet()
+            activeStreamUrl2 = prev.streamUrl
+            videoTitle2 = prev.title
+            streamId2 = prev.streamId
+            isImported2 = prev.isImported
+            posterUrl2 = prev.logoUrl
+            customUserAgent2 = cleanUa
+            customReferrer2 = cleanRef
+            mediaId2 = newMediaId
+            consecutiveUrlErrors2 = 0
+            multiViewBinding?.tvTitle2?.text = videoTitle2
+            loadLogoInto(posterUrl2, multiViewBinding?.ivLogo2)
+            if (prev.streamUrl.isNotBlank()) {
+                val prevItem2 = androidx.media3.common.MediaItem.fromUri(prev.streamUrl)
+                player2?.setMediaSource(buildMediaSourceForHeaders(prev.streamUrl, prevItem2, customUserAgent2, customReferrer2, false))
+                player2?.prepare()
+                player2?.playWhenReady = true
+            } else if (prev.streamId > 0) {
+                resolveStreamUrlAndPlay2()
+            }
+            showMultiViewFeedback("Pane 2 Previous: ${prev.title}")
+            return true
+        }
+
         resolveStreamJob?.cancel()
         resolveStreamJob = null
         epgZapGeneration.incrementAndGet()
@@ -1750,24 +1822,22 @@ class PlaybackActivity : FragmentActivity() {
         streamId = prev.streamId
         isImported = prev.isImported
         posterUrl = prev.logoUrl
-        customUserAgent = com.frank.cleantvplayer.util.DeepLinkSecurityHelper.sanitizeHeaderValue(prev.userAgent)
-        customReferrer = com.frank.cleantvplayer.util.DeepLinkSecurityHelper.sanitizeHeaderValue(prev.httpReferrer)
+        customUserAgent = cleanUa
+        customReferrer = cleanRef
         mediaType = "LIVE"
-        mediaId = if (prev.streamId > 0) {
-            prev.streamId.toString()
-        } else if (prev.streamUrl.isNotBlank()) {
-            com.frank.cleantvplayer.data.ImportedChannel.generateId(prev.streamUrl)
-        } else {
-            prev.title.replace(Regex("[^a-zA-Z0-9]"), "_")
-        }
+        mediaId = newMediaId
         transientNetworkRetriesUsed = 0
         consecutiveUrlErrors = 0
         setupFavoriteButton()
+        if (isMultiView) {
+            multiViewBinding?.tvTitle1?.text = videoTitle
+            loadLogoInto(posterUrl, multiViewBinding?.ivLogo1)
+        }
         val prevItem = androidx.media3.common.MediaItem.fromUri(prev.streamUrl)
         player?.setMediaSource(buildMediaSourceForHeaders(prev.streamUrl, prevItem, customUserAgent, customReferrer, isUntrustedExternal))
         player?.prepare()
         player?.playWhenReady = true
-        showSeekFeedback("Previous: ${prev.title}")
+        refreshLiveEpgBanner(prev.streamId, prev.title, newMediaId)
         return true
     }
 
@@ -3214,8 +3284,10 @@ class PlaybackActivity : FragmentActivity() {
                     openQuickChannelSwitcher()
                     return true
                 }
-                KeyEvent.KEYCODE_LAST_CHANNEL -> {
-                    switchToPreviousChannel()
+                KeyEvent.KEYCODE_LAST_CHANNEL, 186 -> {
+                    if (event.repeatCount == 0) {
+                        switchToPreviousChannel()
+                    }
                     return true
                 }
                 KeyEvent.KEYCODE_INFO -> {
@@ -3848,50 +3920,65 @@ class PlaybackActivity : FragmentActivity() {
 
     private fun loadLiveChannelsList() {
         lifecycleScope.launch(Dispatchers.IO) {
-            val list = mutableListOf<MultiViewPickerItem>()
+            val rawEntries = mutableListOf<com.frank.cleantvplayer.playback.LiveChannelEntry>()
+            val epgMap = HashMap<String, String?>()
+            val groupMap = HashMap<String, String?>()
             try {
                 val token = AuthRepository(this@PlaybackActivity).token
                 if (token.isNotBlank()) {
                     val channels = MediaApiClient.getInstance(this@PlaybackActivity).getLiveChannels(token)
                     for (ch in channels) {
-                        list.add(
-                            MultiViewPickerItem(
+                        rawEntries.add(
+                            com.frank.cleantvplayer.playback.LiveChannelEntry(
+                                streamUrl = ch.streamUrl.orEmpty(),
                                 title = ch.name,
-                                streamUrl = ch.streamUrl,
                                 streamId = ch.streamId,
-                                isImported = false,
                                 logoUrl = ch.logoUrl,
-                                epgNow = ch.programs.firstOrNull()?.title
+                                isImported = false
                             )
                         )
+                        epgMap["id:${ch.streamId}"] = ch.programs.firstOrNull()?.title
                     }
                 }
             } catch (_: Exception) {}
 
             try {
                 val imported = ImportedChannelRepository.getInstance(this@PlaybackActivity).getChannels()
-                val seenKeys = HashSet<String>(list.size + imported.size)
-                list.forEach { existing ->
-                    val k = if (existing.streamId > 0) "id:${existing.streamId}" else "url:${existing.streamUrl.orEmpty().trim().lowercase()}"
-                    seenKeys.add(k)
-                }
                 for (imp in imported) {
-                    val key = "url:${imp.streamUrl.trim().lowercase()}"
-                    if (!seenKeys.add(key)) continue
-                    list.add(
-                        MultiViewPickerItem(
-                            title = imp.name,
+                    val normUrl = imp.streamUrl.trim().lowercase()
+                    rawEntries.add(
+                        com.frank.cleantvplayer.playback.LiveChannelEntry(
                             streamUrl = imp.streamUrl,
+                            title = imp.name,
                             streamId = -1,
-                            isImported = true,
                             logoUrl = imp.logoUrl,
-                            epgNow = imp.groupTitle.takeIf { !it.isNullOrBlank() } ?: "Imported",
                             userAgent = com.frank.cleantvplayer.util.DeepLinkSecurityHelper.sanitizeHeaderValue(imp.userAgent),
-                            httpReferrer = com.frank.cleantvplayer.util.DeepLinkSecurityHelper.sanitizeHeaderValue(imp.httpReferrer)
+                            httpReferrer = com.frank.cleantvplayer.util.DeepLinkSecurityHelper.sanitizeHeaderValue(imp.httpReferrer),
+                            isImported = true
                         )
                     )
+                    groupMap["url:$normUrl"] = imp.groupTitle.takeIf { !it.isNullOrBlank() } ?: "Imported"
                 }
             } catch (_: Exception) {}
+
+            val deduped = com.frank.cleantvplayer.playback.LiveZapListBuilder.build(
+                items = rawEntries,
+                hiddenKeys = emptySet(),
+                dedupe = true
+            )
+            val list = deduped.map { entry ->
+                val normUrl = entry.streamUrl.trim().lowercase()
+                MultiViewPickerItem(
+                    title = entry.title,
+                    streamUrl = entry.streamUrl.takeIf { it.isNotBlank() },
+                    streamId = entry.streamId,
+                    isImported = entry.isImported,
+                    logoUrl = entry.logoUrl,
+                    epgNow = if (entry.streamId > 0) epgMap["id:${entry.streamId}"] else groupMap["url:$normUrl"],
+                    userAgent = entry.userAgent,
+                    httpReferrer = entry.httpReferrer
+                )
+            }
 
             withContext(Dispatchers.Main) {
                 liveChannelsList = list
@@ -4034,10 +4121,43 @@ class PlaybackActivity : FragmentActivity() {
                             return
                         }
                         com.frank.cleantvplayer.util.BufferDiagnosticsTracker.onPlayerError(splitBufferStats, error)
-                        if (!activeStreamUrl2.isNullOrBlank()) {
+                        val failedUrl2 = activeStreamUrl2
+                        val genSnap2 = pane2ZapGeneration.get()
+                        if (!failedUrl2.isNullOrBlank()) {
+                            com.frank.cleantvplayer.data.StreamHealthAndAlternateHelper.recordRuntimeFailure(failedUrl2)
+                            val alts2 = com.frank.cleantvplayer.data.StreamHealthAndAlternateHelper.getAlternatesFor(
+                                this@PlaybackActivity,
+                                targetTvgId = null,
+                                targetName = videoTitle2,
+                                targetUrl = failedUrl2
+                            ).filter {
+                                it.streamUrl != failedUrl2 &&
+                                    !com.frank.cleantvplayer.data.StreamHealthAndAlternateHelper.isInCooldown(it.streamUrl)
+                            }
+                            if (alts2.isNotEmpty() &&
+                                consecutiveUrlErrors2 < com.frank.cleantvplayer.data.StreamHealthAndAlternateHelper.MAX_ALTERNATE_ATTEMPTS_PER_TUNE
+                            ) {
+                                val nextAlt2 = alts2.first()
+                                consecutiveUrlErrors2++
+                                val altUa2 = com.frank.cleantvplayer.util.DeepLinkSecurityHelper.sanitizeHeaderValue(nextAlt2.userAgent) ?: customUserAgent2
+                                val altRef2 = com.frank.cleantvplayer.util.DeepLinkSecurityHelper.sanitizeHeaderValue(nextAlt2.httpReferrer) ?: customReferrer2
+                                if (pane2ZapGeneration.get() == genSnap2 && isMultiView && !isFinishing && !isDestroyed) {
+                                    activeStreamUrl2 = nextAlt2.streamUrl
+                                    customUserAgent2 = altUa2
+                                    customReferrer2 = altRef2
+                                    val altItem2 = androidx.media3.common.MediaItem.fromUri(nextAlt2.streamUrl)
+                                    player2?.setMediaSource(buildMediaSourceForHeaders(nextAlt2.streamUrl, altItem2, customUserAgent2, customReferrer2, false))
+                                    player2?.prepare()
+                                    player2?.playWhenReady = true
+                                    return
+                                }
+                            }
                             binding.root.postDelayed({
-                                if (isMultiView && !isFinishing && !isDestroyed) {
-                                    playMedia2(activeStreamUrl2!!)
+                                if (isMultiView && !isFinishing && !isDestroyed &&
+                                    pane2ZapGeneration.get() == genSnap2 &&
+                                    activeStreamUrl2 == failedUrl2
+                                ) {
+                                    playMedia2(failedUrl2)
                                 }
                             }, 3000L)
                         }
@@ -4402,6 +4522,12 @@ class PlaybackActivity : FragmentActivity() {
         mv.tvTitle2.text = videoTitle2
         loadLogoInto(posterUrl2, mv.ivLogo2)
         setupFavoriteButton()
+        if (!tempUrl.isNullOrBlank() && !activeStreamUrl.isNullOrBlank()) {
+            liveChannelRingBuffer.transition(
+                oldEntry = com.frank.cleantvplayer.playback.LiveChannelEntry(tempUrl, tempTitle, tempId, tempPoster, tempUa, tempRef, tempImported),
+                newEntry = com.frank.cleantvplayer.playback.LiveChannelEntry(activeStreamUrl!!, videoTitle, streamId, posterUrl, customUserAgent, customReferrer, isImported)
+            )
+        }
 
         if (!activeStreamUrl.isNullOrBlank()) {
             // M1: cancel any in-flight provider resolve before direct-URL zap so it cannot hijack playback.
@@ -4528,19 +4654,17 @@ class PlaybackActivity : FragmentActivity() {
             resolveStreamJob?.cancel()
             resolveStreamJob = null
             epgZapGeneration.incrementAndGet()
-            if (!activeStreamUrl.isNullOrBlank()) {
-                liveChannelRingBuffer.record(
-                    com.frank.cleantvplayer.playback.LiveChannelEntry(
-                        streamUrl = activeStreamUrl!!,
-                        title = videoTitle,
-                        streamId = streamId,
-                        logoUrl = posterUrl,
-                        userAgent = customUserAgent,
-                        httpReferrer = customReferrer,
-                        isImported = isImported
-                    )
+            val old1 = if (!activeStreamUrl.isNullOrBlank()) {
+                com.frank.cleantvplayer.playback.LiveChannelEntry(
+                    streamUrl = activeStreamUrl!!,
+                    title = videoTitle,
+                    streamId = streamId,
+                    logoUrl = posterUrl,
+                    userAgent = customUserAgent,
+                    httpReferrer = customReferrer,
+                    isImported = isImported
                 )
-            }
+            } else null
             videoTitle = target.title
             activeStreamUrl = target.streamUrl
             streamId = target.streamId
@@ -4548,6 +4672,20 @@ class PlaybackActivity : FragmentActivity() {
             posterUrl = target.logoUrl
             customUserAgent = com.frank.cleantvplayer.util.DeepLinkSecurityHelper.sanitizeHeaderValue(target.userAgent)
             customReferrer = com.frank.cleantvplayer.util.DeepLinkSecurityHelper.sanitizeHeaderValue(target.httpReferrer)
+            if (!target.streamUrl.isNullOrBlank()) {
+                liveChannelRingBuffer.transition(
+                    oldEntry = old1,
+                    newEntry = com.frank.cleantvplayer.playback.LiveChannelEntry(
+                        streamUrl = target.streamUrl,
+                        title = target.title,
+                        streamId = target.streamId,
+                        logoUrl = target.logoUrl,
+                        userAgent = customUserAgent,
+                        httpReferrer = customReferrer,
+                        isImported = target.isImported
+                    )
+                )
+            }
             mediaId = if (target.streamId > 0) {
                 target.streamId.toString()
             } else if (!target.streamUrl.isNullOrBlank()) {
@@ -4571,19 +4709,17 @@ class PlaybackActivity : FragmentActivity() {
             resolveStreamJob2?.cancel()
             resolveStreamJob2 = null
             pane2ZapGeneration.incrementAndGet()
-            if (!activeStreamUrl2.isNullOrBlank()) {
-                liveChannelRingBuffer.record(
-                    com.frank.cleantvplayer.playback.LiveChannelEntry(
-                        streamUrl = activeStreamUrl2!!,
-                        title = videoTitle2,
-                        streamId = streamId2,
-                        logoUrl = posterUrl2,
-                        userAgent = customUserAgent2,
-                        httpReferrer = customReferrer2,
-                        isImported = isImported2
-                    )
+            val old2 = if (!activeStreamUrl2.isNullOrBlank()) {
+                com.frank.cleantvplayer.playback.LiveChannelEntry(
+                    streamUrl = activeStreamUrl2!!,
+                    title = videoTitle2,
+                    streamId = streamId2,
+                    logoUrl = posterUrl2,
+                    userAgent = customUserAgent2,
+                    httpReferrer = customReferrer2,
+                    isImported = isImported2
                 )
-            }
+            } else null
             videoTitle2 = target.title
             activeStreamUrl2 = target.streamUrl
             streamId2 = target.streamId
@@ -4591,6 +4727,20 @@ class PlaybackActivity : FragmentActivity() {
             posterUrl2 = target.logoUrl
             customUserAgent2 = com.frank.cleantvplayer.util.DeepLinkSecurityHelper.sanitizeHeaderValue(target.userAgent)
             customReferrer2 = com.frank.cleantvplayer.util.DeepLinkSecurityHelper.sanitizeHeaderValue(target.httpReferrer)
+            if (!target.streamUrl.isNullOrBlank()) {
+                liveChannelRingBuffer.transition(
+                    oldEntry = old2,
+                    newEntry = com.frank.cleantvplayer.playback.LiveChannelEntry(
+                        streamUrl = target.streamUrl,
+                        title = target.title,
+                        streamId = target.streamId,
+                        logoUrl = target.logoUrl,
+                        userAgent = customUserAgent2,
+                        httpReferrer = customReferrer2,
+                        isImported = target.isImported
+                    )
+                )
+            }
             multiViewBinding?.tvTitle2?.text = videoTitle2
             loadLogoInto(posterUrl2, multiViewBinding?.ivLogo2)
             if (!activeStreamUrl2.isNullOrBlank()) {
@@ -4826,45 +4976,39 @@ class PlaybackActivity : FragmentActivity() {
     }
 
     private fun switchToPreviousChannel() {
-        if (liveChannelRingBuffer.peekPrevious() != null) {
-            if (flipToPreviousLiveChannel()) return
-        }
-        val prev = previousLiveChannel
-        if (prev == null) {
+        if (!flipToPreviousLiveChannel()) {
             showSeekFeedback("No previous channel", 1500L)
-            return
         }
-        switchSingleViewChannel(prev)
     }
 
     private fun switchSingleViewChannel(target: MultiViewPickerItem) {
         val cleanTargetUa = com.frank.cleantvplayer.util.DeepLinkSecurityHelper.sanitizeHeaderValue(target.userAgent)
         val cleanTargetRef = com.frank.cleantvplayer.util.DeepLinkSecurityHelper.sanitizeHeaderValue(target.httpReferrer)
+        val oldEntry = if (!activeStreamUrl.isNullOrBlank()) {
+            com.frank.cleantvplayer.playback.LiveChannelEntry(
+                streamUrl = activeStreamUrl!!,
+                title = videoTitle,
+                streamId = streamId,
+                logoUrl = posterUrl,
+                userAgent = customUserAgent,
+                httpReferrer = customReferrer,
+                isImported = isImported
+            )
+        } else null
         if (streamId != target.streamId || activeStreamUrl != target.streamUrl) {
-            if (streamId > 0 || !activeStreamUrl.isNullOrBlank()) {
-                previousLiveChannel = MultiViewPickerItem(
-                    title = videoTitle,
-                    streamUrl = activeStreamUrl,
-                    streamId = streamId,
-                    isImported = isImported,
-                    logoUrl = posterUrl,
-                    epgNow = null,
-                    userAgent = customUserAgent,
-                    httpReferrer = customReferrer
-                )
-                if (!activeStreamUrl.isNullOrBlank()) {
-                    liveChannelRingBuffer.record(
-                        com.frank.cleantvplayer.playback.LiveChannelEntry(
-                            streamUrl = activeStreamUrl!!,
-                            title = videoTitle,
-                            streamId = streamId,
-                            logoUrl = posterUrl,
-                            userAgent = customUserAgent,
-                            httpReferrer = customReferrer,
-                            isImported = isImported
-                        )
+            if (!target.streamUrl.isNullOrBlank()) {
+                liveChannelRingBuffer.transition(
+                    oldEntry = oldEntry,
+                    newEntry = com.frank.cleantvplayer.playback.LiveChannelEntry(
+                        streamUrl = target.streamUrl,
+                        title = target.title,
+                        streamId = target.streamId,
+                        logoUrl = target.logoUrl,
+                        userAgent = cleanTargetUa,
+                        httpReferrer = cleanTargetRef,
+                        isImported = target.isImported
                     )
-                }
+                )
             }
         }
         if (::binding.isInitialized) {
