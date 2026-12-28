@@ -505,6 +505,7 @@ class DvrRecorderService : Service() {
             }
             DvrScheduler.notifyDataChanged()
             DvrTranscodeWorker.enqueue(applicationContext, metaFile.absolutePath, title)
+            com.frank.cleantvplayer.cloud.CloudUploadService.enqueueRecording(applicationContext, record, metaFile)
             showResultNotification("Download complete", "$title ($qualityLabel)")
         } catch (e: IOException) {
             cleanupPartial(mediaFile, metaFile, subFile)
@@ -953,21 +954,22 @@ class DvrRecorderService : Service() {
                 )
             } else {
                 val actualDuration = (System.currentTimeMillis() - startTime).coerceAtLeast(1000L)
+                val finalRecord = recordingRecord.copy(
+                    durationMs = actualDuration,
+                    sizeBytes = activeMediaFile.length(),
+                    channelName = channelName
+                )
                 try {
                     com.frank.cleantvplayer.util.AtomicFileHelper.writeTextAtomic(
                         metaFile,
-                        gson.toJson(
-                            recordingRecord.copy(
-                                durationMs = actualDuration,
-                                sizeBytes = activeMediaFile.length()
-                            )
-                        )
+                        gson.toJson(finalRecord)
                     )
                 } catch (t: Throwable) {
                     t.printStackTrace()
                 }
                 DvrScheduler.notifyDataChanged()
                 DvrTranscodeWorker.enqueue(applicationContext, metaFile.absolutePath, title)
+                com.frank.cleantvplayer.cloud.CloudUploadService.enqueueRecording(applicationContext, finalRecord, metaFile)
                 val resultTitle = when {
                     lowStorageStopped.get() -> "Recording stopped (low storage)"
                     cancelToken.get() -> "Recording stopped & saved"
@@ -987,21 +989,22 @@ class DvrRecorderService : Service() {
                 showResultNotification("Recording cancelled", title)
             } else {
                 val actualDuration = (System.currentTimeMillis() - startTime).coerceAtLeast(1000L)
+                val finalRecord = recordingRecord.copy(
+                    durationMs = actualDuration,
+                    sizeBytes = activeMediaFile.length(),
+                    channelName = channelName
+                )
                 try {
                     com.frank.cleantvplayer.util.AtomicFileHelper.writeTextAtomic(
                         metaFile,
-                        gson.toJson(
-                            recordingRecord.copy(
-                                durationMs = actualDuration,
-                                sizeBytes = activeMediaFile.length()
-                            )
-                        )
+                        gson.toJson(finalRecord)
                     )
                 } catch (t: Throwable) {
                     t.printStackTrace()
                 }
                 DvrScheduler.notifyDataChanged()
                 DvrTranscodeWorker.enqueue(applicationContext, metaFile.absolutePath, title)
+                com.frank.cleantvplayer.cloud.CloudUploadService.enqueueRecording(applicationContext, finalRecord, metaFile)
                 showResultNotification("Recording stopped & saved", title)
             }
             throw e

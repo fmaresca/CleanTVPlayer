@@ -39,6 +39,8 @@ class HomeScreenBootReceiver : BroadcastReceiver() {
         com.frank.cleantvplayer.dvr.DvrScheduler.reschedulePendingAlarms(context)
         if (isBootOrUpdate) {
             com.frank.cleantvplayer.dvr.DvrSeriesSyncWorker.schedule(context)
+            com.frank.cleantvplayer.cloud.CloudBackupWorker.schedule(context)
+            com.frank.cleantvplayer.cloud.CloudUploadService.kick(context)
         }
     }
 }

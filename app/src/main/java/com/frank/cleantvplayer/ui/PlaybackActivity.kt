@@ -3596,7 +3596,12 @@ class PlaybackActivity : FragmentActivity() {
                     setDefaultRequestProperties(scopedHeaders.requestProperties)
                 }
             }
-        val dataSourceFactory = androidx.media3.datasource.DefaultDataSource.Factory(this, httpDataSourceFactory)
+        val isCloudDrive = streamUrl.startsWith("${com.frank.cleantvplayer.cloud.CloudDriveDataSource.SCHEME}://", ignoreCase = true)
+        val dataSourceFactory: androidx.media3.datasource.DataSource.Factory = if (isCloudDrive) {
+            com.frank.cleantvplayer.cloud.CloudDriveDataSource.Factory(this)
+        } else {
+            androidx.media3.datasource.DefaultDataSource.Factory(this, httpDataSourceFactory)
+        }
         val isAggressive = com.frank.cleantvplayer.util.FallbackPreferences.isAggressiveRetryEnabled(this)
         val maxRetries = if (isAggressive) 6 else 3
         val errorHandlingPolicy = object : androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy(maxRetries) {

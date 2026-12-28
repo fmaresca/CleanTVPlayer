@@ -200,7 +200,14 @@ data class DvrRecording(
     @SerializedName("seriesRuleId") val seriesRuleId: String? = null,
     @SerializedName("keepPolicy") val keepPolicy: String? = null,
     @SerializedName("mediaType") val mediaType: String? = null,
-    @SerializedName("sizeBytes") val sizeBytes: Long = 0L
+    @SerializedName("sizeBytes") val sizeBytes: Long = 0L,
+    @SerializedName("channelName") val channelName: String? = null,
+    @SerializedName("epgStartMs") val epgStartMs: Long = 0L,
+    @SerializedName("epgEndMs") val epgEndMs: Long = 0L,
+    @SerializedName("episodeId") val episodeId: String? = null,
+    @SerializedName("sha256") val sha256: String? = null,
+    @SerializedName("providerFileId") val providerFileId: String? = null,
+    @SerializedName("cloudStatus") val cloudStatus: String? = null
 ) : Serializable
 
 data class StreamLinksResponse(

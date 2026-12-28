@@ -29,8 +29,8 @@ fun secretConfigProp(name: String): String =
 fun String.escapeBuildConfig(): String =
     replace("\\", "\\\\").replace("\"", "\\\"")
 
-val resolvedVersionCode = (project.findProperty("versionCode") as? String)?.toIntOrNull() ?: 128
-val resolvedVersionName = (project.findProperty("versionName") as? String)?.takeIf { it.isNotBlank() } ?: "1.53.7"
+val resolvedVersionCode = (project.findProperty("versionCode") as? String)?.toIntOrNull() ?: 129
+val resolvedVersionName = (project.findProperty("versionName") as? String)?.takeIf { it.isNotBlank() } ?: "1.54.0"
 val resolvedBuildDate: String = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
     timeZone = TimeZone.getTimeZone("UTC")
 }.format(Date())
@@ -57,6 +57,8 @@ android {
         buildConfigField("String", "DEFAULT_SUBDL_API_KEY", "\"${secretConfigProp("SUBDL_API_KEY").escapeBuildConfig()}\"")
         buildConfigField("String", "DEFAULT_OPENSUBTITLES_API_KEY", "\"${secretConfigProp("OPENSUBTITLES_API_KEY").escapeBuildConfig()}\"")
         buildConfigField("String", "DEFAULT_GEMINI_API_KEY", "\"${secretConfigProp("GEMINI_API_KEY").escapeBuildConfig()}\"")
+        buildConfigField("String", "GOOGLE_DRIVE_CLIENT_ID", "\"${secretConfigProp("GOOGLE_DRIVE_CLIENT_ID").escapeBuildConfig()}\"")
+        buildConfigField("String", "GOOGLE_DRIVE_CLIENT_SECRET", "\"${secretConfigProp("GOOGLE_DRIVE_CLIENT_SECRET").escapeBuildConfig()}\"")
         val tgBotToken = secretConfigProp("TELEGRAM_BUG_BOT_TOKEN").ifBlank { secretConfigProp("TELEGRAM_BOT_TOKEN") }
         val tgChatId = secretConfigProp("TELEGRAM_BUG_CHAT_ID").ifBlank { secretConfigProp("TELEGRAM_CHAT_ID") }
         buildConfigField("String", "TELEGRAM_BOT_TOKEN", "\"${tgBotToken.escapeBuildConfig()}\"")

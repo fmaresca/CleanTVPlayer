@@ -32,12 +32,10 @@ object SubtitleApiKeyStore {
     }
 
     private fun resetCorruptKeystoreAndPrefs(appCtx: Context, error: Throwable) {
+        // Do NOT delete MasterKey.DEFAULT_MASTER_KEY_ALIAS here — it is shared with
+        // AuthRepository and DeepLinkSecurityHelper. Only clear this store's own prefs file.
         runCatching {
-            android.util.Log.w("SubtitleApiKeyStore", "Recovering corrupt encrypted prefs", error)
-            val ks = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-            if (ks.containsAlias(MasterKey.DEFAULT_MASTER_KEY_ALIAS)) {
-                ks.deleteEntry(MasterKey.DEFAULT_MASTER_KEY_ALIAS)
-            }
+            android.util.Log.w("SubtitleApiKeyStore", "Recovering corrupt encrypted prefs (prefs-only)", error)
         }
         runCatching {
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N) {
