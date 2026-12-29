@@ -39,8 +39,10 @@ class HomeScreenBootReceiver : BroadcastReceiver() {
         com.frank.cleantvplayer.dvr.DvrScheduler.reschedulePendingAlarms(context)
         if (isBootOrUpdate) {
             com.frank.cleantvplayer.dvr.DvrSeriesSyncWorker.schedule(context)
-            com.frank.cleantvplayer.cloud.CloudBackupWorker.schedule(context)
-            com.frank.cleantvplayer.cloud.CloudUploadService.kick(context)
+            // Cloud DVR disabled in v1.55.0: cancel any lingering cloud WorkManager jobs on boot/upgrade
+            val wm = androidx.work.WorkManager.getInstance(context.applicationContext)
+            wm.cancelUniqueWork(com.frank.cleantvplayer.cloud.CloudUploadResumeWorker.UNIQUE_WORK_NAME)
+            wm.cancelUniqueWork("daotv_cloud_auto_backup")
         }
     }
 }

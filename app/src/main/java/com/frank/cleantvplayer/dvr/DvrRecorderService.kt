@@ -505,7 +505,6 @@ class DvrRecorderService : Service() {
             }
             DvrScheduler.notifyDataChanged()
             DvrTranscodeWorker.enqueue(applicationContext, metaFile.absolutePath, title)
-            com.frank.cleantvplayer.cloud.CloudUploadService.enqueueRecording(applicationContext, record, metaFile)
             showResultNotification("Download complete", "$title ($qualityLabel)")
         } catch (e: IOException) {
             cleanupPartial(mediaFile, metaFile, subFile)
@@ -969,7 +968,6 @@ class DvrRecorderService : Service() {
                 }
                 DvrScheduler.notifyDataChanged()
                 DvrTranscodeWorker.enqueue(applicationContext, metaFile.absolutePath, title)
-                com.frank.cleantvplayer.cloud.CloudUploadService.enqueueRecording(applicationContext, finalRecord, metaFile)
                 val resultTitle = when {
                     lowStorageStopped.get() -> "Recording stopped (low storage)"
                     cancelToken.get() -> "Recording stopped & saved"
@@ -1004,7 +1002,6 @@ class DvrRecorderService : Service() {
                 }
                 DvrScheduler.notifyDataChanged()
                 DvrTranscodeWorker.enqueue(applicationContext, metaFile.absolutePath, title)
-                com.frank.cleantvplayer.cloud.CloudUploadService.enqueueRecording(applicationContext, finalRecord, metaFile)
                 showResultNotification("Recording stopped & saved", title)
             }
             throw e

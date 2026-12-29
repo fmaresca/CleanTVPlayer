@@ -77,6 +77,16 @@ class ImportM3uActivity : AppCompatActivity() {
         binding.btnImportPresets.setOnClickListener {
             showPresetPlaylistsDialog()
         }
+        binding.btnImportPresets.setOnLongClickListener {
+            com.frank.cleantvplayer.util.LanQrSetupDialog.show(
+                activity = this,
+                title = "Setup Playlist via Phone QR",
+                fieldLabel = "Paste M3U Playlist URL"
+            ) { pastedUrl ->
+                binding.etPlaylistUrl.setText(pastedUrl)
+            }
+            true
+        }
 
         binding.btnImportUrl.setOnClickListener {
             val urlString = binding.etPlaylistUrl.text?.toString()?.trim()

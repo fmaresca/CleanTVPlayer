@@ -1,6 +1,7 @@
 package com.frank.cleantvplayer.cloud
 
 import android.content.Context
+import android.util.Log
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -30,7 +31,8 @@ data class BackupPreview(
 
 /**
  * Periodic Google Drive auto-backup (1–7 day interval) keeping the last 5 backups.
- * Reuses existing SettingsBackupHelper JSON export/import with transactional rollback.
+ * Uses universal 401 refresh-retry, stale folder 404 self-heal, millisecond-unique
+ * filenames, and surfaces prune failures in backup status/logs.
  */
 class CloudBackupWorker(
     appContext: Context,
@@ -38,15 +40,12 @@ class CloudBackupWorker(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
-        if (!CloudPreferences.isAutoBackupEnabled(applicationContext)) return Result.success()
-        if (!CloudTokenStore.isSignedIn(applicationContext, GoogleDriveProvider.providerId)) return Result.success()
-        return when (val r = runBackupNow(applicationContext)) {
-            is CloudResult.Ok -> Result.success()
-            is CloudResult.Err -> if (r.retryable) Result.retry() else Result.failure()
-        }
+        // Cloud DVR / Google Drive backup disabled in v1.55.0+: always no-op cleanly
+        return Result.success()
     }
 
     companion object {
+        private const val TAG = "CloudBackupWorker"
         private const val UNIQUE_WORK_NAME = "daotv_cloud_auto_backup"
         private const val BACKUP_PREFIX = "daotv-backup-"
         private const val KEEP_COUNT = 5
@@ -72,23 +71,27 @@ class CloudBackupWorker(
             wm.enqueueUniquePeriodicWork(UNIQUE_WORK_NAME, ExistingPeriodicWorkPolicy.UPDATE, req)
         }
 
+        private fun resolveBackupFolderId(appCtx: Context, forceRefresh: Boolean = false): CloudResult<String> {
+            if (!forceRefresh) {
+                CloudPreferences.getBackupFolderId(appCtx)?.let { return CloudResult.Ok(it) }
+            }
+            return when (val f = CloudAuthRetry.execute(appCtx, GoogleDriveProvider) { token ->
+                GoogleDriveProvider.ensureFolder(token, GoogleDriveProvider.FOLDER_BACKUPS)
+            }) {
+                is CloudResult.Ok -> {
+                    CloudPreferences.setBackupFolderId(appCtx, f.value)
+                    f
+                }
+                is CloudResult.Err -> f
+            }
+        }
+
         fun runBackupNow(context: Context): CloudResult<CloudFile> {
             val appCtx = context.applicationContext
             val provider = GoogleDriveProvider
-            val token = when (val t = CloudTokenStore.getValidAccessToken(appCtx, provider)) {
-                is CloudResult.Ok -> t.value
-                is CloudResult.Err -> {
-                    CloudPreferences.setLastError(appCtx, t.message)
-                    return t
-                }
-            }
-            val folderId = CloudPreferences.getBackupFolderId(appCtx) ?: when (
-                val f = provider.ensureFolder(token, GoogleDriveProvider.FOLDER_BACKUPS)
-            ) {
-                is CloudResult.Ok -> {
-                    CloudPreferences.setBackupFolderId(appCtx, f.value)
-                    f.value
-                }
+
+            var folderId = when (val f = resolveBackupFolderId(appCtx)) {
+                is CloudResult.Ok -> f.value
                 is CloudResult.Err -> {
                     CloudPreferences.setLastError(appCtx, f.message)
                     return f
@@ -96,56 +99,103 @@ class CloudBackupWorker(
             }
 
             val json = SettingsBackupHelper.exportToJson(appCtx)
-            val fmt = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).apply {
+            val fmt = SimpleDateFormat("yyyyMMdd-HHmmss-SSS", Locale.US).apply {
                 timeZone = TimeZone.getTimeZone("UTC")
             }
             val fileName = "$BACKUP_PREFIX${fmt.format(Date())}.json"
-            val uploaded = when (val u = provider.uploadJsonSmall(token, folderId, fileName, json)) {
-                is CloudResult.Ok -> u.value
-                is CloudResult.Err -> {
-                    CloudPreferences.setLastBackup(appCtx, System.currentTimeMillis(), "Failed: ${u.message}")
-                    CloudPreferences.setLastError(appCtx, u.message)
-                    return u
+
+            var uploadRes = CloudAuthRetry.execute(appCtx, provider) { token ->
+                provider.uploadJsonSmall(token, folderId, fileName, json)
+            }
+            if (uploadRes is CloudResult.Err && uploadRes.code == 404) {
+                // Stale cached backup folder ID: clear, re-ensure, retry once
+                CloudPreferences.setBackupFolderId(appCtx, null)
+                when (val fresh = resolveBackupFolderId(appCtx, forceRefresh = true)) {
+                    is CloudResult.Ok -> {
+                        folderId = fresh.value
+                        uploadRes = CloudAuthRetry.execute(appCtx, provider) { token ->
+                            provider.uploadJsonSmall(token, folderId, fileName, json)
+                        }
+                    }
+                    is CloudResult.Err -> {
+                        CloudPreferences.setLastBackup(appCtx, System.currentTimeMillis(), "Failed: ${fresh.message}")
+                        CloudPreferences.setLastError(appCtx, fresh.message)
+                        return fresh
+                    }
                 }
             }
 
-            // Prune to keep the last 5 backups
-            when (val listed = provider.list(token, folderId, pageSize = 50)) {
+            val uploaded = when (uploadRes) {
+                is CloudResult.Ok -> uploadRes.value
+                is CloudResult.Err -> {
+                    CloudPreferences.setLastBackup(appCtx, System.currentTimeMillis(), "Failed: ${uploadRes.message}")
+                    CloudPreferences.setLastError(appCtx, uploadRes.message)
+                    return uploadRes
+                }
+            }
+
+            // Prune to keep the last 5 backups and surface any prune failure
+            var pruneWarning: String? = null
+            when (val listed = CloudAuthRetry.execute(appCtx, provider) { token ->
+                provider.list(token, folderId, pageSize = 50)
+            }) {
                 is CloudResult.Ok -> {
                     val backups = listed.value
                         .filter { it.name.startsWith(BACKUP_PREFIX) && it.name.endsWith(".json") }
                         .sortedByDescending { it.modifiedTimeMs }
                     if (backups.size > KEEP_COUNT) {
+                        var pruneFailures = 0
                         backups.drop(KEEP_COUNT).forEach { old ->
-                            provider.delete(token, old.id)
+                            val del = CloudAuthRetry.execute(appCtx, provider) { token ->
+                                provider.delete(token, old.id)
+                            }
+                            if (del is CloudResult.Err) {
+                                pruneFailures++
+                                Log.w(TAG, "Backup prune failed for ${old.name}: ${del.message}")
+                            }
+                        }
+                        if (pruneFailures > 0) {
+                            pruneWarning = "prune failed ($pruneFailures old)"
                         }
                     }
                 }
-                is CloudResult.Err -> Unit
+                is CloudResult.Err -> {
+                    pruneWarning = "prune list failed: ${listed.message}"
+                    Log.w(TAG, pruneWarning)
+                }
             }
 
-            CloudPreferences.setLastBackup(appCtx, System.currentTimeMillis(), "OK (${uploaded.name})")
-            CloudPreferences.setLastError(appCtx, null)
+            val status = if (pruneWarning == null) {
+                "OK (${uploaded.name})"
+            } else {
+                "OK (${uploaded.name}; $pruneWarning)"
+            }
+            CloudPreferences.setLastBackup(appCtx, System.currentTimeMillis(), status)
+            CloudPreferences.setLastError(appCtx, pruneWarning)
             return CloudResult.Ok(uploaded)
         }
 
         fun listBackups(context: Context): CloudResult<List<CloudFile>> {
             val appCtx = context.applicationContext
             val provider = GoogleDriveProvider
-            val token = when (val t = CloudTokenStore.getValidAccessToken(appCtx, provider)) {
-                is CloudResult.Ok -> t.value
-                is CloudResult.Err -> return t
-            }
-            val folderId = CloudPreferences.getBackupFolderId(appCtx) ?: when (
-                val f = provider.ensureFolder(token, GoogleDriveProvider.FOLDER_BACKUPS)
-            ) {
-                is CloudResult.Ok -> {
-                    CloudPreferences.setBackupFolderId(appCtx, f.value)
-                    f.value
-                }
+            var folderId = when (val f = resolveBackupFolderId(appCtx)) {
+                is CloudResult.Ok -> f.value
                 is CloudResult.Err -> return f
             }
-            return when (val r = provider.list(token, folderId, pageSize = 20)) {
+            var r = CloudAuthRetry.execute(appCtx, provider) { token ->
+                provider.list(token, folderId, pageSize = 20)
+            }
+            if (r is CloudResult.Err && r.code == 404) {
+                CloudPreferences.setBackupFolderId(appCtx, null)
+                val fresh = resolveBackupFolderId(appCtx, forceRefresh = true)
+                if (fresh is CloudResult.Ok) {
+                    folderId = fresh.value
+                    r = CloudAuthRetry.execute(appCtx, provider) { token ->
+                        provider.list(token, folderId, pageSize = 20)
+                    }
+                }
+            }
+            return when (r) {
                 is CloudResult.Ok -> CloudResult.Ok(
                     r.value
                         .filter { it.name.startsWith(BACKUP_PREFIX) && it.name.endsWith(".json") }
@@ -158,11 +208,9 @@ class CloudBackupWorker(
         fun loadBackupPreview(context: Context, file: CloudFile): CloudResult<BackupPreview> {
             val appCtx = context.applicationContext
             val provider = GoogleDriveProvider
-            val token = when (val t = CloudTokenStore.getValidAccessToken(appCtx, provider)) {
-                is CloudResult.Ok -> t.value
-                is CloudResult.Err -> return t
-            }
-            val raw = when (val d = provider.downloadText(token, file.id)) {
+            val raw = when (val d = CloudAuthRetry.execute(appCtx, provider) { token ->
+                provider.downloadText(token, file.id)
+            }) {
                 is CloudResult.Ok -> d.value
                 is CloudResult.Err -> return d
             }

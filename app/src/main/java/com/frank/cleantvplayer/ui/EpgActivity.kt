@@ -100,6 +100,7 @@ class EpgActivity : FragmentActivity() {
 
         binding = ActivityEpgBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        com.frank.cleantvplayer.util.PlayerUxPreferences.applyOverscanPadding(this, binding.root)
 
         if (isTv) {
             setupTvPreview()
@@ -580,6 +581,18 @@ class EpgActivity : FragmentActivity() {
     override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent?): Boolean {
         if (!::binding.isInitialized) return super.onKeyDown(keyCode, event)
         when (keyCode) {
+            android.view.KeyEvent.KEYCODE_DPAD_LEFT -> {
+                if (com.frank.cleantvplayer.util.DeviceModeManager.isTv(this) &&
+                    event != null && (event.isLongPress || event.repeatCount >= 4) &&
+                    com.frank.cleantvplayer.util.PlayerUxPreferences.isHoldLeftJumpToTopEnabled(this)
+                ) {
+                    (binding.rvEpgChannels.layoutManager as? LinearLayoutManager)?.scrollToPositionWithOffset(0, 0)
+                    binding.rvEpgChannels.post {
+                        binding.rvEpgChannels.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+                    }
+                    return true
+                }
+            }
             android.view.KeyEvent.KEYCODE_SEARCH -> {
                 binding.epgSearchBar.focusSearchInput()
                 return true

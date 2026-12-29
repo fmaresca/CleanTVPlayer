@@ -19,10 +19,12 @@ object CloudPreferences {
     private const val KEY_QUOTA_USAGE = "gdrive_quota_usage"
     private const val KEY_QUOTA_UPDATED_MS = "gdrive_quota_updated_ms"
     private const val KEY_LAST_ERROR = "cloud_last_error"
+    private const val KEY_ACCOUNT_EPOCH = "cloud_account_epoch"
 
     private fun prefs(ctx: Context) = ctx.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    fun isAutoUploadEnabled(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_AUTO_UPLOAD, true)
+    /** Default strictly OFF (explicit user opt-in required). */
+    fun isAutoUploadEnabled(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_AUTO_UPLOAD, false)
     fun setAutoUploadEnabled(ctx: Context, enabled: Boolean) = prefs(ctx).edit().putBoolean(KEY_AUTO_UPLOAD, enabled).apply()
 
     fun isWifiOnly(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_WIFI_ONLY, true)
@@ -36,7 +38,8 @@ object CloudPreferences {
     fun isDeleteLocalAfterVerifiedUpload(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_DELETE_LOCAL_AFTER_UPLOAD, false)
     fun setDeleteLocalAfterVerifiedUpload(ctx: Context, enabled: Boolean) = prefs(ctx).edit().putBoolean(KEY_DELETE_LOCAL_AFTER_UPLOAD, enabled).apply()
 
-    fun isAutoBackupEnabled(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_AUTO_BACKUP_ENABLED, true)
+    /** Default strictly OFF (explicit user opt-in required). */
+    fun isAutoBackupEnabled(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_AUTO_BACKUP_ENABLED, false)
     fun setAutoBackupEnabled(ctx: Context, enabled: Boolean) = prefs(ctx).edit().putBoolean(KEY_AUTO_BACKUP_ENABLED, enabled).apply()
 
     fun getAutoBackupIntervalDays(ctx: Context): Int = prefs(ctx).getInt(KEY_AUTO_BACKUP_INTERVAL_DAYS, 1).coerceIn(1, 7)
@@ -78,6 +81,15 @@ object CloudPreferences {
 
     fun getLastError(ctx: Context): String? = prefs(ctx).getString(KEY_LAST_ERROR, null)?.takeIf { it.isNotBlank() }
     fun setLastError(ctx: Context, error: String?) = prefs(ctx).edit().putString(KEY_LAST_ERROR, error).apply()
+
+    /** Monotonic account/sign-out generation epoch to abort stale in-flight writes after sign-out. */
+    fun getAccountEpoch(ctx: Context): Long = prefs(ctx).getLong(KEY_ACCOUNT_EPOCH, 0L)
+
+    fun incrementAccountEpoch(ctx: Context): Long {
+        val next = getAccountEpoch(ctx) + 1L
+        prefs(ctx).edit().putLong(KEY_ACCOUNT_EPOCH, next).commit()
+        return next
+    }
 
     fun clearAccountState(ctx: Context) {
         prefs(ctx).edit()

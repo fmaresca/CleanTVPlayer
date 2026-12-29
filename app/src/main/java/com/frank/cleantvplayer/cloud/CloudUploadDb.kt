@@ -35,7 +35,12 @@ data class CloudUploadJob(
     val failureReason: String?,
     val createdAtMs: Long,
     val updatedAtMs: Long
-)
+) {
+    override fun toString(): String =
+        "CloudUploadJob(id=$id, providerId=$providerId, recordingId=$recordingId, title=$title, " +
+            "uploadedBytes=$uploadedBytes/$totalBytes, sessionUri=${if (sessionUri.isNullOrBlank()) "null" else "[REDACTED]"}, " +
+            "remoteFileId=$remoteFileId, status=$status, retryCount=$retryCount)"
+}
 
 data class CloudRecordingEntry(
     val providerId: String,
@@ -203,19 +208,117 @@ class CloudUploadDb private constructor(context: Context) :
         }
     }
 
-    fun updateProgress(id: Long, uploadedBytes: Long, sessionUri: String?, sha256: String? = null) {
+    fun hasQueuedOrUploadingJobs(): Boolean = hasPendingJobs()
+
+    /** Reset stale UPLOADING rows left behind by process death / timeout / reboot back to QUEUED. */
+    fun resetStaleUploadingToQueued(): Int {
+        val cv = ContentValues().apply {
+            put("status", UploadStatus.QUEUED.name)
+            put("updated_at_ms", System.currentTimeMillis())
+        }
+        return writableDatabase.update(
+            TBL_QUEUE,
+            cv,
+            "status = ?",
+            arrayOf(UploadStatus.UPLOADING.name)
+        )
+    }
+
+    /** Earliest next_retry_ms among QUEUED jobs, or null if none remain. */
+    fun getEarliestNextRetryMs(): Long? {
+        readableDatabase.rawQuery(
+            "SELECT MIN(next_retry_ms) FROM $TBL_QUEUE WHERE status = ?",
+            arrayOf(UploadStatus.QUEUED.name)
+        ).use { c ->
+            return if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else null
+        }
+    }
+
+    fun cancelPendingForProvider(providerId: String): Int {
+        val cv = ContentValues().apply {
+            put("status", UploadStatus.CANCELLED.name)
+            putNull("session_uri")
+            put("failure_reason", "Signed out")
+            put("updated_at_ms", System.currentTimeMillis())
+        }
+        return writableDatabase.update(
+            TBL_QUEUE,
+            cv,
+            "provider_id = ? AND status IN (?, ?, ?)",
+            arrayOf(providerId, UploadStatus.QUEUED.name, UploadStatus.UPLOADING.name, UploadStatus.PAUSED.name)
+        )
+    }
+
+    /** Complete sign-out wipe: deletes ALL queue rows (including COMPLETED and FAILED) for the provider. */
+    fun deleteAllJobsForProvider(providerId: String): Int =
+        writableDatabase.delete(TBL_QUEUE, "provider_id = ?", arrayOf(providerId))
+
+    /** CAS transition: updates status only if row is still in expectedStatus. */
+    fun markStatusIfCurrent(id: Long, expectedStatus: UploadStatus, nextStatus: UploadStatus, reason: String? = null): Boolean {
+        val cv = ContentValues().apply {
+            put("status", nextStatus.name)
+            if (reason != null) put("failure_reason", reason)
+            put("updated_at_ms", System.currentTimeMillis())
+        }
+        return writableDatabase.update(
+            TBL_QUEUE,
+            cv,
+            "id = ? AND status = ?",
+            arrayOf(id.toString(), expectedStatus.name)
+        ) > 0
+    }
+
+    /** Reset job cleanly for retry after confirmed integrity cleanup (clears remote IDs, session_uri, offset=0). */
+    fun resetForIntegrityRetry(id: Long, retryCount: Int, nextRetryMs: Long, reason: String): Boolean {
+        val cv = ContentValues().apply {
+            putNull("remote_file_id")
+            putNull("remote_sidecar_id")
+            putNull("session_uri")
+            put("uploaded_bytes", 0L)
+            put("status", UploadStatus.QUEUED.name)
+            put("retry_count", retryCount)
+            put("next_retry_ms", nextRetryMs)
+            put("failure_reason", reason)
+            put("updated_at_ms", System.currentTimeMillis())
+        }
+        return writableDatabase.update(
+            TBL_QUEUE,
+            cv,
+            "id = ? AND status IN (?, ?)",
+            arrayOf(id.toString(), UploadStatus.QUEUED.name, UploadStatus.UPLOADING.name)
+        ) > 0
+    }
+
+    fun deleteCloudRecordingsForProvider(providerId: String): Int =
+        writableDatabase.delete(TBL_CLOUD_RECS, "provider_id = ?", arrayOf(providerId))
+
+    /**
+     * Persists upload progress with fail-closed AES-GCM encryption for session_uri.
+     * Returns false if encryption fails so the caller aborts instead of storing plaintext.
+     */
+    fun updateProgress(id: Long, uploadedBytes: Long, sessionUri: String?, sha256: String? = null): Boolean {
+        val providerId = getJobById(id)?.providerId ?: GoogleDriveProvider.providerId
+        val encryptedUri = if (sessionUri != null) {
+            CloudTokenStore.encryptString(providerId, sessionUri) ?: return false
+        } else null
         val cv = ContentValues().apply {
             put("uploaded_bytes", uploadedBytes)
-            if (sessionUri != null) put("session_uri", sessionUri)
+            if (encryptedUri != null) put("session_uri", encryptedUri)
             if (sha256 != null) put("sha256", sha256)
             put("status", UploadStatus.UPLOADING.name)
             putNull("failure_reason")
             put("updated_at_ms", System.currentTimeMillis())
         }
-        writableDatabase.update(TBL_QUEUE, cv, "id = ?", arrayOf(id.toString()))
+        return writableDatabase.update(
+            TBL_QUEUE,
+            cv,
+            "id = ? AND status IN (?, ?)",
+            arrayOf(id.toString(), UploadStatus.QUEUED.name, UploadStatus.UPLOADING.name)
+        ) > 0
     }
 
-    fun markCompleted(id: Long, totalBytes: Long, remoteFileId: String, remoteSidecarId: String?) {
+    /** CAS-guarded completion: returns false if Pause/Cancel/Sign-out already changed row state. */
+    fun markCompleted(id: Long, totalBytes: Long, remoteFileId: String, remoteSidecarId: String?): Boolean {
         val cv = ContentValues().apply {
             put("uploaded_bytes", totalBytes)
             put("remote_file_id", remoteFileId)
@@ -226,10 +329,16 @@ class CloudUploadDb private constructor(context: Context) :
             put("next_retry_ms", 0L)
             put("updated_at_ms", System.currentTimeMillis())
         }
-        writableDatabase.update(TBL_QUEUE, cv, "id = ?", arrayOf(id.toString()))
+        return writableDatabase.update(
+            TBL_QUEUE,
+            cv,
+            "id = ? AND status IN (?, ?)",
+            arrayOf(id.toString(), UploadStatus.QUEUED.name, UploadStatus.UPLOADING.name)
+        ) > 0
     }
 
-    fun markRetry(id: Long, retryCount: Int, nextRetryMs: Long, reason: String) {
+    /** CAS-guarded retry transition: returns false if Pause/Cancel/Sign-out won the race. */
+    fun markRetry(id: Long, retryCount: Int, nextRetryMs: Long, reason: String): Boolean {
         val cv = ContentValues().apply {
             put("status", UploadStatus.QUEUED.name)
             put("retry_count", retryCount)
@@ -237,10 +346,15 @@ class CloudUploadDb private constructor(context: Context) :
             put("failure_reason", reason)
             put("updated_at_ms", System.currentTimeMillis())
         }
-        writableDatabase.update(TBL_QUEUE, cv, "id = ?", arrayOf(id.toString()))
+        return writableDatabase.update(
+            TBL_QUEUE,
+            cv,
+            "id = ? AND status IN (?, ?)",
+            arrayOf(id.toString(), UploadStatus.QUEUED.name, UploadStatus.UPLOADING.name)
+        ) > 0
     }
 
-    fun markStatus(id: Long, status: UploadStatus, failureReason: String? = null, resetRetry: Boolean = false) {
+    fun markStatus(id: Long, status: UploadStatus, failureReason: String? = null, resetRetry: Boolean = false): Boolean {
         val cv = ContentValues().apply {
             put("status", status.name)
             if (failureReason != null) put("failure_reason", failureReason) else if (status == UploadStatus.QUEUED) putNull("failure_reason")
@@ -250,16 +364,31 @@ class CloudUploadDb private constructor(context: Context) :
             }
             put("updated_at_ms", System.currentTimeMillis())
         }
-        writableDatabase.update(TBL_QUEUE, cv, "id = ?", arrayOf(id.toString()))
+        // Terminal FAILED transitions from runner are guarded against overriding PAUSED/CANCELLED
+        return if (status == UploadStatus.FAILED) {
+            writableDatabase.update(
+                TBL_QUEUE,
+                cv,
+                "id = ? AND status IN (?, ?)",
+                arrayOf(id.toString(), UploadStatus.QUEUED.name, UploadStatus.UPLOADING.name)
+            ) > 0
+        } else {
+            writableDatabase.update(TBL_QUEUE, cv, "id = ?", arrayOf(id.toString())) > 0
+        }
     }
 
-    fun resetSessionUri(id: Long) {
+    fun resetSessionUri(id: Long): Boolean {
         val cv = ContentValues().apply {
             putNull("session_uri")
             put("uploaded_bytes", 0L)
             put("updated_at_ms", System.currentTimeMillis())
         }
-        writableDatabase.update(TBL_QUEUE, cv, "id = ?", arrayOf(id.toString()))
+        return writableDatabase.update(
+            TBL_QUEUE,
+            cv,
+            "id = ? AND status IN (?, ?)",
+            arrayOf(id.toString(), UploadStatus.QUEUED.name, UploadStatus.UPLOADING.name)
+        ) > 0
     }
 
     fun deleteJobByRecordingId(recordingId: String) {
@@ -329,7 +458,7 @@ class CloudUploadDb private constructor(context: Context) :
     fun CloudRecordingEntry.toDvrRecording(): DvrRecording = DvrRecording(
         id = recordingId,
         title = title,
-        filePath = "daotv-gdrive://$remoteFileId",
+        filePath = CloudDriveDataSource.buildUri(remoteFileId).toString(),
         timestamp = timestampMs,
         durationMs = durationMs,
         isLive = isLive,
@@ -343,26 +472,30 @@ class CloudUploadDb private constructor(context: Context) :
         cloudStatus = "CLOUD_ONLY"
     )
 
-    private fun Cursor.toJob(): CloudUploadJob = CloudUploadJob(
-        id = getLong(getColumnIndexOrThrow("id")),
-        providerId = getString(getColumnIndexOrThrow("provider_id")),
-        recordingId = getString(getColumnIndexOrThrow("recording_id")),
-        title = getString(getColumnIndexOrThrow("title")),
-        localPath = getString(getColumnIndexOrThrow("local_path")),
-        sidecarPath = getStringOrNull("sidecar_path"),
-        totalBytes = getLong(getColumnIndexOrThrow("total_bytes")),
-        uploadedBytes = getLong(getColumnIndexOrThrow("uploaded_bytes")),
-        sha256 = getStringOrNull("sha256"),
-        sessionUri = getStringOrNull("session_uri"),
-        remoteFileId = getStringOrNull("remote_file_id"),
-        remoteSidecarId = getStringOrNull("remote_sidecar_id"),
-        status = runCatching { UploadStatus.valueOf(getString(getColumnIndexOrThrow("status"))) }.getOrDefault(UploadStatus.QUEUED),
-        retryCount = getInt(getColumnIndexOrThrow("retry_count")),
-        nextRetryMs = getLong(getColumnIndexOrThrow("next_retry_ms")),
-        failureReason = getStringOrNull("failure_reason"),
-        createdAtMs = getLong(getColumnIndexOrThrow("created_at_ms")),
-        updatedAtMs = getLong(getColumnIndexOrThrow("updated_at_ms"))
-    )
+    private fun Cursor.toJob(): CloudUploadJob {
+        val pid = getString(getColumnIndexOrThrow("provider_id"))
+        val rawSession = getStringOrNull("session_uri")
+        return CloudUploadJob(
+            id = getLong(getColumnIndexOrThrow("id")),
+            providerId = pid,
+            recordingId = getString(getColumnIndexOrThrow("recording_id")),
+            title = getString(getColumnIndexOrThrow("title")),
+            localPath = getString(getColumnIndexOrThrow("local_path")),
+            sidecarPath = getStringOrNull("sidecar_path"),
+            totalBytes = getLong(getColumnIndexOrThrow("total_bytes")),
+            uploadedBytes = getLong(getColumnIndexOrThrow("uploaded_bytes")),
+            sha256 = getStringOrNull("sha256"),
+            sessionUri = CloudTokenStore.decryptString(pid, rawSession),
+            remoteFileId = getStringOrNull("remote_file_id"),
+            remoteSidecarId = getStringOrNull("remote_sidecar_id"),
+            status = runCatching { UploadStatus.valueOf(getString(getColumnIndexOrThrow("status"))) }.getOrDefault(UploadStatus.QUEUED),
+            retryCount = getInt(getColumnIndexOrThrow("retry_count")),
+            nextRetryMs = getLong(getColumnIndexOrThrow("next_retry_ms")),
+            failureReason = getStringOrNull("failure_reason"),
+            createdAtMs = getLong(getColumnIndexOrThrow("created_at_ms")),
+            updatedAtMs = getLong(getColumnIndexOrThrow("updated_at_ms"))
+        )
+    }
 
     private fun Cursor.toCloudRec(): CloudRecordingEntry = CloudRecordingEntry(
         providerId = getString(getColumnIndexOrThrow("provider_id")),

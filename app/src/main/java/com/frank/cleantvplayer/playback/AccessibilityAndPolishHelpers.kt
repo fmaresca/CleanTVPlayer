@@ -76,13 +76,13 @@ object DescriptiveAudioHelper {
 }
 
 object VodPlaybackSpeedPolicy {
-    val PRESETS = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
+    val PRESETS = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
 
-    fun resolveSpeed(isLive: Boolean, requestedSpeed: Float): Float =
-        if (isLive) 1.0f else requestedSpeed.coerceIn(0.75f, 2.0f)
+    fun resolveSpeed(isLive: Boolean, requestedSpeed: Float, isBehindLiveEdge: Boolean = false): Float =
+        if (isLive && !isBehindLiveEdge) 1.0f else requestedSpeed.coerceIn(0.5f, 2.0f)
 
-    fun playbackParameters(isLive: Boolean, requestedSpeed: Float): PlaybackParameters {
-        val speed = resolveSpeed(isLive, requestedSpeed)
+    fun playbackParameters(isLive: Boolean, requestedSpeed: Float, isBehindLiveEdge: Boolean = false): PlaybackParameters {
+        val speed = resolveSpeed(isLive, requestedSpeed, isBehindLiveEdge)
         return PlaybackParameters(speed, 1.0f)
     }
 

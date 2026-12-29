@@ -23,6 +23,12 @@ class MainActivity : FragmentActivity() {
 
         // 7-day automatic retention policy check & periodic work scheduling (dispatched to IO thread)
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            // Belt-and-braces: ensure dormant Cloud DVR WorkManager jobs stay cancelled
+            runCatching {
+                val wm = androidx.work.WorkManager.getInstance(applicationContext)
+                wm.cancelUniqueWork("daotv_cloud_upload_resume")
+                wm.cancelUniqueWork("daotv_cloud_auto_backup")
+            }
             RetentionCleaner.purgeExpiredFiles(applicationContext)
             RetentionWorker.schedule(applicationContext)
             com.frank.cleantvplayer.data.StreamHealthAndAlternateHelper.loadHealthCache(applicationContext)

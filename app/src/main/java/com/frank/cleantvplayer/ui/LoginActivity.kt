@@ -146,6 +146,16 @@ class LoginActivity : FragmentActivity() {
         binding.btnSettings.setOnClickListener {
             showServerSettingsDialog()
         }
+        binding.btnSettings.setOnLongClickListener {
+            com.frank.cleantvplayer.util.LanQrSetupDialog.show(
+                activity = this,
+                title = "Setup Server / Username via Phone QR",
+                fieldLabel = "Paste Portal Username or URL"
+            ) { pasted ->
+                binding.etUsername.setText(pasted)
+            }
+            true
+        }
 
         binding.tvVersionFooter.text = com.frank.cleantvplayer.util.AppVersionHelper.formatVersionLabel(this)
         binding.tvVersionFooter.setOnFocusChangeListener { v, hasFocus ->

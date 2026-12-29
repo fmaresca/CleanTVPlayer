@@ -229,6 +229,7 @@ class ScopedSearchActivity : FragmentActivity() {
         root.addView(resultsAdapterView())
 
         setContentView(root)
+        com.frank.cleantvplayer.util.PlayerUxPreferences.applyOverscanPadding(this, root)
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {

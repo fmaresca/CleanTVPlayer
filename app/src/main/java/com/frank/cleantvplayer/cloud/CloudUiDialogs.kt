@@ -113,8 +113,22 @@ object CloudUiDialogs {
                             main.post {
                                 if (!activity.isFinishing) {
                                     dialog.dismiss()
-                                    Toast.makeText(activity, "Google Drive connected", Toast.LENGTH_SHORT).show()
-                                    onChanged()
+                                    if (!CloudPreferences.isAutoUploadEnabled(activity)) {
+                                        AlertDialog.Builder(activity)
+                                            .setTitle("Google Drive Connected")
+                                            .setMessage("Enable automatic upload of new DVR recordings to Google Drive?\n\nYou can change this anytime in Cloud DVR Settings.")
+                                            .setPositiveButton("Enable Auto-Upload") { _, _ ->
+                                                CloudPreferences.setAutoUploadEnabled(activity, true)
+                                                onChanged()
+                                            }
+                                            .setNegativeButton("Keep OFF") { _, _ ->
+                                                onChanged()
+                                            }
+                                            .show()
+                                    } else {
+                                        Toast.makeText(activity, "Google Drive connected", Toast.LENGTH_SHORT).show()
+                                        onChanged()
+                                    }
                                 }
                             }
                             return@execute
@@ -231,20 +245,92 @@ object CloudUiDialogs {
         }
     }
 
+    /**
+     * Deletes a Drive file (and optional sidecar file) with a SINGLE 401 forced refresh-retry.
+     * Returns CloudResult.Ok(Unit) only after Drive confirms deletion or 404 (already gone).
+     */
+    fun deleteFromDrive(
+        context: android.content.Context,
+        remoteFileId: String,
+        sidecarFileId: String?
+    ): CloudResult<Unit> {
+        val provider = GoogleDriveProvider
+        var token = when (val t = CloudTokenStore.getValidAccessToken(context, provider, forceRefresh = false)) {
+            is CloudResult.Ok -> t.value
+            is CloudResult.Err -> return t
+        }
+        var mainRes = provider.delete(token, remoteFileId)
+        if (mainRes is CloudResult.Err && mainRes.isUnauthorized) {
+            token = when (val t = CloudTokenStore.getValidAccessToken(context, provider, forceRefresh = true)) {
+                is CloudResult.Ok -> t.value
+                is CloudResult.Err -> return t
+            }
+            mainRes = provider.delete(token, remoteFileId)
+        }
+        if (mainRes is CloudResult.Err) return mainRes
+
+        if (!sidecarFileId.isNullOrBlank()) {
+            var sideRes = provider.delete(token, sidecarFileId)
+            if (sideRes is CloudResult.Err && sideRes.isUnauthorized) {
+                when (val t = CloudTokenStore.getValidAccessToken(context, provider, forceRefresh = true)) {
+                    is CloudResult.Ok -> sideRes = provider.delete(t.value, sidecarFileId)
+                    is CloudResult.Err -> Unit
+                }
+            }
+            // Sidecar delete failure is non-fatal once main recording is confirmed deleted/404
+        }
+        return CloudResult.Ok(Unit)
+    }
+
+    /** Best-effort complete Google Drive sign-out: bump epoch, abort all calls, cancel queue, wipe tokens/prefs/records. */
+    fun signOutGoogleDriveAsync(activity: Activity, onDone: () -> Unit) {
+        val appCtx = activity.applicationContext
+        val pid = GoogleDriveProvider.providerId
+        // Bump account/sign-out generation epoch FIRST so any in-flight worker aborts all writes immediately
+        CloudPreferences.incrementAccountEpoch(appCtx)
+        CloudUploadQueueRunner.requestStopCurrent(null)
+        GoogleDriveProvider.abortAllCalls()
+
+        val stopIntent = android.content.Intent(appCtx, CloudUploadService::class.java).apply {
+            action = CloudUploadService.ACTION_PAUSE_ALL
+        }
+        runCatching { appCtx.stopService(stopIntent) }
+        CloudUploadResumeWorker.cancel(appCtx)
+
+        val db = CloudUploadDb.getInstance(appCtx)
+        db.cancelPendingForProvider(pid)
+        db.deleteAllJobsForProvider(pid)
+        db.deleteCloudRecordingsForProvider(pid)
+
+        val existingTokens = CloudTokenStore.loadTokens(appCtx, pid)
+        CloudTokenStore.clear(appCtx, pid)
+        CloudPreferences.setAutoUploadEnabled(appCtx, false)
+        CloudPreferences.setAutoBackupEnabled(appCtx, false)
+        CloudPreferences.clearAccountState(appCtx)
+        CloudBackupWorker.schedule(appCtx)
+
+        io.execute {
+            existingTokens?.refreshToken?.let { GoogleDriveProvider.revoke(it) }
+            existingTokens?.accessToken?.let { GoogleDriveProvider.revoke(it) }
+            main.post {
+                if (!activity.isFinishing) onDone()
+            }
+        }
+    }
+
     fun refreshQuotaAsync(activity: Activity, onDone: (CloudQuota?) -> Unit) {
         io.execute {
-            val q = when (val t = CloudTokenStore.getValidAccessToken(activity, GoogleDriveProvider)) {
-                is CloudResult.Ok -> when (val r = GoogleDriveProvider.quota(t.value)) {
-                    is CloudResult.Ok -> {
-                        CloudPreferences.saveQuota(activity, r.value)
-                        r.value
-                    }
-                    is CloudResult.Err -> {
-                        CloudPreferences.setLastError(activity, r.message)
-                        null
-                    }
+            val q = when (val r = CloudAuthRetry.execute(activity, GoogleDriveProvider) { token ->
+                GoogleDriveProvider.quota(token)
+            }) {
+                is CloudResult.Ok -> {
+                    CloudPreferences.saveQuota(activity, r.value)
+                    r.value
                 }
-                is CloudResult.Err -> null
+                is CloudResult.Err -> {
+                    CloudPreferences.setLastError(activity, r.message)
+                    null
+                }
             }
             main.post {
                 if (!activity.isFinishing) onDone(q)

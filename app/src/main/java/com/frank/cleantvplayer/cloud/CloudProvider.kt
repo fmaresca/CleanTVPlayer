@@ -16,6 +16,7 @@ interface CloudProvider {
     fun authStart(): CloudResult<DeviceAuthSession>
     fun authPoll(deviceCode: String): CloudResult<AuthPollResult>
     fun refresh(refreshToken: String): CloudResult<TokenPair>
+    fun revoke(token: String): CloudResult<Unit> = CloudResult.Ok(Unit)
     fun quota(accessToken: String): CloudResult<CloudQuota>
     fun ensureFolder(accessToken: String, name: String, parentId: String? = null): CloudResult<String>
     fun createResumableSession(
@@ -25,6 +26,11 @@ interface CloudProvider {
         mimeType: String,
         totalBytes: Long
     ): CloudResult<String>
+    fun queryResumableOffset(
+        accessToken: String,
+        sessionUri: String,
+        totalBytes: Long
+    ): CloudResult<ResumeOffsetResult> = CloudResult.Ok(ResumeOffsetResult.Incomplete(0L))
     fun uploadResumable(
         accessToken: String,
         sessionUri: String,
@@ -60,6 +66,12 @@ sealed class CloudResult<out T> {
     ) : CloudResult<Nothing>()
 }
 
+sealed class ResumeOffsetResult {
+    data class Incomplete(val nextOffset: Long) : ResumeOffsetResult()
+    data class Completed(val file: CloudFile) : ResumeOffsetResult()
+    data object Expired : ResumeOffsetResult()
+}
+
 @Keep
 data class DeviceAuthSession(
     val deviceCode: String,
@@ -67,7 +79,10 @@ data class DeviceAuthSession(
     val verificationUrl: String,
     val expiresInSec: Int,
     val intervalSec: Int
-)
+) {
+    override fun toString(): String =
+        "DeviceAuthSession(deviceCode=[REDACTED], userCode=$userCode, verificationUrl=$verificationUrl, expiresInSec=$expiresInSec, intervalSec=$intervalSec)"
+}
 
 sealed class AuthPollResult {
     data class Authorized(val tokens: TokenPair) : AuthPollResult()
@@ -82,7 +97,10 @@ data class TokenPair(
     val refreshToken: String?,
     val expiresAtMs: Long,
     val scope: String? = null
-)
+) {
+    override fun toString(): String =
+        "TokenPair(accessToken=[REDACTED], refreshToken=[REDACTED], expiresAtMs=$expiresAtMs, scope=$scope)"
+}
 
 @Keep
 data class CloudQuota(
@@ -121,5 +139,33 @@ class RangeResponse(
     override fun close() {
         runCatching { stream.close() }
         runCatching { closeAction() }
+    }
+}
+
+/**
+ * Shared universal HTTP 401 single force-refresh-retry wrapper for all CloudProvider API calls.
+ */
+object CloudAuthRetry {
+    fun <T> execute(
+        context: android.content.Context,
+        provider: CloudProvider,
+        block: (accessToken: String) -> CloudResult<T>
+    ): CloudResult<T> {
+        val initial = when (val t = CloudTokenStore.getValidAccessToken(context, provider, forceRefresh = false)) {
+            is CloudResult.Ok -> t.value
+            is CloudResult.Err -> return t
+        }
+        val first = block(initial)
+        if (first !is CloudResult.Err || !first.isUnauthorized) return first
+        val refreshed = when (val t = CloudTokenStore.getValidAccessToken(context, provider, forceRefresh = true)) {
+            is CloudResult.Ok -> t.value
+            is CloudResult.Err -> return t
+        }
+        val second = block(refreshed)
+        return if (second is CloudResult.Err && second.isUnauthorized) {
+            second.copy(retryable = true)
+        } else {
+            second
+        }
     }
 }

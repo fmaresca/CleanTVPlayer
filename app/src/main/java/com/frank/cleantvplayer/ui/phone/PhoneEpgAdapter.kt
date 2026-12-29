@@ -56,8 +56,10 @@ class PhoneEpgAdapter(
         when (val item = items[position]) {
             is EpgListItem.Header -> {
                 val h = holder as HeaderViewHolder
+                val showCounts = com.frank.cleantvplayer.util.PlayerUxPreferences.isShowGroupCounts(h.itemView.context)
                 h.binding.tvHeaderTitle.text = item.title
-                h.binding.tvHeaderCount.text = "${item.count}"
+                h.binding.tvHeaderCount.text = if (showCounts) "${item.count}" else ""
+                h.binding.tvHeaderCount.visibility = if (showCounts) View.VISIBLE else View.GONE
                 h.binding.tvHeaderChevron.text = if (item.isCollapsed) "▶" else "▼"
                 h.itemView.setOnClickListener { onHeaderClick(item.title) }
             }
@@ -190,8 +192,12 @@ class PhoneEpgAdapter(
 
     override fun bindHeaderData(headerView: View, headerPosition: Int) {
         val item = items.getOrNull(headerPosition) as? EpgListItem.Header ?: return
+        val showCounts = com.frank.cleantvplayer.util.PlayerUxPreferences.isShowGroupCounts(headerView.context)
         headerView.findViewById<TextView>(R.id.tvHeaderTitle)?.text = item.title
-        headerView.findViewById<TextView>(R.id.tvHeaderCount)?.text = "${item.count}"
+        headerView.findViewById<TextView>(R.id.tvHeaderCount)?.apply {
+            text = if (showCounts) "${item.count}" else ""
+            visibility = if (showCounts) View.VISIBLE else View.GONE
+        }
         headerView.findViewById<TextView>(R.id.tvHeaderChevron)?.text = if (item.isCollapsed) "▶" else "▼"
     }
 }

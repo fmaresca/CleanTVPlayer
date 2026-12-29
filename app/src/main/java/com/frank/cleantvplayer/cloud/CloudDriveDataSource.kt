@@ -37,40 +37,75 @@ class CloudDriveDataSource(
 
     companion object {
         const val SCHEME = "daotv-gdrive"
-        fun buildUri(fileId: String): Uri = Uri.parse("$SCHEME://$fileId")
+        const val SCHEME_R2 = "daotv-r2"
+        const val HOST_FILE = "file"
+
+        /**
+         * Case-safe URI encoding for Drive file IDs: URI hosts may be lowercased or mangled,
+         * so store the ID as a percent-encoded path segment.
+         */
+        fun buildUri(fileId: String): Uri =
+            Uri.Builder()
+                .scheme(SCHEME)
+                .authority(HOST_FILE)
+                .appendPath(fileId)
+                .build()
+
+        fun buildR2Uri(objectKey: String): Uri =
+            Uri.Builder()
+                .scheme(SCHEME_R2)
+                .authority(HOST_FILE)
+                .appendPath(objectKey)
+                .build()
+
+        fun parseFileId(uri: Uri): String? {
+            if (uri.scheme != SCHEME && uri.scheme != SCHEME_R2) return null
+            if (uri.authority.equals(HOST_FILE, ignoreCase = true)) {
+                return uri.pathSegments.firstOrNull()?.takeIf { it.isNotBlank() }
+            }
+            // Query parameter fallback
+            uri.getQueryParameter("id")?.takeIf { it.isNotBlank() }?.let { return it }
+            // Backwards-compatible fallback for legacy daotv-gdrive://<fileId> URIs
+            return uri.host?.takeIf { it.isNotBlank() }
+                ?: uri.path?.trimStart('/')?.takeIf { it.isNotBlank() }
+        }
     }
 
     override fun open(dataSpec: DataSpec): Long {
         transferInitializing(dataSpec)
         val uri = dataSpec.uri
         activeUri = uri
-        val fileId = uri.host?.takeIf { it.isNotBlank() }
-            ?: uri.path?.trimStart('/')?.takeIf { it.isNotBlank() }
-            ?: throw IOException("Invalid Drive playback URI: $uri")
+        val fileId = parseFileId(uri)
+            ?: throw IOException("Invalid cloud playback URI: $uri")
 
         val startPos = dataSpec.position
         val endInclusive = if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
             startPos + dataSpec.length - 1L
         } else null
 
-        var token = when (val t = CloudTokenStore.getValidAccessToken(context, provider, forceRefresh = false)) {
-            is CloudResult.Ok -> t.value
-            is CloudResult.Err -> throw IOException(t.message)
-        }
-
-        var result = provider.openRange(token, fileId, startPos, endInclusive)
-        if (result is CloudResult.Err && result.isUnauthorized) {
-            // Single automatic token refresh + retry on 401
-            token = when (val t = CloudTokenStore.getValidAccessToken(context, provider, forceRefresh = true)) {
+        val result = if (provider.providerId == CloudflareR2DvrProvider.providerId || uri.scheme == SCHEME_R2) {
+            CloudflareR2DvrProvider.bindContext(context)
+            CloudflareR2DvrProvider.openRange("r2-relay", fileId, startPos, endInclusive)
+        } else {
+            var token = when (val t = CloudTokenStore.getValidAccessToken(context, provider, forceRefresh = false)) {
                 is CloudResult.Ok -> t.value
                 is CloudResult.Err -> throw IOException(t.message)
             }
-            result = provider.openRange(token, fileId, startPos, endInclusive)
+            var r = provider.openRange(token, fileId, startPos, endInclusive)
+            if (r is CloudResult.Err && r.isUnauthorized) {
+                // Single automatic token refresh + retry on 401
+                token = when (val t = CloudTokenStore.getValidAccessToken(context, provider, forceRefresh = true)) {
+                    is CloudResult.Ok -> t.value
+                    is CloudResult.Err -> throw IOException(t.message)
+                }
+                r = provider.openRange(token, fileId, startPos, endInclusive)
+            }
+            r
         }
 
         val ok = when (result) {
             is CloudResult.Ok -> result.value
-            is CloudResult.Err -> throw IOException("Drive playback failed: ${result.message}")
+            is CloudResult.Err -> throw IOException("${provider.displayName} playback failed: ${result.message}")
         }
 
         rangeResp = ok

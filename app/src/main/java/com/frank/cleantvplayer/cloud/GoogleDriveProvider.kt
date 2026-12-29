@@ -3,11 +3,15 @@ package com.frank.cleantvplayer.cloud
 import com.frank.cleantvplayer.BuildConfig
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import okhttp3.Call
 import okhttp3.FormBody
+import okhttp3.MediaType
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import okio.BufferedSink
 import java.io.File
 import java.io.RandomAccessFile
 import java.net.URLEncoder
@@ -31,10 +35,13 @@ object GoogleDriveProvider : CloudProvider {
 
     private const val DEVICE_CODE_URL = "https://oauth2.googleapis.com/device/code"
     private const val TOKEN_URL = "https://oauth2.googleapis.com/token"
+    private const val REVOKE_URL = "https://oauth2.googleapis.com/revoke"
     private const val DRIVE_API = "https://www.googleapis.com/drive/v3"
     private const val DRIVE_UPLOAD = "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,name,size,mimeType,modifiedTime,sha256Checksum"
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
     private val OCTET_MEDIA = "application/octet-stream".toMediaType()
+    private val EMPTY_BODY = ByteArray(0).toRequestBody(null, 0, 0)
+    private val folderLock = Any()
 
     internal val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -149,6 +156,62 @@ object GoogleDriveProvider : CloudProvider {
         }
     }
 
+    override fun revoke(token: String): CloudResult<Unit> {
+        if (token.isBlank()) return CloudResult.Ok(Unit)
+        val body = FormBody.Builder().add("token", token).build()
+        val req = Request.Builder().url(REVOKE_URL).post(body).build()
+        return try {
+            httpClient.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful || resp.code == 400) CloudResult.Ok(Unit)
+                else mapHttpError(resp.code, resp.body?.string().orEmpty())
+            }
+        } catch (e: Exception) {
+            CloudResult.Err(0, e.message ?: "Network error revoking token", retryable = true)
+        }
+    }
+
+    private val activeCalls = java.util.concurrent.ConcurrentHashMap<String, Call>()
+    private val currentCallScope = ThreadLocal<String>()
+
+    /** Run a block with calls tagged under [scopeKey] so cancelling one job never aborts unrelated calls. */
+    fun <T> withCallScope(scopeKey: String, block: () -> T): T {
+        val prev = currentCallScope.get()
+        currentCallScope.set(scopeKey)
+        return try {
+            block()
+        } finally {
+            if (prev == null) currentCallScope.remove() else currentCallScope.set(prev)
+        }
+    }
+
+    fun abortCallsForScope(scopeKey: String) {
+        val prefix = "$scopeKey:"
+        activeCalls.entries.removeIf { (k, call) ->
+            if (k == scopeKey || k.startsWith(prefix)) {
+                runCatching { call.cancel() }
+                true
+            } else false
+        }
+    }
+
+    fun abortAllCalls() {
+        val snapshot = activeCalls.values.toList()
+        activeCalls.clear()
+        snapshot.forEach { runCatching { it.cancel() } }
+    }
+
+    private fun newTrackedCall(client: OkHttpClient, req: Request): Pair<String, Call> {
+        val call = client.newCall(req)
+        val scope = currentCallScope.get() ?: "global"
+        val key = "$scope:${System.nanoTime()}"
+        activeCalls[key] = call
+        return key to call
+    }
+
+    private fun finishTrackedCall(key: String) {
+        activeCalls.remove(key)
+    }
+
     override fun quota(accessToken: String): CloudResult<CloudQuota> {
         val req = Request.Builder()
             .url("$DRIVE_API/about?fields=storageQuota")
@@ -156,48 +219,53 @@ object GoogleDriveProvider : CloudProvider {
             .build()
         return executeJson(req) { json ->
             val sq = json.getAsJsonObject("storageQuota")
-                ?: return@executeJson CloudResult.Err(500, "Missing storageQuota")
-            val limit = sq.long("limit", 0L)
-            val usage = sq.long("usage", 0L)
+                ?: return@executeJson CloudResult.Err(502, "Quota unavailable: missing storageQuota", retryable = true)
+            val limit = sq.long("limit", -1L)
+            val usage = sq.long("usage", -1L)
+            if (usage < 0L) {
+                return@executeJson CloudResult.Err(502, "Quota unavailable: unparseable usage", retryable = true)
+            }
             val usageDrive = sq.long("usageInDrive", usage)
-            CloudResult.Ok(CloudQuota(limit, usage, usageDrive))
+            CloudResult.Ok(CloudQuota(limit.coerceAtLeast(0L), usage, usageDrive))
         }
     }
 
     override fun ensureFolder(accessToken: String, name: String, parentId: String?): CloudResult<String> {
-        val escaped = name.replace("'", "\\'")
-        val parentClause = if (!parentId.isNullOrBlank()) " and '$parentId' in parents" else ""
-        val q = "name='$escaped' and mimeType='application/vnd.google-apps.folder' and trashed=false$parentClause"
-        val encQ = URLEncoder.encode(q, "UTF-8")
-        val searchReq = Request.Builder()
-            .url("$DRIVE_API/files?q=$encQ&fields=files(id,name)&pageSize=5")
-            .header("Authorization", "Bearer $accessToken")
-            .build()
-        when (val found = executeJson(searchReq) { json ->
-            val arr = json.getAsJsonArray("files")
-            val firstId = if (arr != null && arr.size() > 0) arr[0].asJsonObject.str("id") else null
-            CloudResult.Ok(firstId)
-        }) {
-            is CloudResult.Ok -> if (!found.value.isNullOrBlank()) return CloudResult.Ok(found.value)
-            is CloudResult.Err -> return found
-        }
-
-        val meta = JsonObject().apply {
-            addProperty("name", name)
-            addProperty("mimeType", "application/vnd.google-apps.folder")
-            if (!parentId.isNullOrBlank()) {
-                val parents = com.google.gson.JsonArray().apply { add(parentId) }
-                add("parents", parents)
+        synchronized(folderLock) {
+            val escaped = name.replace("'", "\\'")
+            val parentClause = if (!parentId.isNullOrBlank()) " and '$parentId' in parents" else ""
+            val q = "name='$escaped' and mimeType='application/vnd.google-apps.folder' and trashed=false$parentClause"
+            val encQ = URLEncoder.encode(q, "UTF-8")
+            val searchReq = Request.Builder()
+                .url("$DRIVE_API/files?q=$encQ&fields=files(id,name)&pageSize=5")
+                .header("Authorization", "Bearer $accessToken")
+                .build()
+            when (val found = executeJson(searchReq) { json ->
+                val arr = json.getAsJsonArray("files")
+                val firstId = if (arr != null && arr.size() > 0) arr[0].asJsonObject.str("id") else null
+                CloudResult.Ok(firstId)
+            }) {
+                is CloudResult.Ok -> if (!found.value.isNullOrBlank()) return CloudResult.Ok(found.value)
+                is CloudResult.Err -> return found
             }
-        }
-        val createReq = Request.Builder()
-            .url("$DRIVE_API/files?fields=id")
-            .header("Authorization", "Bearer $accessToken")
-            .post(meta.toString().toRequestBody(JSON_MEDIA))
-            .build()
-        return executeJson(createReq) { json ->
-            val id = json.str("id") ?: return@executeJson CloudResult.Err(500, "Failed to create folder '$name'")
-            CloudResult.Ok(id)
+
+            val meta = JsonObject().apply {
+                addProperty("name", name)
+                addProperty("mimeType", "application/vnd.google-apps.folder")
+                if (!parentId.isNullOrBlank()) {
+                    val parents = com.google.gson.JsonArray().apply { add(parentId) }
+                    add("parents", parents)
+                }
+            }
+            val createReq = Request.Builder()
+                .url("$DRIVE_API/files?fields=id")
+                .header("Authorization", "Bearer $accessToken")
+                .post(meta.toString().toRequestBody(JSON_MEDIA))
+                .build()
+            return executeJson(createReq) { json ->
+                val id = json.str("id") ?: return@executeJson CloudResult.Err(500, "Failed to create folder '$name'")
+                CloudResult.Ok(id)
+            }
         }
     }
 
@@ -219,8 +287,9 @@ object GoogleDriveProvider : CloudProvider {
             .header("X-Upload-Content-Length", totalBytes.toString())
             .post(meta.toString().toRequestBody(JSON_MEDIA))
             .build()
+        val (callKey, call) = newTrackedCall(httpClient, req)
         return try {
-            httpClient.newCall(req).execute().use { resp ->
+            call.execute().use { resp ->
                 if (!resp.isSuccessful) {
                     return mapHttpError(resp.code, resp.body?.string().orEmpty())
                 }
@@ -230,6 +299,51 @@ object GoogleDriveProvider : CloudProvider {
             }
         } catch (e: Exception) {
             CloudResult.Err(0, e.message ?: "Network error starting upload", retryable = true)
+        } finally {
+            finishTrackedCall(callKey)
+        }
+    }
+
+    override fun queryResumableOffset(
+        accessToken: String,
+        sessionUri: String,
+        totalBytes: Long
+    ): CloudResult<ResumeOffsetResult> = queryResumableOffsetCancellable(accessToken, sessionUri, totalBytes, null)
+
+    fun queryResumableOffsetCancellable(
+        accessToken: String,
+        sessionUri: String,
+        totalBytes: Long,
+        onCallCreated: ((Call?) -> Unit)?
+    ): CloudResult<ResumeOffsetResult> {
+        val req = Request.Builder()
+            .url(sessionUri)
+            .header("Authorization", "Bearer $accessToken")
+            .header("Content-Range", "bytes */$totalBytes")
+            .put(EMPTY_BODY)
+            .build()
+        val call = httpClient.newCall(req)
+        onCallCreated?.invoke(call)
+        return try {
+            call.execute().use { resp ->
+                when (resp.code) {
+                    200, 201 -> {
+                        val cf = parseJsonObj(resp.body?.string().orEmpty())?.toCloudFile()
+                            ?: return CloudResult.Err(500, "Session already completed but response invalid")
+                        CloudResult.Ok(ResumeOffsetResult.Completed(cf))
+                    }
+                    308 -> {
+                        val next = parseRangeHeaderNextOffset(resp.header("Range")) ?: 0L
+                        CloudResult.Ok(ResumeOffsetResult.Incomplete(next.coerceIn(0L, totalBytes)))
+                    }
+                    404, 410 -> CloudResult.Ok(ResumeOffsetResult.Expired)
+                    else -> mapHttpError(resp.code, resp.body?.string().orEmpty())
+                }
+            }
+        } catch (e: Exception) {
+            CloudResult.Err(0, e.message ?: "Network error querying upload status", retryable = true)
+        } finally {
+            onCallCreated?.invoke(null)
         }
     }
 
@@ -241,6 +355,28 @@ object GoogleDriveProvider : CloudProvider {
         chunkSizeBytes: Int,
         maxBytesPerSec: Long,
         isCancelled: () -> Boolean,
+        onProgress: (uploadedBytes: Long, sessionUri: String) -> Unit
+    ): CloudResult<CloudFile> = uploadResumableCancellable(
+        accessToken = accessToken,
+        sessionUri = sessionUri,
+        file = file,
+        startOffset = startOffset,
+        chunkSizeBytes = chunkSizeBytes,
+        maxBytesPerSec = maxBytesPerSec,
+        isCancelled = isCancelled,
+        onCallCreated = null,
+        onProgress = onProgress
+    )
+
+    fun uploadResumableCancellable(
+        accessToken: String,
+        sessionUri: String,
+        file: File,
+        startOffset: Long,
+        chunkSizeBytes: Int,
+        maxBytesPerSec: Long,
+        isCancelled: () -> Boolean,
+        onCallCreated: ((Call?) -> Unit)?,
         onProgress: (uploadedBytes: Long, sessionUri: String) -> Unit
     ): CloudResult<CloudFile> {
         val total = file.length()
@@ -258,7 +394,14 @@ object GoogleDriveProvider : CloudProvider {
                 val endInclusive = offset + toRead - 1L
                 val chunkStartMs = System.currentTimeMillis()
 
-                val chunkBody = buffer.copyOf(toRead).toRequestBody(OCTET_MEDIA)
+                // Reuse the single 8 MiB buffer directly without allocating a copyOf array per chunk
+                val chunkBody = object : RequestBody() {
+                    override fun contentType(): MediaType = OCTET_MEDIA
+                    override fun contentLength(): Long = toRead.toLong()
+                    override fun writeTo(sink: BufferedSink) {
+                        sink.write(buffer, 0, toRead)
+                    }
+                }
                 val req = Request.Builder()
                     .url(sessionUri)
                     .header("Authorization", "Bearer $accessToken")
@@ -266,8 +409,10 @@ object GoogleDriveProvider : CloudProvider {
                     .put(chunkBody)
                     .build()
 
+                val call = httpClient.newCall(req)
+                onCallCreated?.invoke(call)
                 val res = try {
-                    httpClient.newCall(req).execute().use { resp ->
+                    call.execute().use { resp ->
                         when (resp.code) {
                             200, 201 -> {
                                 val raw = resp.body?.string().orEmpty()
@@ -290,6 +435,8 @@ object GoogleDriveProvider : CloudProvider {
                     }
                 } catch (e: Exception) {
                     CloudResult.Err(0, e.message ?: "Network error during upload", retryable = true)
+                } finally {
+                    onCallCreated?.invoke(null)
                 }
 
                 if (res != null) return res
@@ -345,25 +492,37 @@ object GoogleDriveProvider : CloudProvider {
         rangeStart: Long,
         rangeEndInclusive: Long?
     ): CloudResult<RangeResponse> {
+        val encId = URLEncoder.encode(fileId, "UTF-8")
         val rangeVal = if (rangeEndInclusive != null && rangeEndInclusive >= rangeStart) {
             "bytes=$rangeStart-$rangeEndInclusive"
         } else {
             "bytes=$rangeStart-"
         }
         val req = Request.Builder()
-            .url("$DRIVE_API/files/$fileId?alt=media")
+            .url("$DRIVE_API/files/$encId?alt=media")
             .header("Authorization", "Bearer $accessToken")
             .header("Range", rangeVal)
             .build()
         return try {
             val resp = streamClient.newCall(req).execute()
-            if (resp.code == 200 || resp.code == 206) {
+            if (resp.code == 206 || (resp.code == 200 && rangeStart == 0L)) {
+                val contentRange = resp.header("Content-Range")
+                if (resp.code == 206) {
+                    val parsedStart = parseStartFromContentRange(contentRange)
+                    if (parsedStart != null && parsedStart != rangeStart) {
+                        resp.close()
+                        return CloudResult.Err(
+                            416,
+                            "Drive Content-Range start ($parsedStart) != requested offset ($rangeStart)",
+                            retryable = false
+                        )
+                    }
+                }
                 val body = resp.body
                 if (body == null) {
                     resp.close()
                     return CloudResult.Err(500, "Empty Drive media response")
                 }
-                val contentRange = resp.header("Content-Range")
                 val totalSize = parseTotalFromContentRange(contentRange) ?: body.contentLength()
                 CloudResult.Ok(
                     RangeResponse(
@@ -374,6 +533,10 @@ object GoogleDriveProvider : CloudProvider {
                         closeAction = { resp.close() }
                     )
                 )
+            } else if (resp.code == 200 && rangeStart > 0L) {
+                // Server ignored Range header on a seek request; do not feed byte 0 as seek target
+                resp.close()
+                CloudResult.Err(416, "Drive returned 200 OK instead of 206 Partial Content for offset $rangeStart", retryable = false)
             } else {
                 val errBody = resp.body?.string().orEmpty()
                 val code = resp.code
@@ -386,8 +549,9 @@ object GoogleDriveProvider : CloudProvider {
     }
 
     fun downloadText(accessToken: String, fileId: String): CloudResult<String> {
+        val encId = URLEncoder.encode(fileId, "UTF-8")
         val req = Request.Builder()
-            .url("$DRIVE_API/files/$fileId?alt=media")
+            .url("$DRIVE_API/files/$encId?alt=media")
             .header("Authorization", "Bearer $accessToken")
             .build()
         return try {
@@ -403,28 +567,45 @@ object GoogleDriveProvider : CloudProvider {
     override fun list(accessToken: String, folderId: String, pageSize: Int): CloudResult<List<CloudFile>> {
         val q = "'$folderId' in parents and trashed=false"
         val encQ = URLEncoder.encode(q, "UTF-8")
-        val req = Request.Builder()
-            .url("$DRIVE_API/files?q=$encQ&fields=files(id,name,size,mimeType,modifiedTime,sha256Checksum)&pageSize=${pageSize.coerceIn(1, 1000)}&orderBy=modifiedTime%20desc")
-            .header("Authorization", "Bearer $accessToken")
-            .build()
-        return executeJson(req) { json ->
-            val arr = json.getAsJsonArray("files") ?: return@executeJson CloudResult.Ok(emptyList())
-            val out = mutableListOf<CloudFile>()
-            for (i in 0 until arr.size()) {
-                arr[i].asJsonObject.toCloudFile()?.let { out.add(it) }
+        val clampedPage = pageSize.coerceIn(1, 1000)
+        val out = mutableListOf<CloudFile>()
+        var pageToken: String? = null
+        var pages = 0
+        do {
+            val tokenParam = if (!pageToken.isNullOrBlank()) {
+                "&pageToken=${URLEncoder.encode(pageToken, "UTF-8")}"
+            } else ""
+            val req = Request.Builder()
+                .url("$DRIVE_API/files?q=$encQ&fields=nextPageToken,files(id,name,size,mimeType,modifiedTime,sha256Checksum)&pageSize=$clampedPage&orderBy=modifiedTime%20desc$tokenParam")
+                .header("Authorization", "Bearer $accessToken")
+                .build()
+            when (val res = executeJson(req) { json ->
+                val arr = json.getAsJsonArray("files")
+                if (arr != null) {
+                    for (i in 0 until arr.size()) {
+                        arr[i].asJsonObject.toCloudFile()?.let { out.add(it) }
+                    }
+                }
+                CloudResult.Ok(json.str("nextPageToken"))
+            }) {
+                is CloudResult.Ok -> pageToken = res.value
+                is CloudResult.Err -> return res
             }
-            CloudResult.Ok(out)
-        }
+            pages++
+        } while (!pageToken.isNullOrBlank() && pages < 20)
+        return CloudResult.Ok(out)
     }
 
     override fun delete(accessToken: String, fileId: String): CloudResult<Unit> {
+        val encId = URLEncoder.encode(fileId, "UTF-8")
         val req = Request.Builder()
-            .url("$DRIVE_API/files/$fileId")
+            .url("$DRIVE_API/files/$encId")
             .header("Authorization", "Bearer $accessToken")
             .delete()
             .build()
+        val (callKey, call) = newTrackedCall(httpClient, req)
         return try {
-            httpClient.newCall(req).execute().use { resp ->
+            call.execute().use { resp ->
                 if (resp.isSuccessful || resp.code == 404) {
                     CloudResult.Ok(Unit)
                 } else {
@@ -433,12 +614,15 @@ object GoogleDriveProvider : CloudProvider {
             }
         } catch (e: Exception) {
             CloudResult.Err(0, e.message ?: "Network error deleting file", retryable = true)
+        } finally {
+            finishTrackedCall(callKey)
         }
     }
 
     private fun <T> executeJson(req: Request, parser: (JsonObject) -> CloudResult<T>): CloudResult<T> {
+        val (callKey, call) = newTrackedCall(httpClient, req)
         return try {
-            httpClient.newCall(req).execute().use { resp ->
+            call.execute().use { resp ->
                 val raw = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) return mapHttpError(resp.code, raw)
                 val obj = parseJsonObj(raw) ?: return CloudResult.Err(500, "Invalid JSON from Drive")
@@ -446,6 +630,8 @@ object GoogleDriveProvider : CloudProvider {
             }
         } catch (e: Exception) {
             CloudResult.Err(0, e.message ?: "Network error", retryable = true)
+        } finally {
+            finishTrackedCall(callKey)
         }
     }
 
@@ -475,10 +661,16 @@ object GoogleDriveProvider : CloudProvider {
     private fun parseJsonObj(raw: String): JsonObject? =
         runCatching { JsonParser.parseString(raw).asJsonObject }.getOrNull()
 
-    private fun parseRangeHeaderNextOffset(rangeHeader: String?): Long? {
+    internal fun parseRangeHeaderNextOffset(rangeHeader: String?): Long? {
         if (rangeHeader.isNullOrBlank()) return null
-        val end = Regex("bytes=\\d+-(\\d+)").find(rangeHeader)?.groupValues?.getOrNull(1)?.toLongOrNull()
+        // Strictly require bytes=0-<lastByte> so non-zero start offsets are never silently adopted
+        val end = Regex("bytes=0-(\\d+)").find(rangeHeader.trim())?.groupValues?.getOrNull(1)?.toLongOrNull()
         return end?.plus(1L)
+    }
+
+    internal fun parseStartFromContentRange(header: String?): Long? {
+        if (header.isNullOrBlank()) return null
+        return Regex("bytes (\\d+)-\\d+/(\\d+|\\*)").find(header)?.groupValues?.getOrNull(1)?.toLongOrNull()
     }
 
     private fun parseTotalFromContentRange(header: String?): Long? {

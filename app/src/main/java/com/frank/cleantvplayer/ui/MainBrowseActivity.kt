@@ -39,6 +39,7 @@ class MainBrowseActivity : FragmentActivity() {
 
         binding = ActivityBrowseBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        com.frank.cleantvplayer.util.PlayerUxPreferences.applyOverscanPadding(this, binding.root)
 
         supportFragmentManager.addFragmentOnAttachListener { _, fragment ->
             if (fragment is MainBrowseFragment) {

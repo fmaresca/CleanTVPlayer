@@ -1557,6 +1557,7 @@ class PlaybackActivity : FragmentActivity() {
                         saveJob?.cancel()
         subtitleFetchJob?.cancel()
         subtitleFetchJob = null
+        stopStreamStatsTicker()
                         if (stopAtEpisodeEnd) {
                             if (com.frank.cleantvplayer.cast.CastManager.isConnected()) {
                                 com.frank.cleantvplayer.cast.CastManager.stopRemotePlayback()
@@ -2101,8 +2102,8 @@ class PlaybackActivity : FragmentActivity() {
         }
         binding.btnSpeed.visibility = View.VISIBLE
         binding.btnSpeed.setOnClickListener {
-            val speeds = arrayOf("0.5x", "0.75x", "1.0x (Normal)", "1.25x", "1.5x", "2.0x")
-            val values = floatArrayOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
+            val speeds = arrayOf("0.5x", "0.75x", "1.0x (Normal)", "1.25x", "1.5x", "1.75x", "2.0x")
+            val values = floatArrayOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
             val dlg = AlertDialog.Builder(this)
                 .setTitle("Playback Speed")
                 .setItems(speeds) { _, which ->
@@ -2225,13 +2226,19 @@ class PlaybackActivity : FragmentActivity() {
                 delay(remainingMs.coerceAtMost(30_000L))
             }
             if (!isFinishing && !isDestroyed) {
-                Log.d("PlaybackActivity", "Sleep timer expired; pausing and finishing")
+                Log.d("PlaybackActivity", "Sleep timer expired; stopping and finishing")
                 Toast.makeText(this@PlaybackActivity, "Sleep timer expired. Stopping playback.", Toast.LENGTH_SHORT).show()
                 if (com.frank.cleantvplayer.cast.CastManager.isConnected()) {
                     com.frank.cleantvplayer.cast.CastManager.stopRemotePlayback()
                 }
-                player?.pause()
-                player2?.pause()
+                player?.run {
+                    stop()
+                    clearMediaItems()
+                }
+                player2?.run {
+                    stop()
+                    clearMediaItems()
+                }
                 updateKeepScreenOnState("sleepTimerExpired", forceOff = true)
                 finish()
             }
@@ -3499,6 +3506,7 @@ class PlaybackActivity : FragmentActivity() {
         saveJob?.cancel()
         subtitleFetchJob?.cancel()
         subtitleFetchJob = null
+        stopStreamStatsTicker()
         if (isLive) return
         saveJob = lifecycleScope.launch(Dispatchers.Main) {
             while (isActive) {
@@ -3597,10 +3605,11 @@ class PlaybackActivity : FragmentActivity() {
                 }
             }
         val isCloudDrive = streamUrl.startsWith("${com.frank.cleantvplayer.cloud.CloudDriveDataSource.SCHEME}://", ignoreCase = true)
-        val dataSourceFactory: androidx.media3.datasource.DataSource.Factory = if (isCloudDrive) {
-            com.frank.cleantvplayer.cloud.CloudDriveDataSource.Factory(this)
-        } else {
-            androidx.media3.datasource.DefaultDataSource.Factory(this, httpDataSourceFactory)
+        val isCloudR2 = streamUrl.startsWith("${com.frank.cleantvplayer.cloud.CloudDriveDataSource.SCHEME_R2}://", ignoreCase = true)
+        val dataSourceFactory: androidx.media3.datasource.DataSource.Factory = when {
+            isCloudR2 -> com.frank.cleantvplayer.cloud.CloudDriveDataSource.Factory(this, com.frank.cleantvplayer.cloud.CloudflareR2DvrProvider)
+            isCloudDrive -> com.frank.cleantvplayer.cloud.CloudDriveDataSource.Factory(this)
+            else -> androidx.media3.datasource.DefaultDataSource.Factory(this, httpDataSourceFactory)
         }
         val isAggressive = com.frank.cleantvplayer.util.FallbackPreferences.isAggressiveRetryEnabled(this)
         val maxRetries = if (isAggressive) 6 else 3
@@ -3841,6 +3850,7 @@ class PlaybackActivity : FragmentActivity() {
             }
             saveJob?.cancel()
             subtitleFetchJob?.cancel()
+            stopStreamStatsTicker()
             subtitleFetchJob = null
             player?.pause()
             player2?.pause()
@@ -3872,6 +3882,7 @@ class PlaybackActivity : FragmentActivity() {
             saveJob?.cancel()
         subtitleFetchJob?.cancel()
         subtitleFetchJob = null
+        stopStreamStatsTicker()
             player?.pause()
             player2?.pause()
             updateKeepScreenOnState("onStop", forceOff = true)
@@ -3905,6 +3916,7 @@ class PlaybackActivity : FragmentActivity() {
         saveJob?.cancel()
         subtitleFetchJob?.cancel()
         subtitleFetchJob = null
+        stopStreamStatsTicker()
         player2?.let { p2 ->
             splitAnalyticsListener?.let { p2.removeAnalyticsListener(it) }
             p2.release()
@@ -4794,15 +4806,159 @@ class PlaybackActivity : FragmentActivity() {
         }
     }
 
+    private var streamStatsHudView: android.widget.TextView? = null
+    private var streamStatsJob: kotlinx.coroutines.Job? = null
+    private var streamStatsVisible: Boolean = false
+
     private fun setupAspectButton() {
         val savedMode = com.frank.cleantvplayer.util.FallbackPreferences.getPlayerAspectMode(this)
         applyAspectMode(savedMode, showToast = false)
+        // Apply persisted per-channel relative volume offset on tune (VOD stays at 1.0f)
+        com.frank.cleantvplayer.util.PlayerUxPreferences.applyChannelVolumeScale(
+            this, player, mediaId.ifBlank { videoTitle }, isLive
+        )
+        // Apply TV overscan padding to HUD controls bar safely (never shrinks video surface)
+        com.frank.cleantvplayer.util.PlayerUxPreferences.applyOverscanPadding(
+            this, binding.btnAspect.parent as? View
+        )
         binding.btnAspect.setOnClickListener {
             val current = com.frank.cleantvplayer.util.FallbackPreferences.getPlayerAspectMode(this)
             val next = (current + 1) % 3
             com.frank.cleantvplayer.util.FallbackPreferences.setPlayerAspectMode(this, next)
             applyAspectMode(next, showToast = true)
         }
+        binding.btnAspect.setOnLongClickListener {
+            showPlayerToolsDialog()
+            true
+        }
+    }
+
+    private fun showPlayerToolsDialog() {
+        val chKey = mediaId.ifBlank { videoTitle }
+        val volPct = (com.frank.cleantvplayer.util.PlayerUxPreferences.getChannelVolumeScale(this, chKey) * 100).toInt()
+        val statsState = if (streamStatsVisible) "ON" else "OFF"
+        val items = mutableListOf(
+            "Stream Stats Overlay: $statsState",
+            "Channel Volume Offset: $volPct%"
+        )
+        if (isLive) {
+            items.add("Alternate Streams / Other Versions")
+        }
+        val dlg = AlertDialog.Builder(this)
+            .setTitle("Player Tools")
+            .setItems(items.toTypedArray()) { _, which ->
+                when (which) {
+                    0 -> toggleStreamStatsHud()
+                    1 -> showChannelVolumeOffsetDialog(chKey)
+                    2 -> showAlternateStreamsPicker()
+                }
+            }
+            .setNegativeButton("Close", null)
+            .create()
+        trackOverlayDialog(dlg)
+        dlg.show()
+    }
+
+    private fun toggleStreamStatsHud() {
+        streamStatsVisible = !streamStatsVisible
+        if (!streamStatsVisible) {
+            stopStreamStatsTicker()
+            streamStatsHudView?.visibility = View.GONE
+            return
+        }
+        val hud = streamStatsHudView ?: android.widget.TextView(this).apply {
+            setBackgroundColor(android.graphics.Color.argb(180, 0, 0, 0))
+            setTextColor(android.graphics.Color.WHITE)
+            textSize = 11f
+            typeface = android.graphics.Typeface.MONOSPACE
+            val pad = (8 * resources.displayMetrics.density).toInt()
+            setPadding(pad, pad, pad, pad)
+            val lp = android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
+                android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
+                android.view.Gravity.TOP or android.view.Gravity.END
+            ).apply {
+                val m = (16 * resources.displayMetrics.density).toInt()
+                topMargin = m * 4
+                rightMargin = m
+            }
+            (binding.root as? android.view.ViewGroup)?.addView(this, lp)
+            streamStatsHudView = this
+        }
+        hud.visibility = View.VISIBLE
+        streamStatsJob?.cancel()
+        streamStatsJob = lifecycleScope.launch(Dispatchers.Main) {
+            while (streamStatsVisible && !isFinishing && !isDestroyed) {
+                hud.text = com.frank.cleantvplayer.playback.StreamStatsFormatter.format(player)
+                delay(1000L)
+            }
+        }
+    }
+
+    private fun stopStreamStatsTicker() {
+        streamStatsJob?.cancel()
+        streamStatsJob = null
+    }
+
+    private fun showChannelVolumeOffsetDialog(channelKey: String) {
+        if (!isLive) {
+            Toast.makeText(this, "Per-channel volume offset applies to Live TV only", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val labels = arrayOf("100% (Default)", "85%", "70%", "50%")
+        val scales = floatArrayOf(1.0f, 0.85f, 0.70f, 0.50f)
+        val cur = com.frank.cleantvplayer.util.PlayerUxPreferences.getChannelVolumeScale(this, channelKey)
+        val checked = scales.indices.minByOrNull { kotlin.math.abs(scales[it] - cur) } ?: 0
+        val dlg = AlertDialog.Builder(this)
+            .setTitle("Channel Volume Offset")
+            .setSingleChoiceItems(labels, checked) { d, which ->
+                val picked = scales[which]
+                com.frank.cleantvplayer.util.PlayerUxPreferences.setChannelVolumeScale(this, channelKey, picked)
+                com.frank.cleantvplayer.util.PlayerUxPreferences.applyChannelVolumeScale(this, player, channelKey, isLive)
+                showSeekFeedback("Volume offset: ${labels[which]}")
+                d.dismiss()
+            }
+            .setNegativeButton("Cancel", null)
+            .create()
+        trackOverlayDialog(dlg)
+        dlg.show()
+    }
+
+    private fun showAlternateStreamsPicker() {
+        val curUrl = activeStreamUrl.orEmpty()
+        val alts = com.frank.cleantvplayer.data.StreamHealthAndAlternateHelper.getAlternatesFor(
+            context = this,
+            targetTvgId = mediaId.takeIf { it.isNotBlank() },
+            targetName = videoTitle,
+            targetUrl = curUrl
+        )
+        val options = mutableListOf<Pair<String, String>>()
+        if (curUrl.isNotBlank()) {
+            options.add("Current: $videoTitle" to curUrl)
+        }
+        alts.filter { it.streamUrl != curUrl }.forEach { alt ->
+            options.add("Alt: ${alt.name} (${alt.groupTitle})" to alt.streamUrl)
+        }
+        if (options.isEmpty()) {
+            Toast.makeText(this, "No alternate streams found", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val dlg = AlertDialog.Builder(this)
+            .setTitle("Alternate Streams / Versions")
+            .setItems(options.map { it.first }.toTypedArray()) { _, idx ->
+                val targetUrl = options[idx].second
+                if (targetUrl != curUrl && targetUrl.isNotBlank()) {
+                    activeStreamUrl = targetUrl
+                    player?.setMediaItem(androidx.media3.common.MediaItem.fromUri(targetUrl))
+                    player?.prepare()
+                    player?.play()
+                    showSeekFeedback("Switched: ${options[idx].first}")
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .create()
+        trackOverlayDialog(dlg)
+        dlg.show()
     }
 
     private fun applyAspectMode(mode: Int, showToast: Boolean) {

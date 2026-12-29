@@ -400,6 +400,7 @@ class DvrSchedulerActivity : AppCompatActivity() {
         root.addView(scrollView)
 
         setContentView(root)
+        com.frank.cleantvplayer.util.PlayerUxPreferences.applyOverscanPadding(this, root)
         if (!com.frank.cleantvplayer.util.DeviceModeManager.isTv(this)) {
             com.frank.cleantvplayer.util.WindowInsetsHelper.applyEdgeToEdge(
                 this,
@@ -539,6 +540,20 @@ class DvrSchedulerActivity : AppCompatActivity() {
                 return
             }
         }
+        val previouslyFocusedChildIdx = if (::contentContainer.isInitialized) {
+            val f = currentFocus
+            var found = -1
+            if (f != null) {
+                for (i in 0 until contentContainer.childCount) {
+                    val child = contentContainer.getChildAt(i)
+                    if (child === f || (child is ViewGroup && child.findFocus() != null)) {
+                        found = i
+                        break
+                    }
+                }
+            }
+            found
+        } else -1
         renderedActiveKeys = emptyList()
         activeMetaViews.clear()
         contentContainer.removeAllViews()
@@ -551,6 +566,20 @@ class DvrSchedulerActivity : AppCompatActivity() {
         }
         if (dvrSearchQuery.isNotBlank()) {
             applyDvrSearchFilter(moveFocusToFirst = false)
+        }
+        if (previouslyFocusedChildIdx >= 0 && contentContainer.childCount > 0) {
+            val targetIdx = previouslyFocusedChildIdx.coerceIn(0, contentContainer.childCount - 1)
+            contentContainer.post {
+                val child = contentContainer.getChildAt(targetIdx)
+                if (child != null && child.visibility == View.VISIBLE && !child.requestFocus()) {
+                    (child as? ViewGroup)?.let { vg ->
+                        for (j in 0 until vg.childCount) {
+                            val sub = vg.getChildAt(j)
+                            if (sub.isFocusable && sub.requestFocus()) break
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -927,30 +956,8 @@ class DvrSchedulerActivity : AppCompatActivity() {
         contentContainer.addView(filterRow)
 
         val allLocal = DvrManager.getRecordings(this)
-        val cloudDb = com.frank.cleantvplayer.cloud.CloudUploadDb.getInstance(this)
-        val uploadJobsByRecId = cloudDb.getAllJobs().associateBy { it.recordingId }
-        val localIds = allLocal.map { it.id }.toSet()
-        val cloudOnlyRecs = cloudDb.getCloudRecordings()
-            .filter { it.recordingId !in localIds }
-            .map { e ->
-                DvrRecording(
-                    id = e.recordingId,
-                    title = e.title,
-                    filePath = "${com.frank.cleantvplayer.cloud.CloudDriveDataSource.SCHEME}://${e.remoteFileId}",
-                    timestamp = e.timestampMs,
-                    durationMs = e.durationMs,
-                    isLive = e.isLive,
-                    source = "CLOUD",
-                    quality = e.quality,
-                    mediaType = e.mediaType,
-                    sizeBytes = e.sizeBytes,
-                    channelName = e.channelName,
-                    sha256 = e.sha256,
-                    providerFileId = e.remoteFileId,
-                    cloudStatus = "CLOUD_ONLY"
-                )
-            }
-        val allRecordings = (allLocal + cloudOnlyRecs).sortedByDescending { it.timestamp }
+        // Cloud DVR disabled in v1.55.0: local recordings only
+        val allRecordings = allLocal.sortedByDescending { it.timestamp }
         val filtered = allRecordings.filter { rec ->
             when (recordedFilter) {
                 RecordedFilter.ALL -> true
@@ -960,23 +967,12 @@ class DvrSchedulerActivity : AppCompatActivity() {
             }
         }
 
-        val lastCloudErr = com.frank.cleantvplayer.cloud.CloudPreferences.getLastError(this)
-        if (!lastCloudErr.isNullOrBlank()) {
-            val tvErr = TextView(this).apply {
-                text = "Cloud notice: $lastCloudErr"
-                setTextColor(Color.parseColor("#FFB300"))
-                textSize = 12f
-                setPadding(dp(4), dp(2), dp(4), dp(6))
-            }
-            contentContainer.addView(tvErr)
-        }
-
         if (filtered.isEmpty()) {
             addEmptyState("No recorded items in ${recordedFilter.label}.")
             return
         }
 
-        // Bulk delete button
+        // Bulk delete button (local recordings only)
         val btnBulkDelete = Button(this).apply {
             text = "Bulk Delete (${filtered.size})"
             isAllCaps = false
@@ -986,18 +982,17 @@ class DvrSchedulerActivity : AppCompatActivity() {
             setOnClickListener {
                 AlertDialog.Builder(this@DvrSchedulerActivity)
                     .setTitle("Delete ${filtered.size} Recording(s)?")
-                    .setMessage("Removes visible items in ${recordedFilter.label} (local and/or cached cloud list).")
+                    .setMessage("Removes visible local recordings in ${recordedFilter.label}.")
                     .setPositiveButton("Delete All") { _, _ ->
-                        filtered.forEach { rec ->
-                            if (rec.source == "CLOUD" && !rec.providerFileId.isNullOrBlank()) {
-                                cloudDb.deleteCloudRecording(rec.providerFileId)
-                            } else {
+                        lifecycleScope.launch(Dispatchers.IO) {
+                            filtered.forEach { rec ->
                                 DvrManager.deleteRecording(rec, this@DvrSchedulerActivity)
                             }
-                            cloudDb.deleteJobByRecordingId(rec.id)
+                            withContext(Dispatchers.Main) {
+                                refreshHeader()
+                                renderActiveTab()
+                            }
                         }
-                        refreshHeader()
-                        renderActiveTab()
                     }
                     .setNegativeButton("Cancel", null)
                     .show()
@@ -1008,8 +1003,6 @@ class DvrSchedulerActivity : AppCompatActivity() {
 
         val fmt = SimpleDateFormat("MMM d, yyyy HH:mm", Locale.getDefault())
         filtered.forEach { rec ->
-            val job = uploadJobsByRecId[rec.id]
-            val isCloudOnly = rec.source == "CLOUD"
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(12), dp(10), dp(12), dp(10))
@@ -1019,45 +1012,20 @@ class DvrSchedulerActivity : AppCompatActivity() {
                 }
                 setOnClickListener { playRecording(rec) }
                 setOnLongClickListener {
-                    if (isCloudOnly) {
-                        AlertDialog.Builder(this@DvrSchedulerActivity)
-                            .setTitle("Remove Cloud Recording?")
-                            .setMessage("${rec.title}\nRemove from local cloud list?")
-                            .setPositiveButton("Remove") { _, _ ->
-                                rec.providerFileId?.let { cloudDb.deleteCloudRecording(it) }
-                                refreshHeader()
-                                renderActiveTab()
-                            }
-                            .setNegativeButton("Cancel", null)
-                            .show()
-                    } else {
-                        DvrUiDialogs.confirmDeleteRecording(this@DvrSchedulerActivity, rec) {
-                            refreshHeader()
-                            renderActiveTab()
-                        }
+                    DvrUiDialogs.confirmDeleteRecording(this@DvrSchedulerActivity, rec) {
+                        refreshHeader()
+                        renderActiveTab()
                     }
                     true
                 }
             }
             styleCard(card)
 
-            val file = if (!isCloudOnly) File(rec.filePath) else null
-            val sizeBytes = if (file != null && file.exists()) file.length() else rec.sizeBytes
+            val file = File(rec.filePath)
+            val sizeBytes = if (file.exists()) file.length() else rec.sizeBytes
             val sizeStr = DvrUiDialogs.formatBytes(sizeBytes)
-            val badge = when {
-                isCloudOnly -> " [CLOUD]"
-                job?.status == com.frank.cleantvplayer.cloud.UploadStatus.COMPLETED -> " [LOCAL + CLOUD]"
-                job?.status == com.frank.cleantvplayer.cloud.UploadStatus.UPLOADING -> {
-                    val p = if (job.totalBytes > 0L) ((job.uploadedBytes * 100L) / job.totalBytes).toInt() else 0
-                    " [UPLOADING $p%]"
-                }
-                job?.status == com.frank.cleantvplayer.cloud.UploadStatus.QUEUED -> " [QUEUED]"
-                job?.status == com.frank.cleantvplayer.cloud.UploadStatus.PAUSED -> " [PAUSED]"
-                job?.status == com.frank.cleantvplayer.cloud.UploadStatus.FAILED -> " [UPLOAD FAILED]"
-                else -> " [LOCAL]"
-            }
             val tvTitle = TextView(this).apply {
-                text = rec.title + badge
+                text = rec.title
                 setTextColor(Color.WHITE)
                 textSize = 15f
                 setTypeface(null, Typeface.BOLD)
@@ -1072,18 +1040,18 @@ class DvrSchedulerActivity : AppCompatActivity() {
             }
             card.addView(tvMeta)
 
-            if (!job?.failureReason.isNullOrBlank()) {
-                val tvFail = TextView(this).apply {
-                    text = "Upload status: ${job?.failureReason}"
-                    setTextColor(Color.parseColor("#FFB300"))
-                    textSize = 12f
-                    setPadding(0, 0, 0, dp(6))
-                }
-                card.addView(tvFail)
+            val lastMod = file.lastModified().takeIf { it > 0L } ?: rec.timestamp
+            val compSummary = com.frank.cleantvplayer.cloud.CloudflareR2RelayConfig.getCompressedSummary(this, rec.id)
+            if (compSummary != null) {
+                card.addView(TextView(this).apply {
+                    text = "[R2] $compSummary"
+                    setTextColor(Color.parseColor("#4FC3F7"))
+                    textSize = 11.5f
+                    setTypeface(null, Typeface.BOLD)
+                    setPadding(0, 0, 0, dp(4))
+                })
             }
-
-            val lastMod = file?.lastModified()?.takeIf { it > 0L } ?: rec.timestamp
-            val expBadge = if (!isCloudOnly) RetentionWorker.formatExpirationBadge(lastMod) else null
+            val expBadge = RetentionWorker.formatExpirationBadge(lastMod)
             if (expBadge != null) {
                 val tvExpire = TextView(this).apply {
                     text = expBadge.first
@@ -1108,62 +1076,30 @@ class DvrSchedulerActivity : AppCompatActivity() {
             styleFocusableButton(btnPlay, gold, dark)
             btnRow.addView(btnPlay)
 
-            if (job != null && (job.status == com.frank.cleantvplayer.cloud.UploadStatus.UPLOADING || job.status == com.frank.cleantvplayer.cloud.UploadStatus.QUEUED)) {
-                val btnPause = Button(this).apply {
-                    text = "Pause"
+            if (com.frank.cleantvplayer.cloud.CloudflareR2RelayConfig.isEnabled(this) && com.frank.cleantvplayer.cloud.CloudflareR2RelayConfig.hasToken(this)) {
+                val btnR2 = Button(this).apply {
+                    text = "Upload R2"
+                    isAllCaps = false
                     setOnClickListener {
-                        com.frank.cleantvplayer.cloud.CloudUploadService.pauseJob(this@DvrSchedulerActivity, job.id)
-                        renderActiveTab()
+                        com.frank.cleantvplayer.cloud.CloudflareR2UiDialogs.showUploadRecordingDialog(this@DvrSchedulerActivity, rec) {
+                            refreshHeader()
+                            renderActiveTab()
+                        }
                     }
                     layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                         marginEnd = dp(8)
                     }
                 }
-                styleFocusableButton(btnPause, Color.parseColor("#37474F"), Color.WHITE)
-                btnRow.addView(btnPause)
-            } else if (job != null && (job.status == com.frank.cleantvplayer.cloud.UploadStatus.PAUSED || job.status == com.frank.cleantvplayer.cloud.UploadStatus.FAILED)) {
-                val btnResume = Button(this).apply {
-                    text = "Resume"
-                    setOnClickListener {
-                        com.frank.cleantvplayer.cloud.CloudUploadService.resumeJob(this@DvrSchedulerActivity, job.id)
-                        renderActiveTab()
-                    }
-                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                        marginEnd = dp(8)
-                    }
-                }
-                styleFocusableButton(btnResume, Color.parseColor("#2E7D32"), Color.WHITE)
-                btnRow.addView(btnResume)
-            }
-
-            if (job != null && job.status != com.frank.cleantvplayer.cloud.UploadStatus.COMPLETED && job.status != com.frank.cleantvplayer.cloud.UploadStatus.CANCELLED) {
-                val btnCancel = Button(this).apply {
-                    text = "Cancel"
-                    setOnClickListener {
-                        com.frank.cleantvplayer.cloud.CloudUploadService.cancelJob(this@DvrSchedulerActivity, job.id)
-                        renderActiveTab()
-                    }
-                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                        marginEnd = dp(8)
-                    }
-                }
-                styleFocusableButton(btnCancel, Color.parseColor("#6D4C41"), Color.WHITE)
-                btnRow.addView(btnCancel)
+                styleFocusableButton(btnR2, Color.parseColor("#1F4E5F"), Color.WHITE)
+                btnRow.addView(btnR2)
             }
 
             val btnDelete = Button(this).apply {
                 text = "Delete"
                 setOnClickListener {
-                    if (isCloudOnly) {
-                        rec.providerFileId?.let { cloudDb.deleteCloudRecording(it) }
+                    DvrUiDialogs.confirmDeleteRecording(this@DvrSchedulerActivity, rec) {
                         refreshHeader()
                         renderActiveTab()
-                    } else {
-                        DvrUiDialogs.confirmDeleteRecording(this@DvrSchedulerActivity, rec) {
-                            cloudDb.deleteJobByRecordingId(rec.id)
-                            refreshHeader()
-                            renderActiveTab()
-                        }
                     }
                 }
             }
@@ -1270,101 +1206,23 @@ class DvrSchedulerActivity : AppCompatActivity() {
             }
         }
 
-        // --- Cloud Backup & Google Drive (Phase 1) ---
-        val cloudHeader = TextView(this).apply {
-            text = "Cloud DVR & Google Drive Backup"
-            setTextColor(Color.parseColor("#D4AF37"))
-            textSize = 15f
-            setTypeface(null, Typeface.BOLD)
-            setPadding(0, dp(16), 0, dp(4))
+        // Display & UX Settings (Phase 4: TV Overscan, Group Channel Counts, Hold-Left Jump to Top)
+        addSettingButton("Display & UX Settings (Overscan / Group Counts / Hold-Left)") {
+            com.frank.cleantvplayer.util.PlayerUxPreferences.showDisplayAndUxDialog(this) {
+                renderActiveTab()
+            }
         }
-        contentContainer.addView(cloudHeader)
-
-        val gdriveSignedIn = com.frank.cleantvplayer.cloud.CloudTokenStore.isSignedIn(
-            this, com.frank.cleantvplayer.cloud.GoogleDriveProvider.providerId
-        )
-        val cachedQuota = com.frank.cleantvplayer.cloud.CloudPreferences.getCachedQuota(this)
-        val tvCloudInfo = TextView(this).apply {
-            text = if (gdriveSignedIn) {
-                "Connected (scope: drive.file) • ${com.frank.cleantvplayer.cloud.CloudUiDialogs.formatQuotaSummary(cachedQuota)}"
-            } else {
-                "Not connected to Google Drive"
-            }
-            setTextColor(ContextCompat.getColor(this@DvrSchedulerActivity, R.color.text_muted))
-            textSize = 12f
-            setPadding(0, 0, 0, dp(8))
+        // Cloudflare R2 Worker Relay DVR Storage (10 GB Free Tier + Hardware Compression)
+        val r2Enabled = com.frank.cleantvplayer.cloud.CloudflareR2RelayConfig.isEnabled(this)
+        val r2TokenOk = com.frank.cleantvplayer.cloud.CloudflareR2RelayConfig.hasToken(this)
+        val r2Status = when {
+            r2Enabled && r2TokenOk -> "ON"
+            r2Enabled && !r2TokenOk -> "Needs Token"
+            else -> "OFF"
         }
-        contentContainer.addView(tvCloudInfo)
-
-        if (!gdriveSignedIn) {
-            addSettingButton("Sign in to Google Drive (TV Code)") {
-                com.frank.cleantvplayer.cloud.CloudUiDialogs.showGoogleDriveSignInDialog(this) {
-                    renderActiveTab()
-                }
-            }
-        } else {
-            addSettingButton("Refresh Drive Quota & Storage") {
-                com.frank.cleantvplayer.cloud.CloudUiDialogs.refreshQuotaAsync(this) {
-                    renderActiveTab()
-                }
-            }
-            addSettingButton("Back Up Settings & Watchlist Now") {
-                Toast.makeText(this, "Uploading backup to Google Drive...", Toast.LENGTH_SHORT).show()
-                lifecycleScope.launch(Dispatchers.IO) {
-                    val res = com.frank.cleantvplayer.cloud.CloudBackupWorker.runBackupNow(this@DvrSchedulerActivity)
-                    withContext(Dispatchers.Main) {
-                        val msg = when (res) {
-                            is com.frank.cleantvplayer.cloud.CloudResult.Ok -> "Backup saved: ${res.value.name}"
-                            is com.frank.cleantvplayer.cloud.CloudResult.Err -> "Backup failed: ${res.message}"
-                        }
-                        Toast.makeText(this@DvrSchedulerActivity, msg, Toast.LENGTH_LONG).show()
-                        renderActiveTab()
-                    }
-                }
-            }
-            addSettingButton("Restore Backup from Google Drive (Preview)") {
-                com.frank.cleantvplayer.cloud.CloudUiDialogs.showRestoreFromDriveDialog(this) {
-                    refreshHeader()
-                    renderActiveTab()
-                }
-            }
-            val wifiOnly = com.frank.cleantvplayer.cloud.CloudPreferences.isWifiOnly(this)
-            addSettingButton("Wi-Fi-Only Upload: ${if (wifiOnly) "ON" else "OFF"}") {
-                com.frank.cleantvplayer.cloud.CloudPreferences.setWifiOnly(this, !wifiOnly)
-                com.frank.cleantvplayer.cloud.CloudBackupWorker.schedule(this)
-                renderActiveTab()
-            }
-            val capOpts = listOf(0, 512, 1024, 2048, 4096)
-            val curCap = com.frank.cleantvplayer.cloud.CloudPreferences.getBandwidthCapKbps(this)
-            addSettingButton("Upload Bandwidth Cap: ${if (curCap == 0) "Unlimited" else "${curCap} KB/s"}") {
-                val next = capOpts[(capOpts.indexOf(curCap).coerceAtLeast(0) + 1) % capOpts.size]
-                com.frank.cleantvplayer.cloud.CloudPreferences.setBandwidthCapKbps(this, next)
-                renderActiveTab()
-            }
-            val delLocal = com.frank.cleantvplayer.cloud.CloudPreferences.isDeleteLocalAfterVerifiedUpload(this)
-            addSettingButton("Delete Local After Verified Upload: ${if (delLocal) "ON" else "OFF (Safe Default)"}") {
-                com.frank.cleantvplayer.cloud.CloudPreferences.setDeleteLocalAfterVerifiedUpload(this, !delLocal)
-                renderActiveTab()
-            }
-            val autoBackup = com.frank.cleantvplayer.cloud.CloudPreferences.isAutoBackupEnabled(this)
-            val intervalDays = com.frank.cleantvplayer.cloud.CloudPreferences.getAutoBackupIntervalDays(this)
-            addSettingButton("Auto-Backup: ${if (autoBackup) "Every $intervalDays day(s) (keep 5)" else "OFF"}") {
-                val nextDays = if (!autoBackup) 1 else if (intervalDays >= 7) 0 else intervalDays + 1
-                if (nextDays == 0) {
-                    com.frank.cleantvplayer.cloud.CloudPreferences.setAutoBackupEnabled(this, false)
-                } else {
-                    com.frank.cleantvplayer.cloud.CloudPreferences.setAutoBackupEnabled(this, true)
-                    com.frank.cleantvplayer.cloud.CloudPreferences.setAutoBackupIntervalDays(this, nextDays)
-                }
-                com.frank.cleantvplayer.cloud.CloudBackupWorker.schedule(this)
-                renderActiveTab()
-            }
-            addSettingButton("Sign Out of Google Drive") {
-                com.frank.cleantvplayer.cloud.CloudTokenStore.clear(
-                    this, com.frank.cleantvplayer.cloud.GoogleDriveProvider.providerId
-                )
-                com.frank.cleantvplayer.cloud.CloudPreferences.clearAccountState(this)
-                com.frank.cleantvplayer.cloud.CloudBackupWorker.schedule(this)
+        addSettingButton("Cloudflare R2 DVR (10 GB Free) — $r2Status") {
+            com.frank.cleantvplayer.cloud.CloudflareR2UiDialogs.showR2ManagerDialog(this) {
+                refreshHeader()
                 renderActiveTab()
             }
         }

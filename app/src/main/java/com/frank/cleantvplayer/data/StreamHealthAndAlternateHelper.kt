@@ -244,6 +244,7 @@ object StreamHealthAndAlternateHelper {
         referer: String? = null
     ): Pair<Int, String> {
         var currentUrl = url.trim()
+        val initialHost = currentUrl.toHttpUrlOrNull()?.host
         val safeUa = M3uParser.sanitizeHeaderValue(userAgent) ?: "DaoTV/Playlist"
         val safeRef = M3uParser.sanitizeHeaderValue(referer)
 
@@ -251,10 +252,13 @@ object StreamHealthAndAlternateHelper {
             if (!validateExternalUrl(currentUrl, requireHttps)) {
                 throw IOException("Blocked unsafe or non-HTTPS URL")
             }
+            val currentHost = currentUrl.toHttpUrlOrNull()?.host
             val reqBuilder = Request.Builder()
                 .url(currentUrl)
                 .header("User-Agent", safeUa)
-            if (safeRef != null) {
+            // Send configured Referer on initial hop (including cross-host IPTV streams),
+            // and strip it strictly on cross-origin redirect hops.
+            if (safeRef != null && (hop == 0 || (initialHost != null && currentHost.equals(initialHost, ignoreCase = true)))) {
                 reqBuilder.header("Referer", safeRef)
             }
             isolatedProbeClient.newCall(reqBuilder.build()).execute().use { resp ->
