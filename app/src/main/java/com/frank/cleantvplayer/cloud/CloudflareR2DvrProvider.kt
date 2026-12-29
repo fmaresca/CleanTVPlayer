@@ -83,9 +83,60 @@ object CloudflareR2DvrProvider : CloudProvider {
         val tok = overrideToken?.takeIf { it.isNotBlank() && it != "r2-relay" }
             ?: CloudflareR2RelayConfig.getApiToken(ctx)
         if (tok.isBlank()) {
-            return CloudResult.Err(401, "Missing DVR API token — add DVR_API_TOKEN in R2 Settings or local.properties.", isUnauthorized = true)
+            return CloudResult.Err(401, "Needs Token — add your rotated DVR API token in R2 Settings.", isUnauthorized = true)
         }
         return CloudResult.Ok(tok)
+    }
+
+    private fun requireUserId(): String {
+        val ctx = appContext ?: return CloudflareR2RelayConfig.DEFAULT_USER_ID
+        return CloudflareR2RelayConfig.getUserId(ctx)
+    }
+
+    /** Result of upgraded dual Test Connection: unauthenticated /health + authenticated /dvr/list probe. */
+    data class DualConnectionTest(
+        val health: CloudResult<R2RelayHealth>,
+        val authProbeStatus: String,
+        val authPassed: Boolean,
+        val objectCount: Int = 0,
+        val totalUsedBytes: Long = 0L
+    )
+
+    fun testConnectionDual(overrideBaseUrl: String? = null): DualConnectionTest {
+        val healthRes = healthCheck(overrideBaseUrl)
+        val ctx = appContext
+        if (ctx == null || !CloudflareR2RelayConfig.hasToken(ctx)) {
+            return DualConnectionTest(
+                health = healthRes,
+                authProbeStatus = "Skipped (Needs Token)",
+                authPassed = false
+            )
+        }
+        return when (val listRes = list("r2-relay", "", 1000)) {
+            is CloudResult.Ok -> {
+                val sum = listRes.value.sumOf { it.sizeBytes }
+                CloudflareR2RelayConfig.setVerifiedUsedBytes(ctx, sum)
+                DualConnectionTest(
+                    health = healthRes,
+                    authProbeStatus = "PASS (${listRes.value.size} object(s) listed)",
+                    authPassed = true,
+                    objectCount = listRes.value.size,
+                    totalUsedBytes = sum
+                )
+            }
+            is CloudResult.Err -> {
+                val label = if (listRes.code == 401) {
+                    "FAIL (HTTP 401 — check rotated DVR API token)"
+                } else {
+                    "FAIL (${listRes.message})"
+                }
+                DualConnectionTest(
+                    health = healthRes,
+                    authProbeStatus = label,
+                    authPassed = false
+                )
+            }
+        }
     }
 
     override fun isConfigured(): Boolean {
@@ -150,7 +201,7 @@ object CloudflareR2DvrProvider : CloudProvider {
         return when (listRes) {
             is CloudResult.Ok -> {
                 val used = listRes.value.sumOf { it.sizeBytes }
-                appContext?.let { CloudflareR2RelayConfig.setTrackedUsedBytes(it, used) }
+                appContext?.let { CloudflareR2RelayConfig.setVerifiedUsedBytes(it, used) }
                 CloudResult.Ok(
                     CloudQuota(
                         limitBytes = CloudflareR2RelayConfig.FREE_TIER_LIMIT_BYTES,
@@ -188,6 +239,7 @@ object CloudflareR2DvrProvider : CloudProvider {
         val req = Request.Builder()
             .url(url)
             .header("Authorization", "Bearer $tok")
+            .header("x-user-id", requireUserId())
             .header("X-Total-Bytes", totalBytes.toString())
             .header("Content-Type", mimeType.ifBlank { "video/mp4" })
             .post(ByteArray(0).toRequestBody(null))
@@ -307,6 +359,7 @@ object CloudflareR2DvrProvider : CloudProvider {
         val req = Request.Builder()
             .url(url)
             .header("Authorization", "Bearer $tok")
+            .header("x-user-id", requireUserId())
             .header("Content-Type", mimeType)
             .put(file.asRequestBody(mediaType))
             .build()
@@ -494,6 +547,7 @@ object CloudflareR2DvrProvider : CloudProvider {
         val req = Request.Builder()
             .url(completeUrl)
             .header("Authorization", "Bearer $tok")
+            .header("x-user-id", requireUserId())
             .header("Content-Type", "application/json")
             .post(completeBody.toRequestBody(JSON_MEDIA_TYPE))
             .build()
@@ -549,6 +603,7 @@ object CloudflareR2DvrProvider : CloudProvider {
             val req = Request.Builder()
                 .url(url)
                 .header("Authorization", "Bearer $tok")
+                .header("x-user-id", requireUserId())
                 .header("Content-Type", "application/octet-stream")
                 .put(chunk.toRequestBody(OCTET_MEDIA_TYPE))
                 .build()
@@ -595,6 +650,7 @@ object CloudflareR2DvrProvider : CloudProvider {
         val req = Request.Builder()
             .url(url)
             .header("Authorization", "Bearer $tok")
+            .header("x-user-id", requireUserId())
             .delete()
             .build()
         return try {
@@ -631,6 +687,7 @@ object CloudflareR2DvrProvider : CloudProvider {
         val req = Request.Builder()
             .url(url)
             .header("Authorization", "Bearer $tok")
+            .header("x-user-id", requireUserId())
             .header("Range", rangeHeader)
             .get()
             .build()
@@ -677,6 +734,7 @@ object CloudflareR2DvrProvider : CloudProvider {
         val req = Request.Builder()
             .url("$base/dvr/list")
             .header("Authorization", "Bearer $tok")
+            .header("x-user-id", requireUserId())
             .get()
             .build()
         return try {
@@ -708,6 +766,7 @@ object CloudflareR2DvrProvider : CloudProvider {
         val req = Request.Builder()
             .url("$base/dvr/objects/${encodePathSegment(fileId)}")
             .header("Authorization", "Bearer $tok")
+            .header("x-user-id", requireUserId())
             .delete()
             .build()
         return try {

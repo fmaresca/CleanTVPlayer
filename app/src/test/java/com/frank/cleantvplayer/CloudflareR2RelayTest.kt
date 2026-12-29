@@ -1,6 +1,7 @@
 package com.frank.cleantvplayer
 
 import com.frank.cleantvplayer.cloud.CloudflareR2DvrProvider
+import com.frank.cleantvplayer.cloud.CloudflareR2RelayConfig
 import com.frank.cleantvplayer.cloud.CompressionQuality
 import com.frank.cleantvplayer.cloud.DvrHardwareCompressor
 import com.frank.cleantvplayer.cloud.R2MultipartState
@@ -79,5 +80,14 @@ class CloudflareR2RelayTest {
         assertTrue(text.contains("R2 bucket bound: Yes"))
         assertTrue(text.contains("DVR auth token configured: Yes"))
         assertTrue(text.contains("Multipart uploads (>90 MiB): Enabled"))
+    }
+
+    @Test
+    fun v1571SecurityAndToleranceRules() {
+        assertEquals("frank-primary", CloudflareR2RelayConfig.DEFAULT_USER_ID)
+        assertEquals(2_000L, DvrHardwareCompressor.durationToleranceMs(30_000L))
+        assertEquals(2_000L, DvrHardwareCompressor.durationToleranceMs(100_000L))
+        // 1 hour = 3,600,000 ms -> 2% = 72,000 ms
+        assertEquals(72_000L, DvrHardwareCompressor.durationToleranceMs(3_600_000L))
     }
 }

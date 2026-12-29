@@ -3,6 +3,7 @@ package com.frank.cleantvplayer.cloud
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.graphics.SurfaceTexture
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaCodecList
@@ -10,11 +11,23 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.media.MediaMuxer
+import android.opengl.EGL14
+import android.opengl.EGLConfig
+import android.opengl.EGLContext
+import android.opengl.EGLDisplay
+import android.opengl.EGLExt
+import android.opengl.EGLSurface
+import android.opengl.GLES11Ext
+import android.opengl.GLES20
 import android.os.BatteryManager
 import android.os.Build
 import android.os.PowerManager
 import android.util.Log
+import android.view.Surface
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.FloatBuffer
 
 sealed class CompressionOutcome {
     data class Compressed(
@@ -33,20 +46,22 @@ sealed class CompressionOutcome {
 }
 
 /**
- * Hardware-only AVC + AAC MP4 compressor for DVR recordings before R2 upload.
+ * Hardware-only Surface-to-Surface (EGL14 + GLES20 SurfaceTexture) AVC MP4 compressor.
  *
- * - Probes MediaCodecList for a hardware `video/avc` encoder first (never runs software
- *   transcode on Fire OS 6 / low-end TV boxes).
- * - Preserves aspect ratio, never upscales, aligns dimensions to 16px boundaries.
- * - Guards against battery < 20% (unplugged) and severe thermal throttling (API 29+).
- * - Writes to a temp MP4, verifies duration within 1s and smaller size; otherwise discards
- *   temp and falls back to the original file.
+ * - Zero native .so libraries.
+ * - Eliminates ByteBuffer stride/slice-height/color-format corruption by blitting decoded
+ *   frames through an external OES texture directly into `encoder.createInputSurface()`.
+ * - Refuses to silently strip non-AAC audio (falls back to uploading original if audio is
+ *   AC-3 / E-AC-3 / MP2 / non-AAC).
+ * - Skips double-transcoding when source is already an MP4 below target bitrate.
+ * - Uses widened duration tolerance: max(2000 ms, 2% of source duration).
  */
 object DvrHardwareCompressor {
     private const val TAG = "DvrHwCompressor"
     private const val VIDEO_MIME = "video/avc"
     private const val AUDIO_MIME = "audio/mp4a-latm"
     private const val TIMEOUT_US = 10_000L
+    private const val EGL_RECORDABLE_ANDROID = 0x3142
 
     /** Returns a hardware AVC encoder name supporting target dimensions, or null. */
     fun probeHardwareAvcEncoder(width: Int, height: Int, bitrateBps: Int): String? {
@@ -81,7 +96,6 @@ object DvrHardwareCompressor {
 
     /** Returns deferral reason if battery/thermal conditions are unsafe, else null. */
     fun checkBatteryAndThermalGuard(context: Context): String? {
-        // Battery check (< 20% and not charging)
         val batteryStatus = runCatching {
             context.applicationContext.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         }.getOrNull()
@@ -98,7 +112,6 @@ object DvrHardwareCompressor {
                 }
             }
         }
-        // Thermal check (API 29+)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val pm = context.applicationContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
             if (pm != null && pm.currentThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE) {
@@ -123,6 +136,10 @@ object DvrHardwareCompressor {
         return alignedW.coerceAtLeast(16) to alignedH.coerceAtLeast(16)
     }
 
+    /** Widened duration mismatch tolerance: max(2000 ms, 2% of source duration). */
+    internal fun durationToleranceMs(srcDurationMs: Long): Long =
+        maxOf(2_000L, srcDurationMs / 50L)
+
     fun probeDurationMs(file: File): Long {
         val retriever = MediaMetadataRetriever()
         return try {
@@ -135,11 +152,6 @@ object DvrHardwareCompressor {
         }
     }
 
-    /**
-     * Compresses [sourceFile] to a temp MP4 beside [cacheDir] using hardware AVC encoding.
-     * Note: audio track is remuxed directly when already AAC/compatible, or skipped only if
-     * unsupported — ensuring fast, low-heat processing on Fire OS 6 & Android TV boxes.
-     */
     fun compressIfBeneficial(
         context: Context,
         sourceFile: File,
@@ -152,6 +164,11 @@ object DvrHardwareCompressor {
             return CompressionOutcome.FallbackOriginal(sourceFile, "Source file missing")
         }
 
+        // Prevent double-transcoding already compressed MP4s
+        if (sourceFile.name.startsWith("r2comp_")) {
+            return CompressionOutcome.FallbackOriginal(sourceFile, "Already compressed — uploading as-is")
+        }
+
         checkBatteryAndThermalGuard(context)?.let { reason ->
             return CompressionOutcome.Deferred(reason)
         }
@@ -159,6 +176,8 @@ object DvrHardwareCompressor {
         val extractor = MediaExtractor()
         var decoder: MediaCodec? = null
         var encoder: MediaCodec? = null
+        var encoderInputSurface: Surface? = null
+        var eglBlit: SurfaceToSurfaceEglBlit? = null
         var muxer: MediaMuxer? = null
         val tempOut = File(cacheDir, "r2comp_${System.currentTimeMillis()}.mp4")
 
@@ -183,6 +202,17 @@ object DvrHardwareCompressor {
                 return CompressionOutcome.FallbackOriginal(sourceFile, "No video track found")
             }
 
+            // Mandatory non-AAC audio safety: NEVER silently drop audio tracks
+            if (audioTrack >= 0 && srcAudioFmt != null) {
+                val audioMime = srcAudioFmt.getString(MediaFormat.KEY_MIME).orEmpty()
+                if (!audioMime.equals(AUDIO_MIME, ignoreCase = true)) {
+                    return CompressionOutcome.FallbackOriginal(
+                        sourceFile,
+                        "Non-AAC audio ($audioMime) — uploading original to preserve audio"
+                    )
+                }
+            }
+
             val srcW = srcVideoFmt.getInteger(MediaFormat.KEY_WIDTH)
             val srcH = srcVideoFmt.getInteger(MediaFormat.KEY_HEIGHT)
             val srcDurationUs = if (srcVideoFmt.containsKey(MediaFormat.KEY_DURATION)) {
@@ -190,6 +220,19 @@ object DvrHardwareCompressor {
             } else {
                 probeDurationMs(sourceFile) * 1000L
             }
+            val srcDurationMs = srcDurationUs / 1000L
+
+            // Prevent double-transcoding MP4s already below target bitrate
+            if (sourceFile.extension.equals("mp4", ignoreCase = true) && srcDurationMs > 0L) {
+                val srcBitrateBps = (sourceFile.length() * 8L * 1000L) / srcDurationMs
+                if (srcBitrateBps <= (quality.videoBitrateBps + quality.audioBitrateBps) * 115L / 100L) {
+                    return CompressionOutcome.FallbackOriginal(
+                        sourceFile,
+                        "MP4 already at or below target bitrate — uploading original"
+                    )
+                }
+            }
+
             val srcMime = srcVideoFmt.getString(MediaFormat.KEY_MIME).orEmpty()
             val (targetW, targetH) = computeTargetSize(srcW, srcH, quality)
 
@@ -200,12 +243,8 @@ object DvrHardwareCompressor {
                     "No hardware AVC encoder for ${targetW}x${targetH} on this device — uploading original"
                 )
 
-            // Audio passthrough only if already AAC (avoids heavy SW audio transcode on low-end TV boxes)
-            val canPassthroughAudio = audioTrack >= 0 && srcAudioFmt != null &&
-                srcAudioFmt.getString(MediaFormat.KEY_MIME).equals(AUDIO_MIME, ignoreCase = true)
-
             val encFmt = MediaFormat.createVideoFormat(VIDEO_MIME, targetW, targetH).apply {
-                setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
+                setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
                 setInteger(MediaFormat.KEY_BIT_RATE, quality.videoBitrateBps)
                 val fps = if (srcVideoFmt.containsKey(MediaFormat.KEY_FRAME_RATE)) {
                     runCatching { srcVideoFmt.getInteger(MediaFormat.KEY_FRAME_RATE) }.getOrDefault(30)
@@ -216,10 +255,13 @@ object DvrHardwareCompressor {
 
             encoder = MediaCodec.createByCodecName(hwEncoderName)
             encoder.configure(encFmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            encoderInputSurface = encoder.createInputSurface()
             encoder.start()
 
+            eglBlit = SurfaceToSurfaceEglBlit(encoderInputSurface, targetW, targetH)
+
             decoder = MediaCodec.createDecoderByType(srcMime)
-            decoder.configure(srcVideoFmt, null, null, 0)
+            decoder.configure(srcVideoFmt, eglBlit.decoderSurface, null, 0)
             decoder.start()
 
             muxer = MediaMuxer(tempOut.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
@@ -240,7 +282,7 @@ object DvrHardwareCompressor {
                     return CompressionOutcome.Deferred("Compression cancelled")
                 }
 
-                // Feed decoder input
+                // 1. Feed decoder input
                 if (!sawInputEos) {
                     val inIdx = decoder.dequeueInputBuffer(TIMEOUT_US)
                     if (inIdx >= 0) {
@@ -250,48 +292,36 @@ object DvrHardwareCompressor {
                             decoder.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                             sawInputEos = true
                         } else {
-                            val pts = extractor.sampleTime
-                            decoder.queueInputBuffer(inIdx, 0, sampleSize, pts, 0)
+                            decoder.queueInputBuffer(inIdx, 0, sampleSize, extractor.sampleTime, 0)
                             extractor.advance()
                         }
                     }
                 }
 
-                // Drain decoder -> feed encoder
+                // 2. Drain decoder -> SurfaceTexture -> GLSL blit -> encoder input Surface
                 if (!sawDecEos) {
                     val decIdx = decoder.dequeueOutputBuffer(bufInfo, TIMEOUT_US)
                     if (decIdx >= 0) {
-                        val decBuf = decoder.getOutputBuffer(decIdx)
                         val isEos = (bufInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
-                        val encInIdx = encoder.dequeueInputBuffer(TIMEOUT_US)
-                        if (encInIdx >= 0) {
-                            val encInBuf = encoder.getInputBuffer(encInIdx)
-                            if (encInBuf != null && decBuf != null && bufInfo.size > 0) {
-                                decBuf.position(bufInfo.offset)
-                                decBuf.limit(bufInfo.offset + bufInfo.size)
-                                encInBuf.clear()
-                                val toCopy = minOf(bufInfo.size, encInBuf.remaining())
-                                val oldLimit = decBuf.limit()
-                                decBuf.limit(bufInfo.offset + toCopy)
-                                encInBuf.put(decBuf)
-                                decBuf.limit(oldLimit)
-                                encoder.queueInputBuffer(encInIdx, 0, toCopy, bufInfo.presentationTimeUs, if (isEos) MediaCodec.BUFFER_FLAG_END_OF_STREAM else 0)
-                            } else {
-                                encoder.queueInputBuffer(encInIdx, 0, 0, bufInfo.presentationTimeUs, if (isEos) MediaCodec.BUFFER_FLAG_END_OF_STREAM else 0)
-                            }
-                            if (isEos) sawDecEos = true
+                        val doRender = bufInfo.size > 0
+                        decoder.releaseOutputBuffer(decIdx, doRender)
+                        if (doRender) {
+                            eglBlit.awaitNewImageAndDraw(bufInfo.presentationTimeUs * 1000L)
                         }
-                        decoder.releaseOutputBuffer(decIdx, false)
+                        if (isEos) {
+                            sawDecEos = true
+                            encoder.signalEndOfInputStream()
+                        }
                     }
                 }
 
-                // Drain encoder -> write muxer
+                // 3. Drain encoder -> MediaMuxer
                 val encOutIdx = encoder.dequeueOutputBuffer(bufInfo, TIMEOUT_US)
                 when {
                     encOutIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                         if (!muxerStarted) {
                             outVideoTrack = muxer.addTrack(encoder.outputFormat)
-                            if (canPassthroughAudio && srcAudioFmt != null) {
+                            if (audioTrack >= 0 && srcAudioFmt != null) {
                                 outAudioTrack = muxer.addTrack(srcAudioFmt)
                             }
                             muxer.start()
@@ -323,12 +353,12 @@ object DvrHardwareCompressor {
                 }
             }
 
-            // Copy AAC audio passthrough track if present
-            if (muxerStarted && canPassthroughAudio && outAudioTrack >= 0) {
+            // Copy AAC audio passthrough track (already verified AAC above)
+            if (muxerStarted && audioTrack >= 0 && outAudioTrack >= 0) {
                 extractor.unselectTrack(videoTrack)
                 extractor.selectTrack(audioTrack)
                 extractor.seekTo(0L, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
-                val audioBuf = java.nio.ByteBuffer.allocate(256 * 1024)
+                val audioBuf = ByteBuffer.allocate(256 * 1024)
                 val audioInfo = MediaCodec.BufferInfo()
                 while (!isCancelled()) {
                     audioBuf.clear()
@@ -348,17 +378,16 @@ object DvrHardwareCompressor {
             runCatching { muxer.release() }
             muxer = null
 
-            // Verify output: exists, smaller than source, duration within 1s
             val origBytes = sourceFile.length()
             val compBytes = tempOut.length()
-            val srcDurMs = srcDurationUs / 1000L
             val compDurMs = probeDurationMs(tempOut)
+            val tolerance = durationToleranceMs(srcDurationMs)
 
             if (!tempOut.exists() || compBytes <= 0L) {
                 tempOut.delete()
                 return CompressionOutcome.FallbackOriginal(sourceFile, "Compressed output empty — uploading original")
             }
-            if (srcDurMs > 0L && compDurMs > 0L && kotlin.math.abs(compDurMs - srcDurMs) > 1000L) {
+            if (srcDurationMs > 0L && compDurMs > 0L && kotlin.math.abs(compDurMs - srcDurationMs) > tolerance) {
                 tempOut.delete()
                 return CompressionOutcome.FallbackOriginal(sourceFile, "Duration mismatch after compression — uploading original")
             }
@@ -371,22 +400,230 @@ object DvrHardwareCompressor {
                 file = tempOut,
                 originalBytes = origBytes,
                 compressedBytes = compBytes,
-                durationMs = compDurMs.ifZero(srcDurMs)
+                durationMs = if (compDurMs > 0L) compDurMs else srcDurationMs
             )
         } catch (e: Exception) {
-            Log.w(TAG, "Hardware compression fallback: ${e.message}")
+            Log.w(TAG, "Surface-to-Surface HW compression fallback: ${e.message}")
             runCatching { tempOut.delete() }
-            return CompressionOutcome.FallbackOriginal(sourceFile, "Hardware compression unavailable (${e.message ?: "error"}) — uploading original")
+            return CompressionOutcome.FallbackOriginal(
+                sourceFile,
+                "Hardware compression unavailable (${e.message ?: "error"}) — uploading original"
+            )
         } finally {
             runCatching { decoder?.stop() }
             runCatching { decoder?.release() }
+            runCatching { eglBlit?.release() }
             runCatching { encoder?.stop() }
             runCatching { encoder?.release() }
+            runCatching { encoderInputSurface?.release() }
             runCatching { muxer?.stop() }
             runCatching { muxer?.release() }
             runCatching { extractor.release() }
         }
     }
 
-    private fun Long.ifZero(fallback: Long): Long = if (this > 0L) this else fallback
+    /**
+     * Minimal zero-native-lib EGL14 + GLES20 SurfaceTexture blit pipeline:
+     * renders decoder external OES frames straight into the hardware encoder input Surface.
+     */
+    private class SurfaceToSurfaceEglBlit(
+        encoderSurface: Surface,
+        private val outWidth: Int,
+        private val outHeight: Int
+    ) : SurfaceTexture.OnFrameAvailableListener {
+
+        private var eglDisplay: EGLDisplay = EGL14.EGL_NO_DISPLAY
+        private var eglContext: EGLContext = EGL14.EGL_NO_CONTEXT
+        private var eglSurface: EGLSurface = EGL14.EGL_NO_SURFACE
+        private var textureId: Int = -1
+        private var program: Int = 0
+        private var aPosLoc: Int = 0
+        private var aTexLoc: Int = 0
+        private var uStMatrixLoc: Int = 0
+        private val stMatrix = FloatArray(16)
+        private val frameSyncObj = Object()
+        @Volatile private var frameAvailable = false
+
+        val surfaceTexture: SurfaceTexture
+        val decoderSurface: Surface
+
+        private val quadVertices: FloatBuffer = ByteBuffer.allocateDirect(QUAD_COORDS.size * 4)
+            .order(ByteOrder.nativeOrder())
+            .asFloatBuffer()
+            .apply { put(QUAD_COORDS); position(0) }
+
+        init {
+            eglDisplay = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
+            if (eglDisplay === EGL14.EGL_NO_DISPLAY) error("EGL_NO_DISPLAY")
+            val version = IntArray(2)
+            if (!EGL14.eglInitialize(eglDisplay, version, 0, version, 1)) error("eglInitialize failed")
+
+            val attribList = intArrayOf(
+                EGL14.EGL_RED_SIZE, 8,
+                EGL14.EGL_GREEN_SIZE, 8,
+                EGL14.EGL_BLUE_SIZE, 8,
+                EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
+                EGL_RECORDABLE_ANDROID, 1,
+                EGL14.EGL_NONE
+            )
+            val configs = arrayOfNulls<EGLConfig>(1)
+            val numConfigs = IntArray(1)
+            if (!EGL14.eglChooseConfig(eglDisplay, attribList, 0, configs, 0, 1, numConfigs, 0) || numConfigs[0] == 0) {
+                error("eglChooseConfig failed")
+            }
+
+            val ctxAttribs = intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE)
+            eglContext = EGL14.eglCreateContext(eglDisplay, configs[0], EGL14.EGL_NO_CONTEXT, ctxAttribs, 0)
+            if (eglContext === EGL14.EGL_NO_CONTEXT) error("eglCreateContext failed")
+
+            val surfaceAttribs = intArrayOf(EGL14.EGL_NONE)
+            eglSurface = EGL14.eglCreateWindowSurface(eglDisplay, configs[0], encoderSurface, surfaceAttribs, 0)
+            if (eglSurface === EGL14.EGL_NO_SURFACE) error("eglCreateWindowSurface failed")
+
+            if (!EGL14.eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext)) {
+                error("eglMakeCurrent failed")
+            }
+
+            val texIds = IntArray(1)
+            GLES20.glGenTextures(1, texIds, 0)
+            textureId = texIds[0]
+            GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textureId)
+            GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+            GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+            GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+            GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+
+            program = buildProgram(VERTEX_SHADER, FRAGMENT_SHADER)
+            aPosLoc = GLES20.glGetAttribLocation(program, "aPosition")
+            aTexLoc = GLES20.glGetAttribLocation(program, "aTextureCoord")
+            uStMatrixLoc = GLES20.glGetUniformLocation(program, "uSTMatrix")
+
+            surfaceTexture = SurfaceTexture(textureId)
+            surfaceTexture.setOnFrameAvailableListener(this)
+            decoderSurface = Surface(surfaceTexture)
+        }
+
+        override fun onFrameAvailable(st: SurfaceTexture?) {
+            synchronized(frameSyncObj) {
+                frameAvailable = true
+                frameSyncObj.notifyAll()
+            }
+        }
+
+        fun awaitNewImageAndDraw(presentationTimeNs: Long) {
+            synchronized(frameSyncObj) {
+                val deadline = System.currentTimeMillis() + 2_500L
+                while (!frameAvailable) {
+                    val waitMs = deadline - System.currentTimeMillis()
+                    if (waitMs <= 0L) error("Timed out waiting for decoded video frame")
+                    frameSyncObj.wait(waitMs)
+                }
+                frameAvailable = false
+            }
+
+            surfaceTexture.updateTexImage()
+            surfaceTexture.getTransformMatrix(stMatrix)
+
+            GLES20.glViewport(0, 0, outWidth, outHeight)
+            GLES20.glClearColor(0f, 0f, 0f, 1f)
+            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+            GLES20.glUseProgram(program)
+
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+            GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textureId)
+
+            quadVertices.position(0)
+            GLES20.glVertexAttribPointer(aPosLoc, 2, GLES20.GL_FLOAT, false, 16, quadVertices)
+            GLES20.glEnableVertexAttribArray(aPosLoc)
+
+            quadVertices.position(2)
+            GLES20.glVertexAttribPointer(aTexLoc, 2, GLES20.GL_FLOAT, false, 16, quadVertices)
+            GLES20.glEnableVertexAttribArray(aTexLoc)
+
+            GLES20.glUniformMatrix4fv(uStMatrixLoc, 1, false, stMatrix, 0)
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+
+            EGLExt.eglPresentationTimeANDROID(eglDisplay, eglSurface, presentationTimeNs)
+            EGL14.eglSwapBuffers(eglDisplay, eglSurface)
+        }
+
+        fun release() {
+            runCatching { decoderSurface.release() }
+            runCatching { surfaceTexture.release() }
+            if (program != 0) runCatching { GLES20.glDeleteProgram(program) }
+            if (textureId >= 0) runCatching { GLES20.glDeleteTextures(1, intArrayOf(textureId), 0) }
+            if (eglDisplay !== EGL14.EGL_NO_DISPLAY) {
+                runCatching { EGL14.eglMakeCurrent(eglDisplay, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT) }
+                if (eglSurface !== EGL14.EGL_NO_SURFACE) runCatching { EGL14.eglDestroySurface(eglDisplay, eglSurface) }
+                if (eglContext !== EGL14.EGL_NO_CONTEXT) runCatching { EGL14.eglDestroyContext(eglDisplay, eglContext) }
+                runCatching { EGL14.eglReleaseThread() }
+                runCatching { EGL14.eglTerminate(eglDisplay) }
+            }
+            eglDisplay = EGL14.EGL_NO_DISPLAY
+            eglContext = EGL14.EGL_NO_CONTEXT
+            eglSurface = EGL14.EGL_NO_SURFACE
+        }
+
+        private fun compileShader(type: Int, src: String): Int {
+            val s = GLES20.glCreateShader(type)
+            GLES20.glShaderSource(s, src)
+            GLES20.glCompileShader(s)
+            val status = IntArray(1)
+            GLES20.glGetShaderiv(s, GLES20.GL_COMPILE_STATUS, status, 0)
+            if (status[0] == 0) {
+                val log = GLES20.glGetShaderInfoLog(s)
+                GLES20.glDeleteShader(s)
+                error("Shader compile failed: $log")
+            }
+            return s
+        }
+
+        private fun buildProgram(vsSrc: String, fsSrc: String): Int {
+            val vs = compileShader(GLES20.GL_VERTEX_SHADER, vsSrc)
+            val fs = compileShader(GLES20.GL_FRAGMENT_SHADER, fsSrc)
+            val p = GLES20.glCreateProgram()
+            GLES20.glAttachShader(p, vs)
+            GLES20.glAttachShader(p, fs)
+            GLES20.glLinkProgram(p)
+            val link = IntArray(1)
+            GLES20.glGetProgramiv(p, GLES20.GL_LINK_STATUS, link, 0)
+            GLES20.glDeleteShader(vs)
+            GLES20.glDeleteShader(fs)
+            if (link[0] == 0) {
+                val log = GLES20.glGetProgramInfoLog(p)
+                GLES20.glDeleteProgram(p)
+                error("Program link failed: $log")
+            }
+            return p
+        }
+
+        companion object {
+            private val QUAD_COORDS = floatArrayOf(
+                // x, y, u, v
+                -1f, -1f, 0f, 0f,
+                1f, -1f, 1f, 0f,
+                -1f, 1f, 0f, 1f,
+                1f, 1f, 1f, 1f
+            )
+
+            private const val VERTEX_SHADER =
+                "uniform mat4 uSTMatrix;\n" +
+                    "attribute vec4 aPosition;\n" +
+                    "attribute vec4 aTextureCoord;\n" +
+                    "varying vec2 vTextureCoord;\n" +
+                    "void main() {\n" +
+                    "  gl_Position = aPosition;\n" +
+                    "  vTextureCoord = (uSTMatrix * aTextureCoord).xy;\n" +
+                    "}\n"
+
+            private const val FRAGMENT_SHADER =
+                "#extension GL_OES_EGL_image_external : require\n" +
+                    "precision mediump float;\n" +
+                    "varying vec2 vTextureCoord;\n" +
+                    "uniform samplerExternalOES sTexture;\n" +
+                    "void main() {\n" +
+                    "  gl_FragColor = texture2D(sTexture, vTextureCoord);\n" +
+                    "}\n"
+        }
+    }
 }

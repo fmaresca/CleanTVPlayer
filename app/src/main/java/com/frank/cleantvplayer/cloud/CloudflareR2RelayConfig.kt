@@ -6,7 +6,6 @@ import android.os.Build
 import android.util.Log
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
-import com.frank.cleantvplayer.BuildConfig
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.GeneralSecurityException
@@ -120,6 +119,8 @@ object CloudflareR2RelayConfig {
     private const val META_PREFS = "daotv_cloud_r2_relay_meta"
 
     const val DEFAULT_RELAY_BASE_URL = "https://daotv-dvr-relay.fjmarescaworkersdev.workers.dev"
+    const val DEFAULT_RELAY_HOST = "daotv-dvr-relay.fjmarescaworkersdev.workers.dev"
+    const val DEFAULT_USER_ID = "frank-primary"
     const val FREE_TIER_LIMIT_BYTES: Long = 10L * 1024L * 1024L * 1024L
     const val QUOTA_WARN_BYTES: Long = (FREE_TIER_LIMIT_BYTES * 85L) / 100L
     const val MAX_OBJECT_BYTES: Long = 2L * 1024L * 1024L * 1024L // 2 GiB Worker cap
@@ -129,7 +130,9 @@ object CloudflareR2RelayConfig {
 
     private const val KEY_ENABLED = "r2_enabled"
     private const val KEY_RELAY_URL = "r2_relay_url"
+    private const val KEY_USER_ID = "r2_user_id"
     private const val KEY_TRACKED_BYTES = "r2_tracked_bytes"
+    private const val KEY_QUOTA_VERIFIED_MS = "r2_quota_verified_ms"
     private const val KEY_COMPRESS_ENABLED = "r2_compress_enabled"
     private const val KEY_COMPRESS_QUALITY = "r2_compress_quality"
     private const val KEY_DELETE_LOCAL = "r2_delete_local_after_upload"
@@ -194,19 +197,25 @@ object CloudflareR2RelayConfig {
         metaPrefs(context).edit().putString(KEY_RELAY_URL, clean).apply()
     }
 
-    /** Prefers user-saved Keystore token; falls back to local.properties BuildConfig.DVR_API_TOKEN. */
-    fun getApiToken(context: Context): String {
-        val stored = securePrefs(context)?.getString(KEY_API_TOKEN, null)?.trim().orEmpty()
-        if (stored.isNotEmpty()) return stored
-        return BuildConfig.DVR_API_TOKEN.trim()
+    fun getUserId(context: Context): String =
+        metaPrefs(context).getString(KEY_USER_ID, DEFAULT_USER_ID)
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: DEFAULT_USER_ID
+
+    fun setUserId(context: Context, userId: String) {
+        val clean = userId.trim().ifEmpty { DEFAULT_USER_ID }
+        metaPrefs(context).edit().putString(KEY_USER_ID, clean).apply()
     }
+
+    /**
+     * Reads ONLY from Android Keystore EncryptedSharedPreferences (`daotv_cloud_r2_relay_secure`).
+     * Never falls back to BuildConfig or any hardcoded literal (fail-closed auth).
+     */
+    fun getApiToken(context: Context): String =
+        securePrefs(context)?.getString(KEY_API_TOKEN, null)?.trim().orEmpty()
 
     fun hasToken(context: Context): Boolean = getApiToken(context).isNotEmpty()
-
-    fun isUsingBuildConfigToken(context: Context): Boolean {
-        val stored = securePrefs(context)?.getString(KEY_API_TOKEN, null)?.trim().orEmpty()
-        return stored.isEmpty() && BuildConfig.DVR_API_TOKEN.trim().isNotEmpty()
-    }
 
     fun saveApiToken(context: Context, token: String): Boolean {
         val prefs = securePrefs(context) ?: return false
@@ -252,6 +261,16 @@ object CloudflareR2RelayConfig {
 
     fun addTrackedUsedBytes(context: Context, deltaBytes: Long) =
         setTrackedUsedBytes(context, getTrackedUsedBytes(context) + deltaBytes)
+
+    fun setVerifiedUsedBytes(context: Context, bytes: Long) {
+        metaPrefs(context).edit()
+            .putLong(KEY_TRACKED_BYTES, bytes.coerceAtLeast(0L))
+            .putLong(KEY_QUOTA_VERIFIED_MS, System.currentTimeMillis())
+            .apply()
+    }
+
+    fun isQuotaVerified(context: Context): Boolean =
+        metaPrefs(context).getLong(KEY_QUOTA_VERIFIED_MS, 0L) > 0L
 
     fun getLastError(context: Context): String? =
         metaPrefs(context).getString(KEY_LAST_ERROR, null)?.takeIf { it.isNotBlank() }

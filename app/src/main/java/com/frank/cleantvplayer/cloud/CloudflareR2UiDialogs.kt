@@ -61,10 +61,10 @@ object CloudflareR2UiDialogs {
             onChanged()
         }
 
-        items.add("Relay URL & DVR Token (${if (hasTok) "Token set" else "Token missing"})")
+        items.add("Relay URL, User ID & DVR Token (${if (hasTok) "Token set" else "Needs Token"})")
         actions.add { showConfigDialog(activity) { showR2ManagerDialog(activity, onChanged); onChanged() } }
 
-        items.add("Test Connection (GET /health)")
+        items.add("Test Connection (/health + Auth probe)")
         actions.add { testHealthAsync(activity) { showR2ManagerDialog(activity, onChanged) } }
 
         items.add("Compress Before Upload: ${if (compressOn) "ON" else "OFF"}")
@@ -104,8 +104,11 @@ object CloudflareR2UiDialogs {
             actions.add { refreshQuotaAsync(activity) { showR2ManagerDialog(activity, onChanged); onChanged() } }
         }
 
+        val verified = CloudflareR2RelayConfig.isQuotaVerified(activity)
         val header = buildString {
             append("Relay: ").append(CloudflareR2RelayConfig.getRelayBaseUrl(activity)).append('\n')
+            append("User ID: ").append(CloudflareR2RelayConfig.getUserId(activity)).append('\n')
+            append(if (verified) "Verified R2 " else "Offline est. ")
             append(CloudUiDialogs.formatQuotaSummary(quota))
             if (used >= CloudflareR2RelayConfig.QUOTA_WARN_BYTES) {
                 append("\n⚠ Approaching 10 GB free tier limit (never auto-deletes).")
@@ -153,13 +156,10 @@ object CloudflareR2UiDialogs {
         }
         scroll.addView(layout)
 
-        val tokenSourceNote = when {
-            CloudflareR2RelayConfig.isUsingBuildConfigToken(activity) ->
-                "Using DVR_API_TOKEN from local.properties build. Entering a token here overrides it securely in Android Keystore."
-            CloudflareR2RelayConfig.hasToken(activity) ->
-                "Token saved securely in Android Keystore."
-            else ->
-                "No DVR_API_TOKEN set yet. Paste it below (or add DVR_API_TOKEN=... to CleanTVPlayer/local.properties and rebuild)."
+        val tokenSourceNote = if (CloudflareR2RelayConfig.hasToken(activity)) {
+            "Token saved securely in Android Keystore (never baked into APK)."
+        } else {
+            "Needs Token — paste your rotated DVR_API_TOKEN below or via Phone QR."
         }
 
         layout.addView(TextView(activity).apply {
@@ -179,6 +179,19 @@ object CloudflareR2UiDialogs {
             isSingleLine = true
         }
         layout.addView(etUrl)
+
+        layout.addView(TextView(activity).apply {
+            text = "User ID (x-user-id prefix shared across devices)"
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
+            setPadding(0, 12, 0, 0)
+        })
+        val etUserId = EditText(activity).apply {
+            setText(CloudflareR2RelayConfig.getUserId(activity))
+            hint = CloudflareR2RelayConfig.DEFAULT_USER_ID
+            isSingleLine = true
+        }
+        layout.addView(etUserId)
 
         layout.addView(TextView(activity).apply {
             text = "DVR API Token (leave blank to keep current)"
@@ -204,6 +217,17 @@ object CloudflareR2UiDialogs {
             }
         })
 
+        fun commitAndTest(url: String, userId: String, tok: String) {
+            CloudflareR2RelayConfig.setRelayBaseUrl(activity, url)
+            CloudflareR2RelayConfig.setUserId(activity, userId)
+            if (tok.isNotEmpty()) {
+                CloudflareR2RelayConfig.saveApiToken(activity, tok)
+            }
+            CloudflareR2RelayConfig.setEnabled(activity, true)
+            CloudflareR2RelayConfig.setLastError(activity, null)
+            testHealthAsync(activity, onSaved)
+        }
+
         AlertDialog.Builder(activity)
             .setTitle("R2 Relay Connection")
             .setView(scroll)
@@ -213,18 +237,23 @@ object CloudflareR2UiDialogs {
                     Toast.makeText(activity, "Relay URL must start with https:// (TLS required).", Toast.LENGTH_LONG).show()
                     return@setPositiveButton
                 }
-                CloudflareR2RelayConfig.setRelayBaseUrl(activity, url)
+                val userId = etUserId.text.toString().trim().ifEmpty { CloudflareR2RelayConfig.DEFAULT_USER_ID }
                 val tok = etToken.text.toString().trim()
-                if (tok.isNotEmpty()) {
-                    CloudflareR2RelayConfig.saveApiToken(activity, tok)
+                val host = runCatching { java.net.URI.create(url).host.orEmpty() }.getOrDefault("")
+                if (!host.equals(CloudflareR2RelayConfig.DEFAULT_RELAY_HOST, ignoreCase = true)) {
+                    AlertDialog.Builder(activity)
+                        .setTitle("Custom Relay Host Warning")
+                        .setMessage("Your Bearer DVR API token will be sent to:\n$host\n\nOnly continue if you trust this host.")
+                        .setPositiveButton("Trust & Save") { _, _ -> commitAndTest(url, userId, tok) }
+                        .setNegativeButton("Cancel", null)
+                        .show()
+                } else {
+                    commitAndTest(url, userId, tok)
                 }
-                CloudflareR2RelayConfig.setEnabled(activity, true)
-                CloudflareR2RelayConfig.setLastError(activity, null)
-                testHealthAsync(activity, onSaved)
             }
             .setNeutralButton("Clear Stored Token") { _, _ ->
                 CloudflareR2RelayConfig.clearApiToken(activity)
-                Toast.makeText(activity, "Stored Keystore token cleared", Toast.LENGTH_SHORT).show()
+                Toast.makeText(activity, "Stored Keystore token cleared (Needs Token)", Toast.LENGTH_SHORT).show()
                 onSaved()
             }
             .setNegativeButton("Cancel", null)
@@ -232,29 +261,33 @@ object CloudflareR2UiDialogs {
     }
 
     private fun testHealthAsync(activity: Activity, onDone: () -> Unit) {
-        Toast.makeText(activity, "Testing R2 relay /health...", Toast.LENGTH_SHORT).show()
+        Toast.makeText(activity, "Testing /health and auth probe...", Toast.LENGTH_SHORT).show()
         io.execute {
-            val res = CloudflareR2DvrProvider.healthCheck()
+            val dual = CloudflareR2DvrProvider.testConnectionDual()
             main.post {
                 if (activity.isFinishing) return@post
-                when (res) {
-                    is CloudResult.Ok -> {
-                        CloudflareR2RelayConfig.setLastError(activity, null)
-                        AlertDialog.Builder(activity)
-                            .setTitle("Cloudflare R2 Relay Health")
-                            .setMessage(res.value.toPlainLanguageSummary())
-                            .setPositiveButton("OK") { _, _ -> onDone() }
-                            .show()
+                val msg = buildString {
+                    when (val h = dual.health) {
+                        is CloudResult.Ok -> append(h.value.toPlainLanguageSummary())
+                        is CloudResult.Err -> append("Relay /health: FAILED — ").append(h.message)
                     }
-                    is CloudResult.Err -> {
-                        CloudflareR2RelayConfig.setLastError(activity, res.message)
-                        AlertDialog.Builder(activity)
-                            .setTitle("Health Check Failed")
-                            .setMessage(res.message)
-                            .setPositiveButton("OK") { _, _ -> onDone() }
-                            .show()
+                    append("\n\nAuth probe (GET /dvr/list):\n• ")
+                    append("User ID: ").append(CloudflareR2RelayConfig.getUserId(activity)).append("\n• ")
+                    append("Result: ").append(dual.authProbeStatus)
+                    if (dual.authPassed) {
+                        append("\n• Verified R2 usage: ").append(DvrUiDialogs.formatBytes(dual.totalUsedBytes))
                     }
                 }
+                if (dual.authPassed || (dual.health is CloudResult.Ok && !CloudflareR2RelayConfig.hasToken(activity))) {
+                    CloudflareR2RelayConfig.setLastError(activity, null)
+                } else {
+                    CloudflareR2RelayConfig.setLastError(activity, dual.authProbeStatus)
+                }
+                AlertDialog.Builder(activity)
+                    .setTitle("Cloudflare R2 Connection Test")
+                    .setMessage(msg)
+                    .setPositiveButton("OK") { _, _ -> onDone() }
+                    .show()
             }
         }
     }
@@ -484,7 +517,7 @@ object CloudflareR2UiDialogs {
                     is CloudResult.Ok -> {
                         val files = res.value
                         val total = files.sumOf { it.sizeBytes }
-                        CloudflareR2RelayConfig.setTrackedUsedBytes(activity, total)
+                        CloudflareR2RelayConfig.setVerifiedUsedBytes(activity, total)
                         if (files.isEmpty()) {
                             AlertDialog.Builder(activity)
                                 .setTitle("Cloudflare R2 Recordings")

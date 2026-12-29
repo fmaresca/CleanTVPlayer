@@ -60,7 +60,8 @@ android {
         // Cloud DVR / Google Drive integration disabled for v1.55.0+ — zero baked OAuth secrets in classes.dex
         buildConfigField("String", "GOOGLE_DRIVE_CLIENT_ID", "\"\"")
         buildConfigField("String", "GOOGLE_DRIVE_CLIENT_SECRET", "\"\"")
-        buildConfigField("String", "DVR_API_TOKEN", "\"${secretConfigProp("DVR_API_TOKEN").escapeBuildConfig()}\"")
+        // P0 security fix (v1.57.1): NEVER bake DVR_API_TOKEN into release BuildConfig; Keystore only at runtime.
+        buildConfigField("String", "DVR_API_TOKEN", "\"\"")
         val tgBotToken = secretConfigProp("TELEGRAM_BUG_BOT_TOKEN").ifBlank { secretConfigProp("TELEGRAM_BOT_TOKEN") }
         val tgChatId = secretConfigProp("TELEGRAM_BUG_CHAT_ID").ifBlank { secretConfigProp("TELEGRAM_CHAT_ID") }
         buildConfigField("String", "TELEGRAM_BOT_TOKEN", "\"${tgBotToken.escapeBuildConfig()}\"")
@@ -268,6 +269,23 @@ val verifyReleaseSizeBudget by tasks.registering {
     }
 }
 
+val verifyNoBakedDvrToken by tasks.registering {
+    val buildConfigFile = layout.buildDirectory.file("generated/source/buildConfig/release/com/frank/cleantvplayer/BuildConfig.java")
+    dependsOn("generateReleaseBuildConfig")
+    doLast {
+        val f = buildConfigFile.get().asFile
+        if (f.exists()) {
+            val content = f.readText()
+            val match = Regex("public static final String DVR_API_TOKEN = \"([^\"]*)\";").find(content)
+            if (match != null && match.groupValues[1].isNotEmpty()) {
+                throw GradleException("SECURITY GATE FAILED: Non-empty DVR_API_TOKEN found in release BuildConfig!")
+            }
+            println("SECURITY GATE OK: release BuildConfig.DVR_API_TOKEN is empty.")
+        }
+    }
+}
+
 tasks.matching { it.name == "assembleRelease" }.configureEach {
+    dependsOn(verifyNoBakedDvrToken)
     finalizedBy(copyVersionedReleaseApk, verifyReleaseSizeBudget)
 }

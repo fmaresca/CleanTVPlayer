@@ -651,12 +651,11 @@ object AppUpdateChecker {
                                 manual = manual
                             )
                             if (snoozed) {
-                                Log.d(TAG, "Auto-check suppressed by 24h Later snooze for vc${result.manifest.versionCode}")
+                                // suppressed by 24h Later snooze
                             } else if ((isResumed && !isPlaybackActive.get()) || manual) {
                                 showUpdateAvailableDialog(activity, scope, result.manifest)
                             } else {
                                 savePendingAvailableManifest(activity.applicationContext, result.manifest)
-                                Log.d(TAG, "Deferred update dialog (resumed=$isResumed playback=${isPlaybackActive.get()})")
                             }
                         }
                         is UpdateCheckResult.UpToDate -> if (manual) {
@@ -674,7 +673,7 @@ object AppUpdateChecker {
                             }
                             Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
                         } else {
-                            Log.d(TAG, "Auto update check failed: ${result.reason}")
+                            // auto-check failure intentionally quiet
                         }
                         else -> Unit
                     }
