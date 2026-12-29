@@ -504,7 +504,6 @@ object EpgCategoryHelper {
         } else {
             cachedTags
         }
-        android.util.Log.i("EpgCategoryHelper", "performFreshGroupedLoad httpCalls=$httpCalls cachedTags=${!needTags}")
         var epgYesterday = epgYesterdayDeferred?.await().orEmpty()
         val epgToday = epgTodayDeferred.await()
         val epgTomorrow = epgTomorrowDeferred.await()

@@ -98,10 +98,6 @@ class FavoritesRepository private constructor(context: Context) {
             }
             if (migratedCount > 0) {
                 persistToFile()
-                android.util.Log.i(
-                    "FavoritesRepository",
-                    "Migrated $migratedCount legacy favorite records to userInitiated=true (0 deleted; backupSaved=$backupSaved)"
-                )
             }
         }
         prefs.edit().putBoolean("legacy_user_initiated_backfill_v98_done", true).apply()
@@ -527,11 +523,6 @@ class FavoritesRepository private constructor(context: Context) {
                         }
                         if (hasNewerOp || !isStillOptimistic) {
                             completePendingOp(pendingOp)
-                            val skipCase = if (hasNewerOp) "newer_op_present" else "state_already_changed"
-                            android.util.Log.i(
-                                "FavoritesRepository",
-                                "Skipping rollback for ${record.id} (case=$skipCase hasNewerOp=$hasNewerOp isStillOptimistic=$isStillOptimistic)"
-                            )
                             if (!isStillOptimistic && !hasNewerOp) {
                                 showSkipRejectToast = true
                             }

@@ -286,7 +286,7 @@ class EpgActivity : FragmentActivity() {
                             }
                             4 -> {
                                 ChannelMatchDialogHelper.show(this, channel.name) {
-                                    adapter.notifyDataSetChanged()
+                                    if (adapter.itemCount > 0) adapter.notifyItemRangeChanged(0, adapter.itemCount)
                                 }
                             }
                         }

@@ -408,10 +408,6 @@ class MediaApiClient private constructor(context: Context) {
         val nowMs = System.currentTimeMillis()
         val totalPrograms = items.sumOf { it.allRawPrograms().size }
         val coveringNow = items.count { EpgSanitizer.currentProgram(it, nowMs) != null }
-        android.util.Log.i(
-            "MediaApiClient",
-            "getLiveChannels($authMode) HTTP ${resp.statusCode} count=${items.size} programs=$totalPrograms coveringNow=$coveringNow"
-        )
         diagnosticsMap["getLiveChannels"] = EndpointDiagnostics(
             endpointName = "Live Channels (getLiveChannels)",
             url = scrubbedUrlLabel(url, token),
@@ -558,7 +554,6 @@ class MediaApiClient private constructor(context: Context) {
                 }
             }
         }
-        android.util.Log.i("MediaApiClient", "getTags($lastMode) HTTP ${lastResp.statusCode} count=${parsed.size}")
         diagnosticsMap["getTags"] = EndpointDiagnostics(
             endpointName = "Live Tags (getTags)",
             url = scrubbedUrlLabel(pathUrl, token),
@@ -584,7 +579,6 @@ class MediaApiClient private constructor(context: Context) {
         } else {
             emptyList()
         }
-        android.util.Log.i("MediaApiClient", "getEpgTags($authMode) HTTP ${resp.statusCode} count=${items.size}")
         diagnosticsMap["getEpgTags"] = EndpointDiagnostics(
             endpointName = "EPG Tags (getEpgTags)",
             url = scrubbedUrlLabel(url, token),
@@ -752,10 +746,6 @@ class MediaApiClient private constructor(context: Context) {
         val isToday = date == EpgCategoryHelper.todayDateStr()
         val diagKey = if (isToday) "getEpgV3_today" else "getEpgV3_tomorrow"
         val diagName = if (isToday) "EPG Guide Today (getEpgV3)" else "EPG Guide Tomorrow (getEpgV3)"
-        android.util.Log.i(
-            "MediaApiClient",
-            "getEpgV3($date,$authMode) HTTP ${resp.statusCode} count=${items.size} programs=$totalPrograms coveringNow=$coveringNow"
-        )
         diagnosticsMap[diagKey] = EndpointDiagnostics(
             endpointName = diagName,
             url = scrubbedUrlLabel(url, token),

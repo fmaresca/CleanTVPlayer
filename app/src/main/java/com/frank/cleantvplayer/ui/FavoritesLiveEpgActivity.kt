@@ -485,7 +485,7 @@ class FavoritesLiveEpgActivity : FragmentActivity() {
                 if (map.isNotEmpty()) {
                     lastEpgRefreshMs = System.currentTimeMillis()
                 }
-                adapter.notifyDataSetChanged()
+                if (adapter.itemCount > 0) adapter.notifyItemRangeChanged(0, adapter.itemCount)
                 displayedChannels.getOrNull(focusedIndex)?.let { updateMetadata(it) }
             }
         } catch (_: Exception) {}

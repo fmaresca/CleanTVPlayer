@@ -58,7 +58,7 @@ class ThaiSubtitleManager(
             append(" hasAuth=").append(hasAuth)
             if (note.isNotBlank()) append(" (").append(note).append(")")
         }
-        runCatching { Log.d("ThaiSubtitleManager", msg) }
+        // verbose subtitle trace omitted in release builds
     }
 
     private fun isProviderHost(rawUrl: String): Boolean {

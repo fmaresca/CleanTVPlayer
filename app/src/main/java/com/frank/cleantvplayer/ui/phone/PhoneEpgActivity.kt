@@ -229,7 +229,7 @@ class PhoneEpgActivity : FragmentActivity() {
                             }
                             3 -> {
                                 com.frank.cleantvplayer.ui.ChannelMatchDialogHelper.show(this, channel.name) {
-                                    epgAdapter.notifyDataSetChanged()
+                                    if (epgAdapter.itemCount > 0) epgAdapter.notifyItemRangeChanged(0, epgAdapter.itemCount)
                                 }
                             }
                         }

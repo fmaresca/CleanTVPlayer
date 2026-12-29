@@ -493,7 +493,6 @@ class PlaybackActivity : FragmentActivity() {
         applyPlaybackIntent(newIntent)
         val gen = epgZapGeneration.get()
         if (mediaType.equals("SERIES", ignoreCase = true)) {
-            Log.d("DaoTV-Autoplay", "transitionToIntent id=$fromId->$streamId S${fromS}E${fromE}->S${seriesSeason}E${seriesEpisode} gen=$gen")
         }
         startPlaybackFromIntent(newIntent)
     }
@@ -828,7 +827,6 @@ class PlaybackActivity : FragmentActivity() {
     private fun shutdownPlayback(reason: String, goHome: Boolean = false) {
         if (isShuttingDown) return
         isShuttingDown = true
-        Log.d("PlaybackActivity", "shutdownPlayback(reason=$reason, goHome=$goHome)")
         runCatching { saveCurrentPlaybackPosition() }
         resolveStreamJob?.cancel()
         resolveStreamJob = null
@@ -1228,7 +1226,6 @@ class PlaybackActivity : FragmentActivity() {
                 !autoplayExplicitlyCancelled && !finaleResolved &&
                 hasKnownEpisodeIdentity && endedResolveJob?.isActive != true
             ) {
-                Log.d("DaoTV-Autoplay", "onResume re-resolving Up Next ready card after Home-during-fetch")
                 handleEpisodeEnded(forceOfferOnly = true)
             }
         }
@@ -1262,10 +1259,6 @@ class PlaybackActivity : FragmentActivity() {
         }
         binding.playerView.keepScreenOn = keepOn
         multiViewBinding?.playerView2?.keepScreenOn = keepOn
-        Log.d(
-            "PlaybackActivity",
-            "keepScreenOn=$keepOn reason=$reason state1=${p1?.playbackState} pwr1=${p1?.playWhenReady} sleepArmed=${sleepTimerJob?.isActive == true}"
-        )
     }
 
     private fun setupCastControls() {
@@ -1484,14 +1477,12 @@ class PlaybackActivity : FragmentActivity() {
             addAnalyticsListener(analytics)
             addListener(object : Player.Listener {
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
-                    Log.d("PlaybackActivity", "onIsPlayingChanged isPlaying=$isPlaying state=${player?.playbackState} pwr=${player?.playWhenReady}")
                     updateKeepScreenOnState("onIsPlayingChanged($isPlaying)")
                     updatePipParams()
                     updatePipParams()
                 }
 
                 override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-                    Log.d("PlaybackActivity", "onPlayWhenReadyChanged playWhenReady=$playWhenReady reason=$reason state=${player?.playbackState}")
                     updateKeepScreenOnState("onPlayWhenReadyChanged($playWhenReady,r=$reason)")
                 }
 
@@ -2209,7 +2200,6 @@ class PlaybackActivity : FragmentActivity() {
     }
 
     private fun startSleepCountdown(durationMs: Long, label: String) {
-        Log.d("PlaybackActivity", "Sleep timer armed: label=$label durationMs=$durationMs")
         val initialLabel = formatSleepRemainingLabel(durationMs)
         binding.btnSleep.text = initialLabel
         multiViewBinding?.btnSleepMultiView?.text = initialLabel
@@ -2226,7 +2216,6 @@ class PlaybackActivity : FragmentActivity() {
                 delay(remainingMs.coerceAtMost(30_000L))
             }
             if (!isFinishing && !isDestroyed) {
-                Log.d("PlaybackActivity", "Sleep timer expired; stopping and finishing")
                 Toast.makeText(this@PlaybackActivity, "Sleep timer expired. Stopping playback.", Toast.LENGTH_SHORT).show()
                 if (com.frank.cleantvplayer.cast.CastManager.isConnected()) {
                     com.frank.cleantvplayer.cast.CastManager.stopRemotePlayback()
@@ -2487,7 +2476,6 @@ class PlaybackActivity : FragmentActivity() {
                 allowStaleFallback = false
             )
             if (fetched != null && fetched.seasons.isNotEmpty()) {
-                Log.d("DaoTV-Autoplay", "Prefetched series details id=$targetStreamId seasons=${fetched.seasons.size} gen=$snapGen")
             }
         }
     }
@@ -2543,7 +2531,6 @@ class PlaybackActivity : FragmentActivity() {
             if (nextEp == null) {
                 finaleResolvedForGeneration = snap.generation
                 TvHomeChannelsHelper.removeSeriesWatchNext(this@PlaybackActivity, snap.streamId)
-                Log.d("DaoTV-Autoplay", "Series finale confirmed id=${snap.streamId} S${snap.season}E${snap.episode} gen=${snap.generation}")
                 return@launch
             }
             if (!isSnapshotCurrent(snap)) return@launch
@@ -2565,7 +2552,6 @@ class PlaybackActivity : FragmentActivity() {
                 TvHomeChannelsHelper.updateWatchNext(this@PlaybackActivity, nextPos)
             }
             nextEpisodeTarget = nextEp
-            Log.d("DaoTV-Autoplay", "Near-end cached S${nextEp.season}E${nextEp.episodeNumber} gen=${snap.generation}")
         }
     }
 
@@ -2599,7 +2585,6 @@ class PlaybackActivity : FragmentActivity() {
             if (nextEp == null) {
                 finaleResolvedForGeneration = snap.generation
                 TvHomeChannelsHelper.removeSeriesWatchNext(this@PlaybackActivity, snap.streamId)
-                Log.d("DaoTV-Autoplay", "Series finale confirmed id=${snap.streamId} S${snap.season}E${snap.episode} gen=${snap.generation}")
                 return@launch
             }
             if (!isSnapshotCurrent(snap)) return@launch
@@ -3052,7 +3037,6 @@ class PlaybackActivity : FragmentActivity() {
         if (cancelledCountdown) {
             nextEpisodeCountdownJob?.cancel()
             nextEpisodeCountdownJob = null
-            Log.d("DaoTV-Autoplay", "Seek-back cancelled active countdown")
         }
         // Always hide Up-Next layout on seek-back (even if stale "Up Next ready" card)
         if (::binding.isInitialized && binding.layoutNextEpisode.visibility == View.VISIBLE) {
@@ -3086,7 +3070,6 @@ class PlaybackActivity : FragmentActivity() {
                 binding.layoutNextEpisode.visibility = View.GONE
             }
             autoplayExplicitlyCancelled = true
-            Log.d("DaoTV-Autoplay", "Seek-forward cancelled/hid Up Next overlay")
         }
     }
 
@@ -3773,7 +3756,6 @@ class PlaybackActivity : FragmentActivity() {
                 apiClient.getMovieLinks(myStreamId, authRepo.token)
             }
             if (myGen != epgZapGeneration.get() || myStreamId != streamId) return@launch
-            Log.d("PlaybackActivity", "Resolved stream links for $myMediaType id $myStreamId: $streamLinks")
             if (streamLinks != null && myStreamId > 0) {
                 com.frank.cleantvplayer.data.FavoritesRepository.getInstance(this@PlaybackActivity).reconcileServerFavoriteFlag(
                     streamId = myStreamId,
@@ -3803,7 +3785,6 @@ class PlaybackActivity : FragmentActivity() {
                 } ?: emptyList()
                 val link = orderedCandidates.firstOrNull() ?: fallbackEpisodeUrl
                 if (!link.isNullOrBlank()) {
-                    Log.d("PlaybackActivity", "Selected stream url: $link")
                     ensureMainPlayerBuiltWithLatestLinks()
                     playMedia(link)
                 } else {
@@ -3865,12 +3846,10 @@ class PlaybackActivity : FragmentActivity() {
         if (!inPip) {
             // H1: cancel BOTH countdownJob and endedResolveJob when leaving to Home (not in PiP)
             if (nextEpisodeCountdownJob?.isActive == true) {
-                Log.d("DaoTV-Autoplay", "Cancelling countdown in onStop (not in PiP)")
                 nextEpisodeCountdownJob?.cancel()
                 nextEpisodeCountdownJob = null
             }
             if (endedResolveJob?.isActive == true) {
-                Log.d("DaoTV-Autoplay", "Cancelling endedResolveJob in onStop (not in PiP)")
                 endedResolveJob?.cancel()
                 endedResolveJob = null
             }

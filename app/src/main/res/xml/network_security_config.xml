@@ -22,6 +22,10 @@
         <domain includeSubdomains="false">iptv-org.github.io</domain>
         <domain includeSubdomains="false">api.themoviedb.org</domain>
         <domain includeSubdomains="false">image.tmdb.org</domain>
+        <domain includeSubdomains="false">daotv-dvr-relay.fjmarescaworkersdev.workers.dev</domain>
+        <domain includeSubdomains="false">github.com</domain>
+        <domain includeSubdomains="false">raw.githubusercontent.com</domain>
+        <domain includeSubdomains="false">objects.githubusercontent.com</domain>
         <trust-anchors>
             <certificates src="system" />
             <certificates src="@raw/isrg_root_x1" />

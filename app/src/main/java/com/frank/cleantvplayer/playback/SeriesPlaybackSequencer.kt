@@ -163,12 +163,7 @@ object SeriesPlaybackSequencer {
                         ) ?: candidates.first()
                     }
                 if (droppedDuplicates > 0) {
-                    runCatching {
-                        android.util.Log.d(
-                            "DaoTV-Autoplay",
-                            "Dropped $droppedDuplicates duplicate episode(s) in season=$seasonNum"
-                        )
-                    }
+                    // duplicate episodes stripped silently
                 }
                 SeriesSeason(seasonNumber = seasonNum, episodes = dedupedEpisodes)
             }
