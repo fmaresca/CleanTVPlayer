@@ -1729,6 +1729,22 @@ class PlaybackActivity : FragmentActivity() {
                 showSeekFeedback("Quality cap: ${picked.label}")
                 dlg.dismiss()
             }
+            .setNeutralButton(
+                if (player?.trackSelectionParameters?.disabledTrackTypes?.contains(androidx.media3.common.C.TRACK_TYPE_VIDEO) == true) {
+                    "Video ON"
+                } else {
+                    "Audio-Only"
+                }
+            ) { _, _ ->
+                val exo = player ?: return@setNeutralButton
+                val currentlyDisabled = exo.trackSelectionParameters.disabledTrackTypes.contains(androidx.media3.common.C.TRACK_TYPE_VIDEO)
+                val next = !currentlyDisabled
+                exo.trackSelectionParameters = com.frank.cleantvplayer.playback.PlayerExtrasHelper.applyAudioOnly(
+                    exo.trackSelectionParameters,
+                    next
+                )
+                showSeekFeedback(if (next) "Audio-Only Mode ON" else "Video restored")
+            }
             .setNegativeButton("Cancel", null)
             .show()
     }
