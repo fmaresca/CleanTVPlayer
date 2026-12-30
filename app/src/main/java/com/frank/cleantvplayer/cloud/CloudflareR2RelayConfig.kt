@@ -123,6 +123,7 @@ object CloudflareR2RelayConfig {
     const val DEFAULT_USER_ID = "frank-primary"
     const val FREE_TIER_LIMIT_BYTES: Long = 10L * 1024L * 1024L * 1024L
     const val QUOTA_WARN_BYTES: Long = (FREE_TIER_LIMIT_BYTES * 85L) / 100L
+    const val QUOTA_AUTO_PAUSE_BYTES: Long = (FREE_TIER_LIMIT_BYTES * 95L) / 100L // 9.5 GiB hard auto-pause gate
     const val MAX_OBJECT_BYTES: Long = 2L * 1024L * 1024L * 1024L // 2 GiB Worker cap
 
     private const val KEY_API_TOKEN = "dvr_api_token"

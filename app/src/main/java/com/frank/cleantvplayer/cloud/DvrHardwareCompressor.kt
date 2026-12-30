@@ -21,6 +21,8 @@ import android.opengl.GLES11Ext
 import android.opengl.GLES20
 import android.os.BatteryManager
 import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
 import android.os.PowerManager
 import android.util.Log
 import android.view.Surface
@@ -442,6 +444,8 @@ object DvrHardwareCompressor {
         private var uStMatrixLoc: Int = 0
         private val stMatrix = FloatArray(16)
         private val frameSyncObj = Object()
+        private val frameThread = HandlerThread("DvrEglFrameThread").apply { start() }
+        private val frameHandler = Handler(frameThread.looper)
         @Volatile private var frameAvailable = false
 
         val surfaceTexture: SurfaceTexture
@@ -499,7 +503,7 @@ object DvrHardwareCompressor {
             uStMatrixLoc = GLES20.glGetUniformLocation(program, "uSTMatrix")
 
             surfaceTexture = SurfaceTexture(textureId)
-            surfaceTexture.setOnFrameAvailableListener(this)
+            surfaceTexture.setOnFrameAvailableListener(this, frameHandler)
             decoderSurface = Surface(surfaceTexture)
         }
 
@@ -549,7 +553,9 @@ object DvrHardwareCompressor {
 
         fun release() {
             runCatching { decoderSurface.release() }
+            runCatching { surfaceTexture.setOnFrameAvailableListener(null) }
             runCatching { surfaceTexture.release() }
+            runCatching { frameThread.quitSafely() }
             if (program != 0) runCatching { GLES20.glDeleteProgram(program) }
             if (textureId >= 0) runCatching { GLES20.glDeleteTextures(1, intArrayOf(textureId), 0) }
             if (eglDisplay !== EGL14.EGL_NO_DISPLAY) {

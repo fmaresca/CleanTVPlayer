@@ -18,7 +18,7 @@ class DaoTvApplication : Application() {
         ) {
             runCatching { Glide.get(this).trimMemory(level) }
         }
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
+        if (level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
             level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE
         ) {
             runCatching { Glide.get(this).clearMemory() }

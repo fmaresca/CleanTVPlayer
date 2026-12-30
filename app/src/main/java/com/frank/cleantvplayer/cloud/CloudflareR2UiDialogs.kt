@@ -333,6 +333,22 @@ object CloudflareR2UiDialogs {
         val trackedUsed = CloudflareR2RelayConfig.getTrackedUsedBytes(activity)
         val projectedUsed = trackedUsed + estBytes
 
+        // Hard 9.5 GiB auto-pause gate to protect the 10 GB free tier
+        if (trackedUsed >= CloudflareR2RelayConfig.QUOTA_AUTO_PAUSE_BYTES ||
+            projectedUsed >= CloudflareR2RelayConfig.QUOTA_AUTO_PAUSE_BYTES
+        ) {
+            val statusMsg = "R2 upload auto-paused: usage is ${DvrUiDialogs.formatBytes(trackedUsed)} " +
+                "(projected ${DvrUiDialogs.formatBytes(projectedUsed)}) >= 9.5 GiB safety cap. " +
+                "Free space in Cloudflare R2 or disable auto-upload before retrying."
+            CloudflareR2RelayConfig.setLastError(activity, statusMsg)
+            AlertDialog.Builder(activity)
+                .setTitle("R2 Upload Auto-Paused (9.5 GiB Cap)")
+                .setMessage(statusMsg)
+                .setPositiveButton("OK", null)
+                .show()
+            return
+        }
+
         val msg = buildString {
             append("Recording: ").append(rec.title).append('\n')
             append("Original size: ").append(DvrUiDialogs.formatBytes(origSize)).append('\n')

@@ -89,5 +89,7 @@ class CloudflareR2RelayTest {
         assertEquals(2_000L, DvrHardwareCompressor.durationToleranceMs(100_000L))
         // 1 hour = 3,600,000 ms -> 2% = 72,000 ms
         assertEquals(72_000L, DvrHardwareCompressor.durationToleranceMs(3_600_000L))
+        // 9.5 GiB auto-pause gate
+        assertEquals((CloudflareR2RelayConfig.FREE_TIER_LIMIT_BYTES * 95L) / 100L, CloudflareR2RelayConfig.QUOTA_AUTO_PAUSE_BYTES)
     }
 }
