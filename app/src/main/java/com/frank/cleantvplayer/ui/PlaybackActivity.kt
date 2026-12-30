@@ -5200,6 +5200,16 @@ class PlaybackActivity : FragmentActivity() {
             target.title.replace(Regex("[^a-zA-Z0-9]"), "_")
         }
         latestStreamLinks = null
+        com.frank.cleantvplayer.data.JumpBackInStore.save(
+            context = this,
+            streamId = target.streamId,
+            title = target.title,
+            streamUrl = target.streamUrl,
+            logoUrl = target.logoUrl,
+            isImported = target.isImported,
+            userAgent = cleanTargetUa,
+            httpReferrer = cleanTargetRef
+        )
         setupFavoriteButton()
         updateRecordLiveButtonState()
 

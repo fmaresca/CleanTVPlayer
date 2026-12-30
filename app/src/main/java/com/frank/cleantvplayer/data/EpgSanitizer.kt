@@ -79,6 +79,14 @@ object EpgSanitizer {
         return progs.firstOrNull { it.startEpochMs in 1L..nowMs && nowMs < it.endEpochMs }
     }
 
+    fun nextProgram(channel: Channel, nowMs: Long = System.currentTimeMillis()): EpgProgram? {
+        val progs = effectivePrograms(channel)
+        if (progs.isEmpty()) return null
+        val cur = progs.firstOrNull { it.startEpochMs in 1L..nowMs && nowMs < it.endEpochMs }
+        val afterMs = cur?.endEpochMs ?: nowMs
+        return progs.firstOrNull { it.startEpochMs >= afterMs }
+    }
+
     fun sanitizeChannels(channels: List<Channel>): List<Channel> {
         return channels.map { ch ->
             val cleanProgs = effectivePrograms(ch)

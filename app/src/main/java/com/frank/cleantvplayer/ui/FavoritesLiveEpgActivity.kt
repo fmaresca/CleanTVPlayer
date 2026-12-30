@@ -574,7 +574,11 @@ class FavoritesLiveEpgActivity : FragmentActivity() {
                 nowProg.endEpochMs > 0L &&
                 nowProg.endEpochMs > nowProg.startEpochMs
             tvProgTitle.text = if (validTimes) {
-                "${nowProg.title} (${formatTime(nowProg.startEpochMs)} - ${formatTime(nowProg.endEpochMs)})"
+                val nowMs = System.currentTimeMillis()
+                val pct = com.frank.cleantvplayer.data.JumpBackInStore.computeProgressPercent(nowProg.startEpochMs, nowProg.endEpochMs, nowMs)
+                val bar = com.frank.cleantvplayer.data.JumpBackInStore.buildProgressBar(pct, 8)
+                val rem = com.frank.cleantvplayer.data.JumpBackInStore.formatRemaining(nowProg.endEpochMs, nowMs)
+                "${nowProg.title}  $bar $rem (${formatTime(nowProg.startEpochMs)} - ${formatTime(nowProg.endEpochMs)})"
             } else {
                 nowProg.title
             }
