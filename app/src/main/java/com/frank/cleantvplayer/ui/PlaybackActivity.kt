@@ -3957,11 +3957,26 @@ class PlaybackActivity : FragmentActivity() {
                 }
             } catch (_: Exception) {}
 
-            val deduped = com.frank.cleantvplayer.playback.LiveZapListBuilder.build(
+            val chanPrefs = com.frank.cleantvplayer.data.ChannelPreferencesRepository.getInstance(this@PlaybackActivity)
+            val hiddenChannelKeys = chanPrefs.getHiddenChannelIds()
+            val dedupedRaw = com.frank.cleantvplayer.playback.LiveZapListBuilder.build(
                 items = rawEntries,
-                hiddenKeys = emptySet(),
+                hiddenKeys = hiddenChannelKeys,
                 dedupe = true
             )
+            val deduped = when (chanPrefs.getSortMode()) {
+                com.frank.cleantvplayer.data.ChannelSortMode.A_TO_Z ->
+                    dedupedRaw.sortedBy { it.title.lowercase() }
+                com.frank.cleantvplayer.data.ChannelSortMode.FAVORITES_FIRST -> {
+                    val favRepo = com.frank.cleantvplayer.data.FavoritesRepository.getInstance(this@PlaybackActivity)
+                    dedupedRaw.sortedWith(
+                        compareByDescending<com.frank.cleantvplayer.playback.LiveChannelEntry> {
+                            it.streamId > 0 && favRepo.isFavorite("LIVE", it.streamId.toString())
+                        }.thenBy { it.title.lowercase() }
+                    )
+                }
+                else -> dedupedRaw
+            }
             val list = deduped.map { entry ->
                 val normUrl = entry.streamUrl.trim().lowercase()
                 MultiViewPickerItem(
@@ -4080,6 +4095,18 @@ class PlaybackActivity : FragmentActivity() {
             .build().apply {
                 playWhenReady = true
                 volume = 0f
+                // Cap secondary Multiview pane ABR via TrackSelectionParameters ONLY (DefaultLoadControl frozen)
+                val mvCaps = com.frank.cleantvplayer.util.DeviceCapabilities.get(this@PlaybackActivity)
+                val (mvMaxW, mvMaxH, mvMaxBitrate) = if (mvCaps.tier == com.frank.cleantvplayer.util.DeviceTier.T1) {
+                    Triple(960, 540, 1_800_000)
+                } else {
+                    Triple(1280, 720, 3_000_000)
+                }
+                trackSelectionParameters = trackSelectionParameters
+                    .buildUpon()
+                    .setMaxVideoSize(mvMaxW, mvMaxH)
+                    .setMaxVideoBitrate(mvMaxBitrate)
+                    .build()
                 val analytics2 = com.frank.cleantvplayer.util.BufferDiagnosticsTracker.createAnalyticsListener { splitBufferStats }
                 splitAnalyticsListener = analytics2
                 addAnalyticsListener(analytics2)

@@ -238,6 +238,12 @@ object EpgCategoryHelper {
 
     fun getCachedFlatChannels(): List<Channel> = cachedFlatChannels
 
+    /** Releases in-memory EPG caches under severe memory pressure (re-loaded lazily from disk/network). */
+    fun trimInMemoryCaches() {
+        cachedGroups = emptyList()
+        cachedFlatChannels = emptyList()
+    }
+
     /**
      * Step 3.5 (vc105): Enriches bare FavoriteRecord-derived channels with cached EPG programmes
      * so Home Favorite Live TV row & Favorites guide display current/next programme info.

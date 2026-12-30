@@ -22,11 +22,15 @@ class DaoTvApplication : Application() {
             level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE
         ) {
             runCatching { Glide.get(this).clearMemory() }
+            if (level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE) {
+                runCatching { com.frank.cleantvplayer.data.EpgCategoryHelper.trimInMemoryCaches() }
+            }
         }
     }
 
     override fun onLowMemory() {
         super.onLowMemory()
         runCatching { Glide.get(this).clearMemory() }
+        runCatching { com.frank.cleantvplayer.data.EpgCategoryHelper.trimInMemoryCaches() }
     }
 }
