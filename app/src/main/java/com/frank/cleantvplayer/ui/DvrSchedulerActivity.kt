@@ -1212,6 +1212,11 @@ class DvrSchedulerActivity : AppCompatActivity() {
                 renderActiveTab()
             }
         }
+        // Live Sports Now & Sports Mode Toggle (Tier 1 #3)
+        val sportsOn = com.frank.cleantvplayer.data.LiveSportsHelper.isSportsModeEnabled(this)
+        addSettingButton("Live Sports Now & Sports Mode — ${if (sportsOn) "ON" else "OFF"}") {
+            com.frank.cleantvplayer.data.LiveSportsHelper.showLiveSportsDialog(this)
+        }
         // Cloudflare R2 Worker Relay DVR Storage (10 GB Free Tier + Hardware Compression)
         val r2Enabled = com.frank.cleantvplayer.cloud.CloudflareR2RelayConfig.isEnabled(this)
         val r2TokenOk = com.frank.cleantvplayer.cloud.CloudflareR2RelayConfig.hasToken(this)

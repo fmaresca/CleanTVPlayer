@@ -236,6 +236,8 @@ object EpgCategoryHelper {
         }.getOrDefault(emptyList())
     }
 
+    fun getCachedGroups(): List<EpgGroup> = cachedGroups
+
     fun getCachedFlatChannels(): List<Channel> = cachedFlatChannels
 
     /**
