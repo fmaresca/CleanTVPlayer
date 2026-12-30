@@ -238,10 +238,15 @@ object EpgCategoryHelper {
 
     fun getCachedFlatChannels(): List<Channel> = cachedFlatChannels
 
-    /** Releases in-memory EPG caches under severe memory pressure (re-loaded lazily from disk/network). */
+    /**
+     * Releases heavy in-memory EPG channel caches (and GlobalSearchHelper's mirrored provider list)
+     * under severe memory pressure; re-loaded lazily from disk/network.
+     * Note: tiny category tag metadata (cachedTags) is intentionally retained to avoid extra HTTP calls.
+     */
     fun trimInMemoryCaches() {
         cachedGroups = emptyList()
         cachedFlatChannels = emptyList()
+        runCatching { GlobalSearchHelper.updateCachedProviderChannels(emptyList()) }
     }
 
     /**

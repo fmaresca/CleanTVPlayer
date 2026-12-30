@@ -128,9 +128,17 @@ enum class AbrQualityCap(
     FHD_1080P("1080p", "1080p FHD", 1920, 1080, 8_000_000),
     UHD_4K("4k", "4K UHD", 3840, 2160, 25_000_000);
 
-    fun applyTo(params: TrackSelectionParameters): TrackSelectionParameters {
+    fun applyTo(
+        params: TrackSelectionParameters,
+        isSecondary: Boolean = false,
+        tier: com.frank.cleantvplayer.util.DeviceTier = com.frank.cleantvplayer.util.DeviceTier.T2
+    ): TrackSelectionParameters {
         val b = params.buildUpon()
-        if (this == AUTO) {
+        if (isSecondary) {
+            val (w, h, br) = resolveSecondaryLimits(tier)
+            b.setMaxVideoSize(w, h)
+            b.setMaxVideoBitrate(br)
+        } else if (this == AUTO) {
             b.clearVideoSizeConstraints()
             b.setMaxVideoBitrate(Int.MAX_VALUE)
         } else {
@@ -138,6 +146,34 @@ enum class AbrQualityCap(
             b.setMaxVideoBitrate(maxBitrateBps)
         }
         return b.build()
+    }
+
+    /**
+     * Clamps this preset against the Multiview secondary-pane tier ceiling using minOf:
+     * - T0 / T1 -> 960x540 / 1,800,000 bps
+     * - T2 / T3 -> 1280x720 / 3,000,000 bps
+     * Lower manual presets (e.g. DATA_SAVER 854x480 / 1.5 Mbps) are preserved intact.
+     */
+    fun resolveSecondaryLimits(tier: com.frank.cleantvplayer.util.DeviceTier): Triple<Int, Int, Int> {
+        val (ceilW, ceilH, ceilBr) = secondaryCeilingFor(tier)
+        return Triple(
+            minOf(maxWidth, ceilW),
+            minOf(maxHeight, ceilH),
+            minOf(maxBitrateBps, ceilBr)
+        )
+    }
+
+    companion object {
+        fun secondaryCeilingFor(tier: com.frank.cleantvplayer.util.DeviceTier): Triple<Int, Int, Int> =
+            when (tier) {
+                com.frank.cleantvplayer.util.DeviceTier.T0,
+                com.frank.cleantvplayer.util.DeviceTier.T1 -> Triple(960, 540, 1_800_000)
+                com.frank.cleantvplayer.util.DeviceTier.T2,
+                com.frank.cleantvplayer.util.DeviceTier.T3 -> Triple(1280, 720, 3_000_000)
+            }
+
+        fun fromPrefKey(key: String?): AbrQualityCap =
+            entries.firstOrNull { it.prefKey.equals(key, ignoreCase = true) } ?: AUTO
     }
 
     /**
@@ -157,11 +193,6 @@ enum class AbrQualityCap(
             AUTO, UHD_4K -> listOf(uhdLink, hdLink, sdLink, fallbackUrl)
         }
         return raw.mapNotNull { it?.trim()?.takeIf(String::isNotEmpty) }.distinct()
-    }
-
-    companion object {
-        fun fromPrefKey(key: String?): AbrQualityCap =
-            entries.firstOrNull { it.prefKey.equals(key, ignoreCase = true) } ?: AUTO
     }
 }
 

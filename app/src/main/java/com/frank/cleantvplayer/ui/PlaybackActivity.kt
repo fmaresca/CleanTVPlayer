@@ -1692,18 +1692,19 @@ class PlaybackActivity : FragmentActivity() {
             com.frank.cleantvplayer.util.FallbackPreferences.getAbrCapVod(this)
         }
         val caps = com.frank.cleantvplayer.util.DeviceCapabilities.get(this)
-        // User manual override always wins; T2/T3 default to "auto" (byte-identical to vc117).
+        val isSecondary = (p === player2)
+        // Single source of truth for both primary (player1) and secondary (player2) ABR caps.
         val effectiveKey = if (userKey.equals("auto", ignoreCase = true)) {
-            if (p === player2 && caps.tier == com.frank.cleantvplayer.util.DeviceTier.T1) {
-                "720p"
-            } else {
-                caps.defaultAbrCapKey
-            }
+            caps.defaultAbrCapKey
         } else {
             userKey
         }
         val cap = com.frank.cleantvplayer.playback.AbrQualityCap.fromPrefKey(effectiveKey)
-        p.trackSelectionParameters = cap.applyTo(p.trackSelectionParameters)
+        p.trackSelectionParameters = cap.applyTo(
+            params = p.trackSelectionParameters,
+            isSecondary = isSecondary,
+            tier = caps.tier
+        )
     }
 
     internal fun showAbrCapDialog() {
@@ -4095,18 +4096,6 @@ class PlaybackActivity : FragmentActivity() {
             .build().apply {
                 playWhenReady = true
                 volume = 0f
-                // Cap secondary Multiview pane ABR via TrackSelectionParameters ONLY (DefaultLoadControl frozen)
-                val mvCaps = com.frank.cleantvplayer.util.DeviceCapabilities.get(this@PlaybackActivity)
-                val (mvMaxW, mvMaxH, mvMaxBitrate) = if (mvCaps.tier == com.frank.cleantvplayer.util.DeviceTier.T1) {
-                    Triple(960, 540, 1_800_000)
-                } else {
-                    Triple(1280, 720, 3_000_000)
-                }
-                trackSelectionParameters = trackSelectionParameters
-                    .buildUpon()
-                    .setMaxVideoSize(mvMaxW, mvMaxH)
-                    .setMaxVideoBitrate(mvMaxBitrate)
-                    .build()
                 val analytics2 = com.frank.cleantvplayer.util.BufferDiagnosticsTracker.createAnalyticsListener { splitBufferStats }
                 splitAnalyticsListener = analytics2
                 addAnalyticsListener(analytics2)
