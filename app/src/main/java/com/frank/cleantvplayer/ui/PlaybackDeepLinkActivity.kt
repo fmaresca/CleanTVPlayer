@@ -50,10 +50,15 @@ class PlaybackDeepLinkActivity : Activity() {
         val sig = uri?.getQueryParameter(DeepLinkSecurityHelper.QUERY_PARAM_SIG)
         val hasValidHmac = DeepLinkSecurityHelper.verifyPlaybackDeepLink(this, sanitized, sig)
         val config = ProviderConfig.load(this)
+        val importedUrls = runCatching {
+            com.frank.cleantvplayer.data.ImportedChannelRepository.getInstance(this)
+                .getChannels()
+                .mapNotNull { it.streamUrl.takeIf(String::isNotBlank) }
+        }.getOrDefault(emptyList())
         val launchMode = classifyDeepLinkTrust(
             sanitized = sanitized,
             hasValidHmac = hasValidHmac,
-            configuredProviderBaseUrls = listOf(config.baseUrl, config.epgUrl, config.epgTagsUrl)
+            configuredProviderBaseUrls = listOf(config.baseUrl, config.epgUrl, config.epgTagsUrl) + importedUrls
         )
 
         when (launchMode) {
@@ -258,7 +263,8 @@ class PlaybackDeepLinkActivity : Activity() {
                 return DeepLinkLaunchMode.CONFIRM_PROVIDER_OR_INTERNAL
             }
 
-            return DeepLinkLaunchMode.CONFIRM_UNTRUSTED_EXTERNAL
+            // Fail-closed (v1.57.6): reject arbitrary untrusted external streamUrls on exported activity.
+            return DeepLinkLaunchMode.REJECT
         }
 
         fun parseAndValidateUri(uri: Uri?): SanitizedDeepLink? {

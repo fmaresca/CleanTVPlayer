@@ -3972,8 +3972,13 @@ class PlaybackActivity : FragmentActivity() {
                     val favRepo = com.frank.cleantvplayer.data.FavoritesRepository.getInstance(this@PlaybackActivity)
                     dedupedRaw.sortedWith(
                         compareByDescending<com.frank.cleantvplayer.playback.LiveChannelEntry> {
-                            it.streamId > 0 && favRepo.isFavorite("LIVE", it.streamId.toString())
-                        }.thenBy { it.title.lowercase() }
+                            val favKey = if (it.streamId > 0) {
+                                it.streamId.toString()
+                            } else if (it.streamUrl.isNotBlank()) {
+                                com.frank.cleantvplayer.data.ImportedChannel.generateId(it.streamUrl)
+                            } else ""
+                            favKey.isNotEmpty() && favRepo.isFavorite("LIVE", favKey)
+                        }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.title.trim() }
                     )
                 }
                 else -> dedupedRaw
