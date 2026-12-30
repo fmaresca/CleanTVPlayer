@@ -70,7 +70,7 @@ object FallbackPreferences {
     }
 
     fun isLocalFavoritesCacheEnabled(context: Context): Boolean {
-        return getPrefs(context).getBoolean(KEY_LOCAL_FAVORITES, false)
+        return getPrefs(context).getBoolean(KEY_LOCAL_FAVORITES, true)
     }
 
     fun setLocalFavoritesCacheEnabled(context: Context, enabled: Boolean) {

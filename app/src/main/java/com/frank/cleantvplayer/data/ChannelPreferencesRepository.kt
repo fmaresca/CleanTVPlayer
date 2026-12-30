@@ -62,8 +62,13 @@ class ChannelPreferencesRepository private constructor(context: Context) {
             ChannelSortMode.FAVORITES_FIRST -> {
                 if (favoritesRepo == null) visible
                 else {
-                    visible.sortedWith(compareByDescending<Channel> { favoritesRepo.isFavorite("LIVE", it.id) }
-                        .thenBy { it.name.lowercase() })
+                    visible.sortedWith(
+                        compareByDescending<Channel> { favoritesRepo.isFavorite("LIVE", it.id) }
+                            .thenByDescending { favoritesRepo.isPinned(it.id) }
+                            .thenBy { favoritesRepo.getSortRank(it.id) }
+                            .thenBy(String.CASE_INSENSITIVE_ORDER) { it.name.trim() }
+                            .thenBy { it.id }
+                    )
                 }
             }
             ChannelSortMode.CATEGORY -> visible.sortedWith(

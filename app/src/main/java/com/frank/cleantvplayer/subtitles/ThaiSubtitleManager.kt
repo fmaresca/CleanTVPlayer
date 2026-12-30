@@ -1334,7 +1334,7 @@ class ThaiSubtitleManager(
                         0 -> scanLocalFolder(
                             context,
                             scope,
-                            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                            context.getExternalFilesDir("Subtitles") ?: File(context.filesDir, "Subtitles"),
                             callback,
                             onPickDocument
                         )

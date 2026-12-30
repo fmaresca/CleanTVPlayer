@@ -21,7 +21,7 @@ data class FavoriteRecord(
     val addedTimestamp: Long = System.currentTimeMillis(),
     val userInitiated: Boolean? = null,
     val pinned: Boolean = false,
-    val sortOrder: Int = Int.MAX_VALUE
+    val sortOrder: Int? = null
 )
 
 class FavoritesRepository private constructor(context: Context) {
@@ -372,7 +372,9 @@ class FavoritesRepository private constructor(context: Context) {
         val existing = favoritesMap[id] ?: return false
         val newPinned = !existing.pinned
         val nextOrder = if (newPinned) {
-            val minPinned = favoritesMap.values.filter { it.pinned && it.sortOrder != Int.MAX_VALUE }.minOfOrNull { it.sortOrder } ?: 0
+            val minPinned = favoritesMap.values
+                .filter { it.pinned && it.sortOrder != null && it.sortOrder != Int.MAX_VALUE }
+                .minOfOrNull { it.sortOrder!! } ?: 0
             (minPinned - 1).coerceAtLeast(0)
         } else {
             Int.MAX_VALUE
@@ -423,43 +425,58 @@ class FavoritesRepository private constructor(context: Context) {
     fun getFavoriteLiveChannels(): List<Channel> =
         filterAndSortLiveChannels(favoritesMap.values)
 
+    private fun nextLiveSortOrderLocked(): Int {
+        val existingOrders = favoritesMap.values
+            .filter { it.type.equals("LIVE", ignoreCase = true) && it.sortOrder != null && it.sortOrder != Int.MAX_VALUE }
+            .map { it.sortOrder!! }
+        return if (existingOrders.isEmpty()) Int.MAX_VALUE else (existingOrders.max() + 1)
+    }
+
     fun addFavorite(item: MediaItem, token: String? = null) {
-        val record = FavoriteRecord(
-            id = item.id,
-            title = item.title,
-            type = item.type,
-            streamId = item.streamId,
-            posterUrl = item.posterUrl,
-            backdropUrl = item.backdropUrl,
-            streamUrl = item.streamUrl,
-            addedTimestamp = System.currentTimeMillis(),
-            userInitiated = true
-        )
-        synchronized(this) {
-            favoritesMap[record.id] = record
-            clearTombstone(record.type, record.id)
+        val record = synchronized(this) {
+            val existing = favoritesMap[item.id]
+            val rec = FavoriteRecord(
+                id = item.id,
+                title = item.title,
+                type = item.type,
+                streamId = item.streamId,
+                posterUrl = item.posterUrl,
+                backdropUrl = item.backdropUrl,
+                streamUrl = item.streamUrl,
+                addedTimestamp = System.currentTimeMillis(),
+                userInitiated = true,
+                pinned = existing?.pinned ?: false,
+                sortOrder = existing?.sortOrder ?: if (item.type.equals("LIVE", ignoreCase = true)) nextLiveSortOrderLocked() else null
+            )
+            favoritesMap[rec.id] = rec
+            clearTombstone(rec.type, rec.id)
             persistToFile()
+            rec
         }
         notifyListeners()
         syncToProvider(record, action = 1, token = token)
     }
 
     fun addFavoriteChannel(channel: Channel, token: String? = null) {
-        val record = FavoriteRecord(
-            id = channel.id,
-            title = channel.name,
-            type = "LIVE",
-            streamId = channel.streamId,
-            posterUrl = channel.logoUrl,
-            backdropUrl = channel.logoUrl,
-            streamUrl = channel.streamUrl,
-            addedTimestamp = System.currentTimeMillis(),
-            userInitiated = true
-        )
-        synchronized(this) {
-            favoritesMap[record.id] = record
-            clearTombstone("LIVE", record.id)
+        val record = synchronized(this) {
+            val existing = favoritesMap[channel.id]
+            val rec = FavoriteRecord(
+                id = channel.id,
+                title = channel.name,
+                type = "LIVE",
+                streamId = channel.streamId,
+                posterUrl = channel.logoUrl,
+                backdropUrl = channel.logoUrl,
+                streamUrl = channel.streamUrl,
+                addedTimestamp = System.currentTimeMillis(),
+                userInitiated = true,
+                pinned = existing?.pinned ?: false,
+                sortOrder = existing?.sortOrder ?: nextLiveSortOrderLocked()
+            )
+            favoritesMap[rec.id] = rec
+            clearTombstone("LIVE", rec.id)
             persistToFile()
+            rec
         }
         notifyListeners()
         syncToProvider(record, action = 1, token = token)
@@ -870,7 +887,7 @@ class FavoritesRepository private constructor(context: Context) {
 
         fun canonicalLiveComparator(): Comparator<FavoriteRecord> =
             compareByDescending<FavoriteRecord> { it.pinned }
-                .thenBy { it.sortOrder }
+                .thenBy { it.sortOrder ?: Int.MAX_VALUE }
                 .thenBy(String.CASE_INSENSITIVE_ORDER) { it.title.trim() }
                 .thenBy { it.id }
 

@@ -58,7 +58,8 @@ class PlaybackDeepLinkActivity : Activity() {
         val launchMode = classifyDeepLinkTrust(
             sanitized = sanitized,
             hasValidHmac = hasValidHmac,
-            configuredProviderBaseUrls = listOf(config.baseUrl, config.epgUrl, config.epgTagsUrl) + importedUrls
+            configuredProviderBaseUrls = listOf(config.baseUrl, config.epgUrl, config.epgTagsUrl),
+            importedChannelUrls = importedUrls
         )
 
         when (launchMode) {
@@ -236,7 +237,8 @@ class PlaybackDeepLinkActivity : Activity() {
         internal fun classifyDeepLinkTrust(
             sanitized: SanitizedDeepLink,
             hasValidHmac: Boolean,
-            configuredProviderBaseUrls: List<String>
+            configuredProviderBaseUrls: List<String>,
+            importedChannelUrls: List<String> = emptyList()
         ): DeepLinkLaunchMode {
             if (hasValidHmac) return DeepLinkLaunchMode.DIRECT_SIGNED
 
@@ -263,7 +265,13 @@ class PlaybackDeepLinkActivity : Activity() {
                 return DeepLinkLaunchMode.CONFIRM_PROVIDER_OR_INTERNAL
             }
 
-            // Fail-closed (v1.57.6): reject arbitrary untrusted external streamUrls on exported activity.
+            // Imported M3U hosts require explicit confirmation dialog when unsigned
+            val importedHosts = importedChannelUrls.mapNotNull { it.trim().toHttpUrlOrNull()?.host?.lowercase(Locale.US)?.trimEnd('.') }.toSet()
+            if (importedHosts.isNotEmpty() && DeepLinkSecurityHelper.isHostMatchingProvider(streamUrl, importedHosts)) {
+                return DeepLinkLaunchMode.CONFIRM_UNTRUSTED_EXTERNAL
+            }
+
+            // Fail-closed (v1.57.6/v1.57.8): reject unknown external streamUrls on exported activity.
             return DeepLinkLaunchMode.REJECT
         }
 

@@ -529,14 +529,9 @@ class MediaApiClient private constructor(context: Context) {
             return emptyList()
         }
 
-        val queryUrl = joinUrl(config.baseUrl, config.tagsPath).toHttpUrlOrNull()?.newBuilder()
-            ?.addQueryParameter("token", token)
-            ?.build()?.toString() ?: "${joinUrl(config.baseUrl, config.tagsPath)}?token=${android.net.Uri.encode(token)}"
-
         val attempts: List<Pair<String, () -> HttpResponse>> = listOf(
             "path+bearer" to { getWithAuth(pathUrl, token) },
-            "path_only" to { executeGet(pathUrl) },
-            "query+bearer" to { getWithAuth(queryUrl, token) }
+            "path_only" to { executeGet(pathUrl) }
         )
 
         var lastResp = HttpResponse(0, null, "No response")
