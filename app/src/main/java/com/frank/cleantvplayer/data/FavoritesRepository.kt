@@ -19,7 +19,9 @@ data class FavoriteRecord(
     val backdropUrl: String? = null,
     val streamUrl: String? = null,
     val addedTimestamp: Long = System.currentTimeMillis(),
-    val userInitiated: Boolean? = null
+    val userInitiated: Boolean? = null,
+    val pinned: Boolean = false,
+    val sortOrder: Int = Int.MAX_VALUE
 )
 
 class FavoritesRepository private constructor(context: Context) {
@@ -357,6 +359,60 @@ class FavoritesRepository private constructor(context: Context) {
                     explicitType = rec.type
                 )
             }
+    }
+
+    @Synchronized
+    fun isPinned(id: String): Boolean = favoritesMap[id]?.pinned == true
+
+    @Synchronized
+    fun getSortRank(id: String): Int = favoritesMap[id]?.sortOrder ?: Int.MAX_VALUE
+
+    @Synchronized
+    fun togglePinned(id: String): Boolean {
+        val existing = favoritesMap[id] ?: return false
+        val newPinned = !existing.pinned
+        val nextOrder = if (newPinned) {
+            val minPinned = favoritesMap.values.filter { it.pinned && it.sortOrder != Int.MAX_VALUE }.minOfOrNull { it.sortOrder } ?: 0
+            (minPinned - 1).coerceAtLeast(0)
+        } else {
+            Int.MAX_VALUE
+        }
+        favoritesMap[id] = existing.copy(pinned = newPinned, sortOrder = nextOrder)
+        normalizeLiveSortOrdersLocked()
+        persistToFile()
+        notifyListeners()
+        return newPinned
+    }
+
+    @Synchronized
+    fun moveFavoriteUp(id: String): Boolean = moveFavoriteBy(id, -1)
+
+    @Synchronized
+    fun moveFavoriteDown(id: String): Boolean = moveFavoriteBy(id, +1)
+
+    private fun moveFavoriteBy(id: String, delta: Int): Boolean {
+        val ordered = filterAndSortLiveRecords(favoritesMap.values).toMutableList()
+        val idx = ordered.indexOfFirst { it.id == id }
+        val target = idx + delta
+        if (idx < 0 || target !in ordered.indices) return false
+        // Only reorder within the same pinned/unpinned group
+        if (ordered[idx].pinned != ordered[target].pinned) return false
+        val tmp = ordered[idx]
+        ordered[idx] = ordered[target]
+        ordered[target] = tmp
+        ordered.forEachIndexed { i, rec ->
+            favoritesMap[rec.id] = rec.copy(sortOrder = i)
+        }
+        persistToFile()
+        notifyListeners()
+        return true
+    }
+
+    private fun normalizeLiveSortOrdersLocked() {
+        val ordered = filterAndSortLiveRecords(favoritesMap.values)
+        ordered.forEachIndexed { i, rec ->
+            favoritesMap[rec.id] = rec.copy(sortOrder = i)
+        }
     }
 
     @Synchronized
@@ -812,10 +868,16 @@ class FavoritesRepository private constructor(context: Context) {
             return added to removed
         }
 
+        fun canonicalLiveComparator(): Comparator<FavoriteRecord> =
+            compareByDescending<FavoriteRecord> { it.pinned }
+                .thenBy { it.sortOrder }
+                .thenBy(String.CASE_INSENSITIVE_ORDER) { it.title.trim() }
+                .thenBy { it.id }
+
         fun filterAndSortLiveRecords(records: Collection<FavoriteRecord>): List<FavoriteRecord> {
             return records
                 .filter { it.type.equals("LIVE", ignoreCase = true) }
-                .sortedWith(compareBy<FavoriteRecord, String>(String.CASE_INSENSITIVE_ORDER) { it.title.trim() }.thenBy { it.id })
+                .sortedWith(canonicalLiveComparator())
         }
 
         fun filterAndSortLiveChannels(records: Collection<FavoriteRecord>): List<Channel> {

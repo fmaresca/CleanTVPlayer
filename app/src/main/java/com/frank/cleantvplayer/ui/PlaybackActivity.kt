@@ -3978,6 +3978,14 @@ class PlaybackActivity : FragmentActivity() {
                                 com.frank.cleantvplayer.data.ImportedChannel.generateId(it.streamUrl)
                             } else ""
                             favKey.isNotEmpty() && favRepo.isFavorite("LIVE", favKey)
+                        }.thenByDescending {
+                            val favKey = if (it.streamId > 0) it.streamId.toString()
+                            else if (it.streamUrl.isNotBlank()) com.frank.cleantvplayer.data.ImportedChannel.generateId(it.streamUrl) else ""
+                            favKey.isNotEmpty() && favRepo.isPinned(favKey)
+                        }.thenBy {
+                            val favKey = if (it.streamId > 0) it.streamId.toString()
+                            else if (it.streamUrl.isNotBlank()) com.frank.cleantvplayer.data.ImportedChannel.generateId(it.streamUrl) else ""
+                            if (favKey.isNotEmpty()) favRepo.getSortRank(favKey) else Int.MAX_VALUE
                         }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.title.trim() }
                     )
                 }

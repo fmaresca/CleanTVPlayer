@@ -323,7 +323,7 @@ class FavoritesLiveEpgActivity : FragmentActivity() {
             setPadding(0, dp(6), 0, 0)
         }
         tvProgHint = TextView(this).apply {
-            text = if (isTv) "OK: Full Screen  •  Long-press OK: Remove Favorite" else "Tap to preview • Tap again or PiP for full screen • Long-press to remove"
+            text = if (isTv) "OK: Full Screen  •  Long-press OK: Pin / Reorder / Remove" else "Tap to preview • Long-press: Pin / Reorder / Remove"
             textSize = 12f
             setTextColor(Color.parseColor("#9AA4B2"))
             setPadding(0, dp(8), 0, 0)
@@ -954,16 +954,37 @@ class FavoritesLiveEpgActivity : FragmentActivity() {
             }
 
             val showChannelLongPressMenu = {
+                val favRepo = FavoritesRepository.getInstance(this@FavoritesLiveEpgActivity)
+                val favId = if (channel.streamId > 0) channel.streamId.toString() else channel.id
+                val pinned = favRepo.isPinned(favId)
                 val options = arrayOf(
+                    if (pinned) "Unpin from Top" else "Pin to Top",
+                    "Move Up",
+                    "Move Down",
                     "Remove from Favorites",
                     "Fix Channel Match / Logo"
                 )
                 android.app.AlertDialog.Builder(this@FavoritesLiveEpgActivity)
-                    .setTitle(channel.name)
+                    .setTitle(if (pinned) "PIN • ${channel.name}" else channel.name)
                     .setItems(options) { _, which ->
                         when (which) {
-                            0 -> doRemoveFavorite()
-                            1 -> ChannelMatchDialogHelper.show(this@FavoritesLiveEpgActivity, channel.name) {
+                            0 -> {
+                                val nowPinned = favRepo.togglePinned(favId)
+                                android.widget.Toast.makeText(
+                                    this@FavoritesLiveEpgActivity,
+                                    if (nowPinned) "Pinned ${channel.name} to top" else "Unpinned ${channel.name}",
+                                    android.widget.Toast.LENGTH_SHORT
+                                ).show()
+                                loadFavoritesAndEpg()
+                            }
+                            1 -> {
+                                if (favRepo.moveFavoriteUp(favId)) loadFavoritesAndEpg()
+                            }
+                            2 -> {
+                                if (favRepo.moveFavoriteDown(favId)) loadFavoritesAndEpg()
+                            }
+                            3 -> doRemoveFavorite()
+                            4 -> ChannelMatchDialogHelper.show(this@FavoritesLiveEpgActivity, channel.name) {
                                 notifyItemChanged(holder.bindingAdapterPosition.takeIf { it >= 0 } ?: 0)
                             }
                         }
