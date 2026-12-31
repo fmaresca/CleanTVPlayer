@@ -164,17 +164,12 @@ class CloudUploadService : Service() {
         }
         db.resetStaleUploadingToQueued()
         releaseWakeLock()
-        CloudUploadResumeWorker.scheduleAfterExit(applicationContext, 30_000L)
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf(if (startId > 0) startId else lastStartId)
     }
 
     private fun scheduleRemainingQueueIfNeeded() {
-        val db = CloudUploadDb.getInstance(applicationContext)
-        if (!CloudTokenStore.isSignedIn(applicationContext, GoogleDriveProvider.providerId)) return
-        val earliest = db.getEarliestNextRetryMs() ?: return
-        val delayMs = (earliest - System.currentTimeMillis()).coerceAtLeast(0L)
-        CloudUploadResumeWorker.scheduleAfterExit(applicationContext, delayMs)
+        // Legacy Google Drive resume enqueue removed (vc151); Cloudflare R2 manages its own resume state.
     }
 
     private fun createChannel() {

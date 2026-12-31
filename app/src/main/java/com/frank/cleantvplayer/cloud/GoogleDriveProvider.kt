@@ -37,7 +37,6 @@ object GoogleDriveProvider : CloudProvider {
     private const val TOKEN_URL = "https://oauth2.googleapis.com/token"
     private const val REVOKE_URL = "https://oauth2.googleapis.com/revoke"
     private const val DRIVE_API = "https://www.googleapis.com/drive/v3"
-    private const val DRIVE_UPLOAD = "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,name,size,mimeType,modifiedTime,sha256Checksum"
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
     private val OCTET_MEDIA = "application/octet-stream".toMediaType()
     private val EMPTY_BODY = ByteArray(0).toRequestBody(null, 0, 0)
@@ -275,34 +274,7 @@ object GoogleDriveProvider : CloudProvider {
         fileName: String,
         mimeType: String,
         totalBytes: Long
-    ): CloudResult<String> {
-        val meta = JsonObject().apply {
-            addProperty("name", fileName)
-            add("parents", com.google.gson.JsonArray().apply { add(parentFolderId) })
-        }
-        val req = Request.Builder()
-            .url(DRIVE_UPLOAD)
-            .header("Authorization", "Bearer $accessToken")
-            .header("X-Upload-Content-Type", mimeType)
-            .header("X-Upload-Content-Length", totalBytes.toString())
-            .post(meta.toString().toRequestBody(JSON_MEDIA))
-            .build()
-        val (callKey, call) = newTrackedCall(httpClient, req)
-        return try {
-            call.execute().use { resp ->
-                if (!resp.isSuccessful) {
-                    return mapHttpError(resp.code, resp.body?.string().orEmpty())
-                }
-                val sessionUri = resp.header("Location")
-                    ?: return CloudResult.Err(500, "Drive did not return resumable Location header")
-                CloudResult.Ok(sessionUri)
-            }
-        } catch (e: Exception) {
-            CloudResult.Err(0, e.message ?: "Network error starting upload", retryable = true)
-        } finally {
-            finishTrackedCall(callKey)
-        }
-    }
+    ): CloudResult<String> = CloudResult.Err(410, "Legacy Google Drive upload disabled; use Cloudflare R2 DVR.")
 
     override fun queryResumableOffset(
         accessToken: String,

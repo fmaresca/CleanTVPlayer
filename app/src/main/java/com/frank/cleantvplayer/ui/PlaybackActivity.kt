@@ -435,6 +435,10 @@ class PlaybackActivity : FragmentActivity() {
         }
     }
 
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(com.frank.cleantvplayer.util.AccessibilityShortcutsHelper.wrapContext(newBase))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -1990,14 +1994,15 @@ class PlaybackActivity : FragmentActivity() {
             consecutiveUrlErrors = 1
         }
 
-        if (isAggressive && reconnectAttempt < 5) {
+        if (isAggressive && com.frank.cleantvplayer.playback.PlayerExtrasHelper.shouldRetryReconnect(reconnectAttempt)) {
+            val backoffMs = com.frank.cleantvplayer.playback.PlayerExtrasHelper.reconnectDelayMs(reconnectAttempt)
             reconnectAttempt++
-            val backoffMs = (1L shl (reconnectAttempt - 1)).coerceAtMost(15L) * 1000L
+            val maxAttempts = com.frank.cleantvplayer.playback.PlayerExtrasHelper.MAX_RECONNECT_ATTEMPTS
             binding.layoutBuffering.visibility = View.VISIBLE
             binding.playerBuffering.visibility = View.VISIBLE
-            binding.tvBufferingWeakConnection.text = "Reconnecting (attempt $reconnectAttempt/5)..."
+            binding.tvBufferingWeakConnection.text = "Reconnecting (attempt $reconnectAttempt/$maxAttempts)..."
             binding.tvBufferingWeakConnection.visibility = View.VISIBLE
-            Toast.makeText(this, "Connection interrupted. Reconnecting ($reconnectAttempt/5)...", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Connection interrupted. Reconnecting ($reconnectAttempt/$maxAttempts)...", Toast.LENGTH_SHORT).show()
 
             binding.root.postDelayed({
                 if (!isFinishing && !isDestroyed) {

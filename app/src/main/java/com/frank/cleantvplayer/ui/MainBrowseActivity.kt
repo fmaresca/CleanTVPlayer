@@ -245,11 +245,79 @@ class MainBrowseActivity : FragmentActivity() {
         return true
     }
 
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(com.frank.cleantvplayer.util.AccessibilityShortcutsHelper.wrapContext(newBase))
+    }
+
     override fun onResume() {
         super.onResume()
         com.frank.cleantvplayer.update.AppUpdateChecker.resumePendingInstallIfPermitted(this, lifecycleScope)
         com.frank.cleantvplayer.update.AppUpdateChecker.showPendingUpdateIfReady(this, lifecycleScope)
         com.frank.cleantvplayer.update.AppUpdateChecker.checkForUpdates(this, lifecycleScope, manual = false)
+        refreshJumpBackIn()
+    }
+
+    private var jumpBackInView: android.widget.TextView? = null
+
+    private fun refreshJumpBackIn() {
+        lifecycleScope.launch {
+            val info = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val last = com.frank.cleantvplayer.data.JumpBackInStore.load(applicationContext) ?: return@withContext null
+                val epgCh = com.frank.cleantvplayer.data.EpgCategoryHelper.getCachedGroups()
+                    .asSequence()
+                    .flatMap { it.channels.asSequence() }
+                    .firstOrNull { (last.streamId > 0 && it.streamId == last.streamId) || (last.streamUrl != null && it.streamUrl == last.streamUrl) }
+                val nowProg = epgCh?.let { com.frank.cleantvplayer.data.EpgSanitizer.currentProgram(it, System.currentTimeMillis()) }
+                val subtitle = if (nowProg != null) {
+                    val rem = com.frank.cleantvplayer.data.JumpBackInStore.formatRemaining(nowProg.endEpochMs, System.currentTimeMillis())
+                    val pct = com.frank.cleantvplayer.data.JumpBackInStore.computeProgressPercent(nowProg.startEpochMs, nowProg.endEpochMs, System.currentTimeMillis())
+                    " • ${nowProg.title} ($rem, $pct%)"
+                } else ""
+                last to subtitle
+            }
+            if (isFinishing || isDestroyed) return@launch
+            val existing = jumpBackInView
+            if (info == null) {
+                existing?.visibility = View.GONE
+                return@launch
+            }
+            val (last, subtitle) = info
+            val tv = existing ?: android.widget.TextView(this@MainBrowseActivity).apply {
+                isFocusable = true
+                isClickable = true
+                setPadding(24, 14, 24, 14)
+                setTextColor(ContextCompat.getColor(this@MainBrowseActivity, R.color.accent_gold))
+                setBackgroundColor(android.graphics.Color.parseColor("#182030"))
+                textSize = 14f
+                setOnFocusChangeListener { v, hasFocus ->
+                    v.setBackgroundColor(
+                        android.graphics.Color.parseColor(if (hasFocus) "#2A364F" else "#182030")
+                    )
+                }
+                (binding.root as? android.view.ViewGroup)?.let { root ->
+                    val lp = android.widget.FrameLayout.LayoutParams(
+                        android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                        android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                        android.view.Gravity.TOP or android.view.Gravity.END
+                    ).apply { topMargin = 16; rightMargin = 24 }
+                    root.addView(this, lp)
+                }
+                jumpBackInView = this
+            }
+            tv.text = "▶ Jump Back In: ${last.title}$subtitle"
+            tv.visibility = View.VISIBLE
+            tv.setOnClickListener {
+                startActivity(android.content.Intent(this@MainBrowseActivity, PlaybackActivity::class.java).apply {
+                    putExtra(PlaybackActivity.EXTRA_TITLE, last.title)
+                    putExtra(PlaybackActivity.EXTRA_STREAM_ID, last.streamId)
+                    putExtra(PlaybackActivity.EXTRA_STREAM_URL, last.streamUrl)
+                    putExtra(PlaybackActivity.EXTRA_IS_LIVE, true)
+                    putExtra(PlaybackActivity.EXTRA_MEDIA_TYPE, "LIVE")
+                    if (!last.userAgent.isNullOrBlank()) putExtra(PlaybackActivity.EXTRA_USER_AGENT, last.userAgent)
+                    if (!last.httpReferrer.isNullOrBlank()) putExtra(PlaybackActivity.EXTRA_REFERRER, last.httpReferrer)
+                })
+            }
+        }
     }
 
     private fun setupPhoneNavPills() {

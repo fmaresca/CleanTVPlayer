@@ -549,6 +549,10 @@ class EpgActivity : FragmentActivity() {
         super.onPause()
     }
 
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(com.frank.cleantvplayer.util.AccessibilityShortcutsHelper.wrapContext(newBase))
+    }
+
     override fun onResume() {
         super.onResume()
         com.frank.cleantvplayer.util.ReminderNotificationManager.checkAndShowDueReminders(this)
@@ -636,19 +640,29 @@ class EpgActivity : FragmentActivity() {
 
     private fun applyEpgFilter(moveFocusToFirstChannel: Boolean = false) {
         if (!::binding.isInitialized || !::adapter.isInitialized) return
+        val allUnique = groupedChannels.flatMap { it.channels }.distinctBy { it.id }
+        val customGroups = com.frank.cleantvplayer.data.CustomChannelGroupsStore.toEpgGroups(this, allUnique)
+        val sportsMode = com.frank.cleantvplayer.data.LiveSportsHelper.isSportsModeEnabled(this)
+        val mergedGroups = if (customGroups.isEmpty()) groupedChannels else customGroups + groupedChannels
         val baseGroups = if (showFavoritesOnly) {
             val favRepo = com.frank.cleantvplayer.data.FavoritesRepository.getInstance(this)
             val favIds = favRepo.getFavoriteLiveChannelRecords().map { it.id }.toSet()
-            val favChannels = groupedChannels.flatMap { it.channels }
-                .distinctBy { it.id }
+            val favChannels = allUnique
                 .filter { it.id in favIds }
                 .sortedWith(compareBy<Channel, String>(String.CASE_INSENSITIVE_ORDER) { it.name.trim() }.thenBy { it.id })
             if (favChannels.isEmpty()) emptyList()
             else listOf(EpgGroup("Favorite Live TV (${favChannels.size})", favChannels))
         } else if (categoryFilter != null) {
-            groupedChannels.filter { !it.isFavorites && it.title.equals(categoryFilter, ignoreCase = true) }
+            mergedGroups.filter { !it.isFavorites && it.title.equals(categoryFilter, ignoreCase = true) }
+        } else if (sportsMode) {
+            groupedChannels.mapNotNull { g ->
+                val hits = g.channels.filter {
+                    com.frank.cleantvplayer.data.LiveSportsHelper.isSportsChannel(it, g.title)
+                }
+                if (hits.isEmpty()) null else EpgGroup(g.title, hits)
+            }
         } else {
-            groupedChannels
+            mergedGroups
         }
 
         val q = currentSearchQuery.trim()
@@ -932,7 +946,28 @@ class EpgActivity : FragmentActivity() {
                         toggleFavAction
                     )
                     h.itemView.setOnLongClickListener {
-                        toggleFavAction()
+                        val opts = arrayOf(
+                            if (isFav) "Remove from Favorites" else "Add to Favorites",
+                            "Add to Custom Group..."
+                        )
+                        android.app.AlertDialog.Builder(h.itemView.context)
+                            .setTitle(displayName)
+                            .setItems(opts) { _, which ->
+                                if (which == 0) {
+                                    toggleFavAction()
+                                } else {
+                                    (h.itemView.context as? android.app.Activity)?.let { act ->
+                                        com.frank.cleantvplayer.data.CustomChannelGroupsStore.showAssignChannelDialog(
+                                            activity = act,
+                                            channelTitle = displayName,
+                                            streamId = channel.streamId,
+                                            streamUrl = channel.streamUrl
+                                        )
+                                    }
+                                }
+                            }
+                            .setNegativeButton("Cancel", null)
+                            .show()
                         true
                     }
                     h.binding.btnWatch.setOnClickListener { onChannelClick(channel) }

@@ -169,7 +169,8 @@ class PhoneEpgActivity : FragmentActivity() {
                     if (isRem) "Remove Reminder (⏰ Set)" else "Set Reminder (⏰ Remind Me)",
                     "Schedule DVR Recording",
                     "Schedule Series Recording",
-                    "Fix Channel Match / Logo"
+                    "Fix Channel Match / Logo",
+                    "Add to Custom Group..."
                 )
 
                 android.app.AlertDialog.Builder(this)
@@ -232,6 +233,14 @@ class PhoneEpgActivity : FragmentActivity() {
                                     if (epgAdapter.itemCount > 0) epgAdapter.notifyItemRangeChanged(0, epgAdapter.itemCount)
                                 }
                             }
+                            4 -> {
+                                com.frank.cleantvplayer.data.CustomChannelGroupsStore.showAssignChannelDialog(
+                                    activity = this,
+                                    channelTitle = channel.name,
+                                    streamId = channel.streamId,
+                                    streamUrl = channel.streamUrl
+                                )
+                            }
                         }
                     }
                     .setNegativeButton("Cancel", null)
@@ -258,6 +267,10 @@ class PhoneEpgActivity : FragmentActivity() {
         }
     }
 
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(com.frank.cleantvplayer.util.AccessibilityShortcutsHelper.wrapContext(newBase))
+    }
+
     override fun onResume() {
         super.onResume()
         com.frank.cleantvplayer.util.ReminderNotificationManager.checkAndShowDueReminders(this)
@@ -279,19 +292,29 @@ class PhoneEpgActivity : FragmentActivity() {
 
     private fun applyEpgFilter() {
         if (!::binding.isInitialized || !::epgAdapter.isInitialized) return
+        val allUnique = groupedChannels.flatMap { it.channels }.distinctBy { it.id }
+        val customGroups = com.frank.cleantvplayer.data.CustomChannelGroupsStore.toEpgGroups(this, allUnique)
+        val sportsMode = com.frank.cleantvplayer.data.LiveSportsHelper.isSportsModeEnabled(this)
+        val mergedGroups = if (customGroups.isEmpty()) groupedChannels else customGroups + groupedChannels
         val baseGroups = if (showFavoritesOnly) {
             val favRepo = com.frank.cleantvplayer.data.FavoritesRepository.getInstance(this)
             val favIds = favRepo.getFavoriteLiveChannelRecords().map { it.id }.toSet()
-            val favChannels = groupedChannels.flatMap { it.channels }
-                .distinctBy { it.id }
+            val favChannels = allUnique
                 .filter { it.id in favIds }
                 .sortedWith(compareBy<com.frank.cleantvplayer.data.Channel, String>(String.CASE_INSENSITIVE_ORDER) { it.name.trim() }.thenBy { it.id })
             if (favChannels.isEmpty()) emptyList()
             else listOf(EpgGroup("Favorite Live TV (${favChannels.size})", favChannels))
         } else if (categoryFilter != null) {
-            groupedChannels.filter { !it.isFavorites && it.title.equals(categoryFilter, ignoreCase = true) }
+            mergedGroups.filter { !it.isFavorites && it.title.equals(categoryFilter, ignoreCase = true) }
+        } else if (sportsMode) {
+            groupedChannels.mapNotNull { g ->
+                val hits = g.channels.filter {
+                    com.frank.cleantvplayer.data.LiveSportsHelper.isSportsChannel(it, g.title)
+                }
+                if (hits.isEmpty()) null else EpgGroup(g.title, hits)
+            }
         } else {
-            groupedChannels
+            mergedGroups
         }
         val q = currentSearchQuery.trim()
         lifecycleScope.launch {

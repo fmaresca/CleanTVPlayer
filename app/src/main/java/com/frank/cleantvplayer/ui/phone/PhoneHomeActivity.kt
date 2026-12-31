@@ -157,8 +157,13 @@ class PhoneHomeActivity : FragmentActivity() {
         com.frank.cleantvplayer.util.BugReportHelper.handleVoiceResult(result)
     }
 
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(com.frank.cleantvplayer.util.AccessibilityShortcutsHelper.wrapContext(newBase))
+    }
+
     override fun onResume() {
         super.onResume()
+        refreshPhoneJumpBackIn()
         com.frank.cleantvplayer.util.BugReportHelper.flushPendingReports(this)
         com.frank.cleantvplayer.util.BugReportHelper.registerAutoFlushOnReconnect(this)
         com.frank.cleantvplayer.update.AppUpdateChecker.resumePendingInstallIfPermitted(this, lifecycleScope)
@@ -281,6 +286,59 @@ class PhoneHomeActivity : FragmentActivity() {
         targetView?.let { view ->
             binding.phoneScrollView.post {
                 binding.phoneScrollView.smoothScrollTo(0, view.top)
+            }
+        }
+    }
+
+    private var phoneJumpBackInView: android.widget.TextView? = null
+
+    private fun refreshPhoneJumpBackIn() {
+        lifecycleScope.launch {
+            val info = withContext(Dispatchers.IO) {
+                val last = com.frank.cleantvplayer.data.JumpBackInStore.load(applicationContext) ?: return@withContext null
+                val epgCh = com.frank.cleantvplayer.data.EpgCategoryHelper.getCachedGroups()
+                    .asSequence()
+                    .flatMap { it.channels.asSequence() }
+                    .firstOrNull { (last.streamId > 0 && it.streamId == last.streamId) || (last.streamUrl != null && it.streamUrl == last.streamUrl) }
+                val nowProg = epgCh?.let { com.frank.cleantvplayer.data.EpgSanitizer.currentProgram(it, System.currentTimeMillis()) }
+                val subtitle = if (nowProg != null) {
+                    val rem = com.frank.cleantvplayer.data.JumpBackInStore.formatRemaining(nowProg.endEpochMs, System.currentTimeMillis())
+                    val pct = com.frank.cleantvplayer.data.JumpBackInStore.computeProgressPercent(nowProg.startEpochMs, nowProg.endEpochMs, System.currentTimeMillis())
+                    "\n${nowProg.title} • $rem ($pct%)"
+                } else ""
+                last to subtitle
+            }
+            if (isFinishing || isDestroyed) return@launch
+            val existing = phoneJumpBackInView
+            if (info == null) {
+                existing?.visibility = View.GONE
+                return@launch
+            }
+            val (last, subtitle) = info
+            val tv = existing ?: android.widget.TextView(this@PhoneHomeActivity).apply {
+                setPadding(32, 22, 32, 22)
+                setTextColor(ContextCompat.getColor(this@PhoneHomeActivity, R.color.accent_gold))
+                setBackgroundColor(android.graphics.Color.parseColor("#182030"))
+                textSize = 14f
+                val lp = android.widget.LinearLayout.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { setMargins(24, 16, 24, 8) }
+                binding.sectionsContainer.addView(this, 0, lp)
+                phoneJumpBackInView = this
+            }
+            tv.text = "▶ Jump Back In: ${last.title}$subtitle"
+            tv.visibility = View.VISIBLE
+            tv.setOnClickListener {
+                startActivity(Intent(this@PhoneHomeActivity, PlaybackActivity::class.java).apply {
+                    putExtra(PlaybackActivity.EXTRA_TITLE, last.title)
+                    putExtra(PlaybackActivity.EXTRA_STREAM_ID, last.streamId)
+                    putExtra(PlaybackActivity.EXTRA_STREAM_URL, last.streamUrl)
+                    putExtra(PlaybackActivity.EXTRA_IS_LIVE, true)
+                    putExtra(PlaybackActivity.EXTRA_MEDIA_TYPE, "LIVE")
+                    if (!last.userAgent.isNullOrBlank()) putExtra(PlaybackActivity.EXTRA_USER_AGENT, last.userAgent)
+                    if (!last.httpReferrer.isNullOrBlank()) putExtra(PlaybackActivity.EXTRA_REFERRER, last.httpReferrer)
+                })
             }
         }
     }

@@ -755,6 +755,10 @@ class FavoritesLiveEpgActivity : FragmentActivity() {
         super.onDestroy()
     }
 
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(com.frank.cleantvplayer.util.AccessibilityShortcutsHelper.wrapContext(newBase))
+    }
+
     override fun onResume() {
         super.onResume()
         if (isFirstResume) {
@@ -965,6 +969,7 @@ class FavoritesLiveEpgActivity : FragmentActivity() {
                     if (pinned) "Unpin from Top" else "Pin to Top",
                     "Move Up",
                     "Move Down",
+                    "Add to Custom Group...",
                     "Remove from Favorites",
                     "Fix Channel Match / Logo"
                 )
@@ -987,8 +992,14 @@ class FavoritesLiveEpgActivity : FragmentActivity() {
                             2 -> {
                                 if (favRepo.moveFavoriteDown(favId)) loadFavoritesAndEpg()
                             }
-                            3 -> doRemoveFavorite()
-                            4 -> ChannelMatchDialogHelper.show(this@FavoritesLiveEpgActivity, channel.name) {
+                            3 -> com.frank.cleantvplayer.data.CustomChannelGroupsStore.showAssignChannelDialog(
+                                activity = this@FavoritesLiveEpgActivity,
+                                channelTitle = channel.name,
+                                streamId = channel.streamId,
+                                streamUrl = channel.streamUrl
+                            )
+                            4 -> doRemoveFavorite()
+                            5 -> ChannelMatchDialogHelper.show(this@FavoritesLiveEpgActivity, channel.name) {
                                 notifyItemChanged(holder.bindingAdapterPosition.takeIf { it >= 0 } ?: 0)
                             }
                         }

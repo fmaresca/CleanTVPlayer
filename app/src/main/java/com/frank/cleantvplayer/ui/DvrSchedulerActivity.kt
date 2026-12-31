@@ -178,6 +178,10 @@ class DvrSchedulerActivity : AppCompatActivity() {
         super.onPause()
     }
 
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(com.frank.cleantvplayer.util.AccessibilityShortcutsHelper.wrapContext(newBase))
+    }
+
     override fun onResume() {
         super.onResume()
         refreshHeader()
@@ -1224,7 +1228,7 @@ class DvrSchedulerActivity : AppCompatActivity() {
         val lowVisionOn = com.frank.cleantvplayer.util.AccessibilityShortcutsHelper.isLowVisionModeEnabled(this)
         addSettingButton("Extra-Large / Low-Vision Mode — ${if (lowVisionOn) "ON (1.25x)" else "OFF"}") {
             com.frank.cleantvplayer.util.AccessibilityShortcutsHelper.setLowVisionModeEnabled(this, !lowVisionOn)
-            renderActiveTab()
+            recreate()
         }
         // Custom Channel Groups (Tier 1 #6 — local CRUD + reorder)
         val groupCount = com.frank.cleantvplayer.data.CustomChannelGroupsStore.loadGroups(this).size

@@ -26,6 +26,14 @@ object AccessibilityShortcutsHelper {
     fun textScaleMultiplier(context: Context): Float =
         textScaleFor(isLowVisionModeEnabled(context))
 
+    /** Wraps an Activity base context to apply 1.25x fontScale when Low-Vision Mode is ON. */
+    fun wrapContext(base: Context): Context {
+        if (!isLowVisionModeEnabled(base)) return base
+        val config = android.content.res.Configuration(base.resources.configuration)
+        config.fontScale = (config.fontScale * 1.25f).coerceAtMost(1.75f)
+        return base.createConfigurationContext(config)
+    }
+
     fun shortcutLines(): List<String> = listOf(
         "D-Pad OK: Play / Toggle controls",
         "Long-Press OK: Favorite / Pin / Reorder / Options",

@@ -235,6 +235,10 @@ class LiveTvCategoriesActivity : FragmentActivity() {
         super.onDestroy()
     }
 
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(com.frank.cleantvplayer.util.AccessibilityShortcutsHelper.wrapContext(newBase))
+    }
+
     override fun onResume() {
         super.onResume()
         if (allTiles.isNotEmpty()) {
@@ -296,6 +300,17 @@ class LiveTvCategoriesActivity : FragmentActivity() {
             progressBar.visibility = View.GONE
 
             val nonFavGroups = groups.filter { !it.isFavorites }
+            val sportsMode = com.frank.cleantvplayer.data.LiveSportsHelper.isSportsModeEnabled(this@LiveTvCategoriesActivity)
+            val displayGroups = if (sportsMode) {
+                nonFavGroups.mapNotNull { g ->
+                    val hits = g.channels.filter {
+                        com.frank.cleantvplayer.data.LiveSportsHelper.isSportsChannel(it, g.title)
+                    }
+                    if (hits.isEmpty()) null else EpgGroup(g.title, hits)
+                }
+            } else {
+                nonFavGroups
+            }
             if (loadFailed || nonFavGroups.isEmpty()) {
                 if (hasExisting) {
                     val hhmm = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
@@ -313,14 +328,19 @@ class LiveTvCategoriesActivity : FragmentActivity() {
 
             val favCount = FavoritesRepository.getInstance(this@LiveTvCategoriesActivity)
                 .getFavoriteLiveChannelRecords().size
-            val totalChannelsDistinct = nonFavGroups.flatMap { it.channels }.distinctBy { it.streamId }
+            val totalChannelsDistinct = displayGroups.flatMap { it.channels }.distinctBy { it.streamId }
             val totalCount = totalChannelsDistinct.size
             allChannelsPool = totalChannelsDistinct
 
+            val customGroups = com.frank.cleantvplayer.data.CustomChannelGroupsStore
+                .toEpgGroups(this@LiveTvCategoriesActivity, totalChannelsDistinct)
             val tiles = mutableListOf<CategoryTile>()
-            tiles.add(CategoryTile(id = "ALL", label = "ALL", count = totalCount, isAll = true))
+            tiles.add(CategoryTile(id = "ALL", label = if (sportsMode) "ALL SPORTS" else "ALL", count = totalCount, isAll = true))
             tiles.add(CategoryTile(id = "FAVORITES", label = "FAVORITES", count = favCount, isFavorites = true))
-            nonFavGroups.forEach { g ->
+            customGroups.forEach { cg ->
+                tiles.add(CategoryTile(id = cg.title, label = cg.title.uppercase(), count = cg.channels.size))
+            }
+            displayGroups.forEach { g ->
                 tiles.add(CategoryTile(id = g.title, label = g.title.uppercase(), count = g.channels.size))
             }
             allTiles = tiles
