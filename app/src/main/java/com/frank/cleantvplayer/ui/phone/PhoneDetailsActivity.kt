@@ -42,6 +42,10 @@ class PhoneDetailsActivity : FragmentActivity() {
     private var selectedSeasonIdx: Int = -1
     private var pendingRestoreScrollY: Int = 0
 
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(com.frank.cleantvplayer.util.AccessibilityShortcutsHelper.wrapContext(newBase))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED

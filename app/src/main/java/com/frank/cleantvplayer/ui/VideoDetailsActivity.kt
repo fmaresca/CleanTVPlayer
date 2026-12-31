@@ -12,6 +12,10 @@ class VideoDetailsActivity : FragmentActivity() {
         const val EXTRA_MEDIA_ITEM = "extra_media_item"
     }
 
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(com.frank.cleantvplayer.util.AccessibilityShortcutsHelper.wrapContext(newBase))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 

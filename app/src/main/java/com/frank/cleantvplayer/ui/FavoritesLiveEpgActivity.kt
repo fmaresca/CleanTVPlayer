@@ -118,6 +118,7 @@ class FavoritesLiveEpgActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        appliedLowVisionMode = com.frank.cleantvplayer.util.AccessibilityShortcutsHelper.isLowVisionModeEnabled(this)
         val isTv = DeviceModeManager.isTv(this)
         isTvMode = isTv
         if (isTv) {
@@ -755,12 +756,18 @@ class FavoritesLiveEpgActivity : FragmentActivity() {
         super.onDestroy()
     }
 
+    private var appliedLowVisionMode: Boolean = false
+
     override fun attachBaseContext(newBase: android.content.Context) {
         super.attachBaseContext(com.frank.cleantvplayer.util.AccessibilityShortcutsHelper.wrapContext(newBase))
     }
 
     override fun onResume() {
         super.onResume()
+        if (com.frank.cleantvplayer.util.AccessibilityShortcutsHelper.isLowVisionModeEnabled(this) != appliedLowVisionMode) {
+            recreate()
+            return
+        }
         if (isFirstResume) {
             isFirstResume = false
             return

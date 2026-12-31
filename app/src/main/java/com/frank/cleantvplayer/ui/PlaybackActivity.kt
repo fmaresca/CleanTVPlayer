@@ -86,6 +86,15 @@ class PlaybackActivity : FragmentActivity() {
     private var customUserAgent2: String? = null
     private var customReferrer2: String? = null
     private var bufferingTimeoutRunnable: Runnable? = null
+    private var pendingReconnectRunnable: Runnable? = null
+    private var appliedLowVisionMode: Boolean = false
+
+    private fun cancelPendingReconnect() {
+        pendingReconnectRunnable?.let {
+            if (::binding.isInitialized) binding.root.removeCallbacks(it)
+        }
+        pendingReconnectRunnable = null
+    }
     private var currentSubtitleOffsetMs: Long = 0L
 
     // F10: Sleep Timer
@@ -440,6 +449,7 @@ class PlaybackActivity : FragmentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        appliedLowVisionMode = com.frank.cleantvplayer.util.AccessibilityShortcutsHelper.isLowVisionModeEnabled(this)
         super.onCreate(savedInstanceState)
 
         val isTv = com.frank.cleantvplayer.util.DeviceModeManager.isTv(this)
@@ -504,6 +514,7 @@ class PlaybackActivity : FragmentActivity() {
     private fun releasePlaybackForNewIntent() {
         exitMultiView()
         if (::binding.isInitialized) {
+            cancelPendingReconnect()
             bufferingTimeoutRunnable?.let { binding.root.removeCallbacks(it) }
             mainFeedbackRunnable?.let { binding.tvSeekFeedback.removeCallbacks(it) }
             binding.layoutNextEpisode.visibility = View.GONE
@@ -1210,6 +1221,10 @@ class PlaybackActivity : FragmentActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (com.frank.cleantvplayer.util.AccessibilityShortcutsHelper.isLowVisionModeEnabled(this) != appliedLowVisionMode) {
+            recreate()
+            return
+        }
         com.frank.cleantvplayer.update.AppUpdateChecker.setPlaybackActive(true)
         com.frank.cleantvplayer.data.FavoritesRepository.getInstance(this).addChangeListener(favoritesChangeListener)
         if (::binding.isInitialized) setupFavoriteButton()
@@ -2004,7 +2019,9 @@ class PlaybackActivity : FragmentActivity() {
             binding.tvBufferingWeakConnection.visibility = View.VISIBLE
             Toast.makeText(this, "Connection interrupted. Reconnecting ($reconnectAttempt/$maxAttempts)...", Toast.LENGTH_SHORT).show()
 
-            binding.root.postDelayed({
+            cancelPendingReconnect()
+            val runnable = Runnable {
+                pendingReconnectRunnable = null
                 if (!isFinishing && !isDestroyed) {
                     if (consecutiveUrlErrors >= 2 && streamId > 0) {
                         resolveStreamUrlAndPlay()
@@ -2014,7 +2031,9 @@ class PlaybackActivity : FragmentActivity() {
                         resolveStreamUrlAndPlay()
                     }
                 }
-            }, backoffMs)
+            }
+            pendingReconnectRunnable = runnable
+            binding.root.postDelayed(runnable, backoffMs)
             return
         }
 
@@ -2024,7 +2043,9 @@ class PlaybackActivity : FragmentActivity() {
             binding.layoutBuffering.visibility = View.VISIBLE
             binding.playerBuffering.visibility = View.VISIBLE
             Toast.makeText(this, "Stream interrupted. Reconnecting in ${reconnectWait / 1000}s...", Toast.LENGTH_SHORT).show()
-            binding.root.postDelayed({
+            cancelPendingReconnect()
+            val runnable = Runnable {
+                pendingReconnectRunnable = null
                 if (!isFinishing && !isDestroyed) {
                     if (consecutiveUrlErrors >= 2 && streamId > 0) {
                         resolveStreamUrlAndPlay()
@@ -2034,7 +2055,9 @@ class PlaybackActivity : FragmentActivity() {
                         resolveStreamUrlAndPlay()
                     }
                 }
-            }, reconnectWait)
+            }
+            pendingReconnectRunnable = runnable
+            binding.root.postDelayed(runnable, reconnectWait)
             return
         }
 
@@ -3862,6 +3885,7 @@ class PlaybackActivity : FragmentActivity() {
     }
 
     override fun onStop() {
+        cancelPendingReconnect()
         super.onStop()
         val inPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode
         saveCurrentPlaybackPosition()
@@ -3904,6 +3928,7 @@ class PlaybackActivity : FragmentActivity() {
         }
         castListener?.let { com.frank.cleantvplayer.cast.CastManager.removeListener(it) }
         if (::binding.isInitialized) {
+            cancelPendingReconnect()
             bufferingTimeoutRunnable?.let { binding.root.removeCallbacks(it) }
             mainFeedbackRunnable?.let { binding.tvSeekFeedback.removeCallbacks(it) }
         }

@@ -63,6 +63,7 @@ class PhoneEpgActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        appliedLowVisionMode = com.frank.cleantvplayer.util.AccessibilityShortcutsHelper.isLowVisionModeEnabled(this)
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
 
         binding = ActivityPhoneEpgBinding.inflate(layoutInflater)
@@ -267,12 +268,18 @@ class PhoneEpgActivity : FragmentActivity() {
         }
     }
 
+    private var appliedLowVisionMode: Boolean = false
+
     override fun attachBaseContext(newBase: android.content.Context) {
         super.attachBaseContext(com.frank.cleantvplayer.util.AccessibilityShortcutsHelper.wrapContext(newBase))
     }
 
     override fun onResume() {
         super.onResume()
+        if (com.frank.cleantvplayer.util.AccessibilityShortcutsHelper.isLowVisionModeEnabled(this) != appliedLowVisionMode) {
+            recreate()
+            return
+        }
         com.frank.cleantvplayer.util.ReminderNotificationManager.checkAndShowDueReminders(this)
         if (groupedChannels.isEmpty() || com.frank.cleantvplayer.data.EpgCategoryHelper.isStale()) {
             loadLiveChannels()

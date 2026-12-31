@@ -30,6 +30,10 @@ class LoginActivity : FragmentActivity() {
     private lateinit var authRepository: AuthRepository
     private var isPasswordVisible: Boolean = false
 
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(com.frank.cleantvplayer.util.AccessibilityShortcutsHelper.wrapContext(newBase))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)

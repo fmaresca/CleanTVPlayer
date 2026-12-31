@@ -28,7 +28,7 @@ object AccessibilityShortcutsHelper {
 
     /** Wraps an Activity base context to apply 1.25x fontScale when Low-Vision Mode is ON. */
     fun wrapContext(base: Context): Context {
-        if (!isLowVisionModeEnabled(base)) return base
+        if (!isLowVisionModeEnabled(base.applicationContext ?: base)) return base
         val config = android.content.res.Configuration(base.resources.configuration)
         config.fontScale = (config.fontScale * 1.25f).coerceAtMost(1.75f)
         return base.createConfigurationContext(config)

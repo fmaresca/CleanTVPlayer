@@ -71,6 +71,25 @@ class V15714HardeningTest {
     }
 
     @Test
+    fun customGroups_vc151AsyncCacheAndFlushSafety() {
+        val dir = Files.createTempDirectory("daotv_cg_async").toFile()
+        try {
+            val file = dir.resolve("custom_channel_groups.json")
+            val g1 = CustomChannelGroup("g1", "News", listOf("1", "2"), sortOrder = 0)
+            val g2 = CustomChannelGroup("g2", "Kids", listOf("3"), sortOrder = 1)
+            CustomChannelGroupsStore.saveGroupsToFile(file, listOf(g1, g2))
+            CustomChannelGroupsStore.flushAsyncWritesForTests()
+            val reloaded = CustomChannelGroupsStore.loadGroupsFromFile(file)
+            assertEquals(2, reloaded.size)
+            assertEquals(listOf("1", "2"), reloaded[0].channelKeys)
+            assertEquals(listOf("3"), reloaded[1].channelKeys)
+            CustomChannelGroupsStore.resetCacheForTests()
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun jumpBackInAndReconnectAndLowVisionContracts() {
         assertEquals(50, JumpBackInStore.computeProgressPercent(1000L, 3000L, 2000L))
         assertEquals("5m left", JumpBackInStore.formatRemaining(300_000L, 0L))

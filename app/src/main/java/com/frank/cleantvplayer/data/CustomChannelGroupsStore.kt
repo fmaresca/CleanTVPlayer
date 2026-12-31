@@ -29,8 +29,13 @@ object CustomChannelGroupsStore {
     const val GROUP_ID_PREFIX = "custom_group:"
     private val gson = Gson()
     private val storeLock = Any()
+    private var cachedGroups: List<CustomChannelGroup>? = null
     private val writeExecutor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "DaoTV-CustomGroups").apply { isDaemon = true }
+    }
+
+    internal fun resetCacheForTests() {
+        synchronized(storeLock) { cachedGroups = null }
     }
 
     private fun storeFile(context: Context): File =
@@ -41,8 +46,11 @@ object CustomChannelGroupsStore {
         else ImportedChannel.generateId(streamUrl.orEmpty())
 
     fun loadGroups(context: Context): List<CustomChannelGroup> = synchronized(storeLock) {
-        loadGroupsFromFile(storeFile(context))
+        cachedGroups ?: loadGroupsFromFile(storeFile(context)).also { cachedGroups = it }
     }
+
+    private fun loadLocked(context: Context): List<CustomChannelGroup> =
+        cachedGroups ?: loadGroupsFromFile(storeFile(context)).also { cachedGroups = it }
 
     internal fun loadGroupsFromFile(file: File): List<CustomChannelGroup> {
         if (!file.exists()) return emptyList()
@@ -66,6 +74,7 @@ object CustomChannelGroupsStore {
 
     private fun saveGroups(context: Context, groups: List<CustomChannelGroup>, async: Boolean = false) {
         val normalized = groups.mapIndexed { idx, g -> g.copy(sortOrder = idx) }
+        cachedGroups = normalized
         val file = storeFile(context)
         val json = gson.toJson(normalized)
         if (async) {
@@ -79,6 +88,11 @@ object CustomChannelGroupsStore {
         }
     }
 
+    /** Test/debug helper to wait for pending async writes to flush. */
+    internal fun flushAsyncWritesForTests() {
+        writeExecutor.submit {}.get()
+    }
+
     fun hasDuplicateName(groups: List<CustomChannelGroup>, candidate: String, excludeId: String? = null): Boolean {
         val clean = candidate.trim()
         if (clean.isEmpty()) return false
@@ -89,7 +103,7 @@ object CustomChannelGroupsStore {
         synchronized(storeLock) {
             val name = rawName.trim().take(60)
             if (name.isEmpty()) return@synchronized null
-            val current = loadGroupsFromFile(storeFile(context)).toMutableList()
+            val current = loadLocked(context).toMutableList()
             if (hasDuplicateName(current, name)) return@synchronized null
             val group = CustomChannelGroup(
                 id = UUID.randomUUID().toString(),
@@ -106,7 +120,7 @@ object CustomChannelGroupsStore {
         synchronized(storeLock) {
             val clean = newName.trim().take(60)
             if (clean.isEmpty()) return@synchronized false
-            val current = loadGroupsFromFile(storeFile(context)).toMutableList()
+            val current = loadLocked(context).toMutableList()
             val idx = current.indexOfFirst { it.id == groupId }
             if (idx < 0) return@synchronized false
             if (hasDuplicateName(current, clean, excludeId = groupId)) return@synchronized false
@@ -117,7 +131,7 @@ object CustomChannelGroupsStore {
 
     fun deleteGroup(context: Context, groupId: String, async: Boolean = false): Boolean =
         synchronized(storeLock) {
-            val current = loadGroupsFromFile(storeFile(context)).toMutableList()
+            val current = loadLocked(context).toMutableList()
             val removed = current.removeAll { it.id == groupId }
             if (removed) saveGroups(context, current, async = async)
             removed
@@ -131,7 +145,7 @@ object CustomChannelGroupsStore {
     ): Boolean = synchronized(storeLock) {
         val clean = channelKey.trim()
         if (clean.isEmpty()) return@synchronized false
-        val current = loadGroupsFromFile(storeFile(context)).toMutableList()
+        val current = loadLocked(context).toMutableList()
         val idx = current.indexOfFirst { it.id == groupId }
         if (idx < 0) return@synchronized false
         val existing = current[idx].channelKeys
@@ -147,7 +161,7 @@ object CustomChannelGroupsStore {
         channelKey: String,
         async: Boolean = false
     ): Boolean = synchronized(storeLock) {
-        val current = loadGroupsFromFile(storeFile(context)).toMutableList()
+        val current = loadLocked(context).toMutableList()
         val idx = current.indexOfFirst { it.id == groupId }
         if (idx < 0) return@synchronized false
         val updated = current[idx].channelKeys.filter { it != channelKey }
@@ -159,14 +173,14 @@ object CustomChannelGroupsStore {
 
     fun moveGroupUp(context: Context, groupId: String, async: Boolean = false): Boolean =
         synchronized(storeLock) {
-            val reordered = reorderGroups(loadGroupsFromFile(storeFile(context)), groupId, -1) ?: return@synchronized false
+            val reordered = reorderGroups(loadLocked(context), groupId, -1) ?: return@synchronized false
             saveGroups(context, reordered, async = async)
             true
         }
 
     fun moveGroupDown(context: Context, groupId: String, async: Boolean = false): Boolean =
         synchronized(storeLock) {
-            val reordered = reorderGroups(loadGroupsFromFile(storeFile(context)), groupId, +1) ?: return@synchronized false
+            val reordered = reorderGroups(loadLocked(context), groupId, +1) ?: return@synchronized false
             saveGroups(context, reordered, async = async)
             true
         }
@@ -237,7 +251,7 @@ object CustomChannelGroupsStore {
                     .setTitle("Create Custom Group")
                     .setView(et)
                     .setPositiveButton("Create & Add") { _, _ ->
-                        val created = createGroup(activity, et.text.toString(), async = false)
+                        val created = createGroup(activity, et.text.toString(), async = true)
                         if (created != null) {
                             addChannelToGroup(activity, created.id, channelKey, async = true)
                             Toast.makeText(activity, "Added to \"${created.name}\"", Toast.LENGTH_SHORT).show()
@@ -272,7 +286,7 @@ object CustomChannelGroupsStore {
                         .setTitle("Create Custom Group")
                         .setView(et)
                         .setPositiveButton("Create") { _, _ ->
-                            val created = createGroup(activity, et.text.toString(), async = false)
+                            val created = createGroup(activity, et.text.toString(), async = true)
                             if (created != null) {
                                 Toast.makeText(activity, "Created \"${created.name}\"", Toast.LENGTH_SHORT).show()
                             } else {

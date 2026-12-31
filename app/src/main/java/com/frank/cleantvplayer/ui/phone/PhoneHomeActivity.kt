@@ -96,6 +96,7 @@ class PhoneHomeActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        appliedLowVisionMode = com.frank.cleantvplayer.util.AccessibilityShortcutsHelper.isLowVisionModeEnabled(this)
         com.frank.cleantvplayer.util.LocalCrashCapture.install(this)
         com.frank.cleantvplayer.util.LocalCrashCapture.maybePromptCrashReport(this)
         lifecycleScope.launch(Dispatchers.IO) {
@@ -157,12 +158,18 @@ class PhoneHomeActivity : FragmentActivity() {
         com.frank.cleantvplayer.util.BugReportHelper.handleVoiceResult(result)
     }
 
+    private var appliedLowVisionMode: Boolean = false
+
     override fun attachBaseContext(newBase: android.content.Context) {
         super.attachBaseContext(com.frank.cleantvplayer.util.AccessibilityShortcutsHelper.wrapContext(newBase))
     }
 
     override fun onResume() {
         super.onResume()
+        if (com.frank.cleantvplayer.util.AccessibilityShortcutsHelper.isLowVisionModeEnabled(this) != appliedLowVisionMode) {
+            recreate()
+            return
+        }
         refreshPhoneJumpBackIn()
         com.frank.cleantvplayer.util.BugReportHelper.flushPendingReports(this)
         com.frank.cleantvplayer.util.BugReportHelper.registerAutoFlushOnReconnect(this)

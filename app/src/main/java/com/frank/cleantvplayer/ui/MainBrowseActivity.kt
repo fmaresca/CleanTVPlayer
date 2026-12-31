@@ -22,6 +22,7 @@ class MainBrowseActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        appliedLowVisionMode = com.frank.cleantvplayer.util.AccessibilityShortcutsHelper.isLowVisionModeEnabled(this)
         com.frank.cleantvplayer.util.LocalCrashCapture.install(this)
         com.frank.cleantvplayer.util.LocalCrashCapture.maybePromptCrashReport(this)
 
@@ -245,12 +246,18 @@ class MainBrowseActivity : FragmentActivity() {
         return true
     }
 
+    private var appliedLowVisionMode: Boolean = false
+
     override fun attachBaseContext(newBase: android.content.Context) {
         super.attachBaseContext(com.frank.cleantvplayer.util.AccessibilityShortcutsHelper.wrapContext(newBase))
     }
 
     override fun onResume() {
         super.onResume()
+        if (com.frank.cleantvplayer.util.AccessibilityShortcutsHelper.isLowVisionModeEnabled(this) != appliedLowVisionMode) {
+            recreate()
+            return
+        }
         com.frank.cleantvplayer.update.AppUpdateChecker.resumePendingInstallIfPermitted(this, lifecycleScope)
         com.frank.cleantvplayer.update.AppUpdateChecker.showPendingUpdateIfReady(this, lifecycleScope)
         com.frank.cleantvplayer.update.AppUpdateChecker.checkForUpdates(this, lifecycleScope, manual = false)

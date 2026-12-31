@@ -91,6 +91,7 @@ class EpgActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        appliedLowVisionMode = com.frank.cleantvplayer.util.AccessibilityShortcutsHelper.isLowVisionModeEnabled(this)
 
         val isTv = com.frank.cleantvplayer.util.DeviceModeManager.isTv(this)
         isTvMode = isTv
@@ -549,12 +550,18 @@ class EpgActivity : FragmentActivity() {
         super.onPause()
     }
 
+    private var appliedLowVisionMode: Boolean = false
+
     override fun attachBaseContext(newBase: android.content.Context) {
         super.attachBaseContext(com.frank.cleantvplayer.util.AccessibilityShortcutsHelper.wrapContext(newBase))
     }
 
     override fun onResume() {
         super.onResume()
+        if (com.frank.cleantvplayer.util.AccessibilityShortcutsHelper.isLowVisionModeEnabled(this) != appliedLowVisionMode) {
+            recreate()
+            return
+        }
         com.frank.cleantvplayer.util.ReminderNotificationManager.checkAndShowDueReminders(this)
         if (pendingRestoreEpgFocus && epgItems.isNotEmpty()) {
             val target = lastFocusedEpgPos.coerceIn(0, epgItems.size - 1)
