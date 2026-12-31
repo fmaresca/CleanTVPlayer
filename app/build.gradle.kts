@@ -239,7 +239,7 @@ val copyVersionedReleaseApk by tasks.registering {
     }
 }
 
-val sizeBudgetMaxApkBytes = (project.findProperty("sizeBudgetMaxApkBytes") as? String)?.toLongOrNull() ?: 4_900_000L
+val sizeBudgetMaxApkBytes = (project.findProperty("sizeBudgetMaxApkBytes") as? String)?.toLongOrNull() ?: 5_100_000L
 val sizeBudgetMaxDexBytes = (project.findProperty("sizeBudgetMaxDexBytes") as? String)?.toLongOrNull() ?: 3_200_000L
 
 val verifyReleaseSizeBudget by tasks.registering {

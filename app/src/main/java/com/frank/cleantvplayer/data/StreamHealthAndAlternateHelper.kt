@@ -49,14 +49,39 @@ object StreamHealthAndAlternateHelper {
     private const val CACHE_FILE_NAME = "stream_health_cache.json"
     private const val LAST_GOOD_FILE_NAME = "stream_last_good.json"
     private const val WEEKLY_WORK_NAME = "daotv_weekly_playlist_health_refresh"
+    private const val MASTER_REFRESH_WORK_NAME = "daotv_master_playlist_refresh_24h"
+    private const val PREFS_MASTER_REFRESH = "daotv_master_playlist_prefs"
+    private const val KEY_LAST_MASTER_REFRESH_MS = "last_master_refresh_ms"
+    private const val KEY_MASTER_ETAG = "master_playlist_etag"
+    private const val KEY_MASTER_LAST_MODIFIED = "master_playlist_last_modified"
+
+    const val MASTER_US_ASSET_NAME = "DaoTV_US_English_Free_Master.m3u"
+    const val MASTER_US_PRESET_LABEL = "US English Free TV — Master (HTTPS)"
+    const val MASTER_US_PRESET_TAG = "us-english-free-master"
+    const val MASTER_US_REMOTE_URL = "https://raw.githubusercontent.com/fmaresca/daotv-releases/main/playlists/DaoTV_US_English_Free_Master.m3u"
+    const val MASTER_REFRESH_INTERVAL_MS = 24L * 60L * 60L * 1000L
 
     val PRESET_PLAYLISTS: List<Pair<String, String>> = listOf(
+        MASTER_US_PRESET_LABEL to "asset://$MASTER_US_ASSET_NAME",
         "iptv-org Thai" to "https://iptv-org.github.io/iptv/languages/tha.m3u",
         "iptv-org Thailand" to "https://iptv-org.github.io/iptv/countries/th.m3u",
         "iptv-org US" to "https://iptv-org.github.io/iptv/countries/us.m3u",
         "iptv-org News" to "https://iptv-org.github.io/iptv/categories/news.m3u",
         "Free-TV" to "https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8"
     )
+
+    data class ConditionalFetchResult(
+        val code: Int,
+        val body: String,
+        val etag: String? = null,
+        val lastModified: String? = null
+    )
+
+    fun isMasterRefreshStale(
+        lastRefreshMs: Long,
+        nowMs: Long = System.currentTimeMillis(),
+        intervalMs: Long = MASTER_REFRESH_INTERVAL_MS
+    ): Boolean = lastRefreshMs <= 0L || (nowMs - lastRefreshMs) >= intervalMs
 
     enum class HealthStatus(val badge: String) {
         HEALTHY("Healthy"),
@@ -243,6 +268,24 @@ object StreamHealthAndAlternateHelper {
         userAgent: String? = null,
         referer: String? = null
     ): Pair<Int, String> {
+        val r = fetchBoundedConditional(url, requireHttps, maxBytes, userAgent, referer, null, null)
+        return r.code to r.body
+    }
+
+    /**
+     * Safe conditional GET supporting `If-None-Match` (ETag) and `If-Modified-Since`
+     * so unchanged remote playlists return HTTP 304 with zero body download or re-parse.
+     */
+    @Throws(IOException::class)
+    fun fetchBoundedConditional(
+        url: String,
+        requireHttps: Boolean,
+        maxBytes: Long,
+        userAgent: String? = null,
+        referer: String? = null,
+        ifNoneMatch: String? = null,
+        ifModifiedSince: String? = null
+    ): ConditionalFetchResult {
         var currentUrl = url.trim()
         val initialHost = currentUrl.toHttpUrlOrNull()?.host
         val safeUa = M3uParser.sanitizeHeaderValue(userAgent) ?: "DaoTV/Playlist"
@@ -256,6 +299,12 @@ object StreamHealthAndAlternateHelper {
             val reqBuilder = Request.Builder()
                 .url(currentUrl)
                 .header("User-Agent", safeUa)
+            if (!ifNoneMatch.isNullOrBlank()) {
+                reqBuilder.header("If-None-Match", ifNoneMatch)
+            }
+            if (!ifModifiedSince.isNullOrBlank()) {
+                reqBuilder.header("If-Modified-Since", ifModifiedSince)
+            }
             // Send configured Referer on initial hop (including cross-host IPTV streams),
             // and strip it strictly on cross-origin redirect hops.
             if (safeRef != null && (hop == 0 || (initialHost != null && currentHost.equals(initialHost, ignoreCase = true)))) {
@@ -272,13 +321,31 @@ object StreamHealthAndAlternateHelper {
                     currentUrl = resolved
                     return@use
                 }
-                val body = resp.body ?: return resp.code to ""
+                if (resp.code == 304) {
+                    return ConditionalFetchResult(
+                        code = 304,
+                        body = "",
+                        etag = resp.header("ETag") ?: ifNoneMatch,
+                        lastModified = resp.header("Last-Modified") ?: ifModifiedSince
+                    )
+                }
+                val body = resp.body ?: return ConditionalFetchResult(
+                    code = resp.code,
+                    body = "",
+                    etag = resp.header("ETag"),
+                    lastModified = resp.header("Last-Modified")
+                )
                 val source = body.source()
                 source.request(maxBytes + 1)
                 if (source.buffer.size > maxBytes) {
                     throw IOException("Response exceeds size cap ($maxBytes bytes)")
                 }
-                return resp.code to source.buffer.readUtf8()
+                return ConditionalFetchResult(
+                    code = resp.code,
+                    body = source.buffer.readUtf8(),
+                    etag = resp.header("ETag"),
+                    lastModified = resp.header("Last-Modified")
+                )
             }
         }
         throw IOException("Redirect loop detected")
@@ -520,6 +587,57 @@ object StreamHealthAndAlternateHelper {
             request
         )
     }
+
+    /**
+     * Non-blocking 24h staleness-gated enqueue for the bundled Master US playlist
+     * reusing the existing [PlaylistHealthRefreshWorker] (zero parallel workers).
+     */
+    fun enqueueMasterRefreshIfStale(context: Context) {
+        val appCtx = context.applicationContext
+        val repo = ImportedChannelRepository.getInstance(appCtx)
+        val hasMaster = repo.getSourceUrl() == MASTER_US_PRESET_TAG ||
+            repo.getSourceUrl() == MASTER_US_REMOTE_URL ||
+            repo.getChannels().any { it.sourceUrl == MASTER_US_PRESET_TAG }
+        if (!hasMaster) return
+
+        val prefs = appCtx.getSharedPreferences(PREFS_MASTER_REFRESH, Context.MODE_PRIVATE)
+        val lastMs = prefs.getLong(KEY_LAST_MASTER_REFRESH_MS, 0L)
+        if (!isMasterRefreshStale(lastMs)) return
+
+        val constraints = Constraints.Builder()
+            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .build()
+        val req = androidx.work.OneTimeWorkRequestBuilder<PlaylistHealthRefreshWorker>()
+            .setConstraints(constraints)
+            .build()
+        WorkManager.getInstance(appCtx).enqueueUniqueWork(
+            MASTER_REFRESH_WORK_NAME,
+            androidx.work.ExistingWorkPolicy.KEEP,
+            req
+        )
+    }
+
+    internal fun getMasterEtag(context: Context): String? =
+        context.applicationContext.getSharedPreferences(PREFS_MASTER_REFRESH, Context.MODE_PRIVATE)
+            .getString(KEY_MASTER_ETAG, null)
+
+    internal fun getMasterLastModified(context: Context): String? =
+        context.applicationContext.getSharedPreferences(PREFS_MASTER_REFRESH, Context.MODE_PRIVATE)
+            .getString(KEY_MASTER_LAST_MODIFIED, null)
+
+    internal fun recordMasterRefresh(
+        context: Context,
+        etag: String?,
+        lastModified: String?,
+        nowMs: Long = System.currentTimeMillis()
+    ) {
+        context.applicationContext.getSharedPreferences(PREFS_MASTER_REFRESH, Context.MODE_PRIVATE)
+            .edit()
+            .putLong(KEY_LAST_MASTER_REFRESH_MS, nowMs)
+            .putString(KEY_MASTER_ETAG, etag)
+            .putString(KEY_MASTER_LAST_MODIFIED, lastModified)
+            .apply()
+    }
 }
 
 class PlaylistHealthRefreshWorker(
@@ -532,7 +650,54 @@ class PlaylistHealthRefreshWorker(
             StreamHealthAndAlternateHelper.loadLastGoodCache(applicationContext)
             val repo = ImportedChannelRepository.getInstance(applicationContext)
             val savedSource = repo.getSourceUrl()
-            if (!savedSource.isNullOrBlank() && savedSource.startsWith("https://", ignoreCase = true)) {
+            val hasMaster = savedSource == StreamHealthAndAlternateHelper.MASTER_US_PRESET_TAG ||
+                savedSource == StreamHealthAndAlternateHelper.MASTER_US_REMOTE_URL ||
+                repo.getChannels().any { it.sourceUrl == StreamHealthAndAlternateHelper.MASTER_US_PRESET_TAG }
+
+            if (hasMaster) {
+                runCatching {
+                    val existingUrls = repo.getChannels()
+                        .filter { it.sourceUrl == StreamHealthAndAlternateHelper.MASTER_US_PRESET_TAG }
+                        .map { it.streamUrl }
+                        .toSet()
+                    val res = StreamHealthAndAlternateHelper.fetchBoundedConditional(
+                        url = StreamHealthAndAlternateHelper.MASTER_US_REMOTE_URL,
+                        requireHttps = true,
+                        maxBytes = StreamHealthAndAlternateHelper.MAX_PLAYLIST_BYTES,
+                        ifNoneMatch = StreamHealthAndAlternateHelper.getMasterEtag(applicationContext),
+                        ifModifiedSince = StreamHealthAndAlternateHelper.getMasterLastModified(applicationContext)
+                    )
+                    when {
+                        res.code == 304 -> {
+                            StreamHealthAndAlternateHelper.recordMasterRefresh(
+                                applicationContext, res.etag, res.lastModified
+                            )
+                        }
+                        res.code in 200..299 && res.body.isNotBlank() -> {
+                            val parsed = M3uParser.parse(
+                                res.body,
+                                sourceUrl = StreamHealthAndAlternateHelper.MASTER_US_PRESET_TAG,
+                                requireHttps = true
+                            )
+                            if (parsed.imported.size >= 500) {
+                                // Safe merge preserving Favorites, CustomChannelGroupsStore & lastGood
+                                repo.saveOrUpdatePlaylist(
+                                    parsed.imported,
+                                    playlistTag = StreamHealthAndAlternateHelper.MASTER_US_PRESET_TAG
+                                )
+                                StreamHealthAndAlternateHelper.recordMasterRefresh(
+                                    applicationContext, res.etag, res.lastModified
+                                )
+                                val changedOrNew = parsed.imported.filter { it.streamUrl !in existingUrls }
+                                if (changedOrNew.isNotEmpty()) {
+                                    StreamHealthAndAlternateHelper.probeChannelsBounded(changedOrNew, maxConcurrency = 5)
+                                    StreamHealthAndAlternateHelper.saveHealthCache(applicationContext)
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if (!savedSource.isNullOrBlank() && savedSource.startsWith("https://", ignoreCase = true)) {
                 runCatching {
                     val (code, body) = StreamHealthAndAlternateHelper.fetchBounded(
                         url = savedSource,
@@ -542,14 +707,16 @@ class PlaylistHealthRefreshWorker(
                     if (code in 200..299 && body.isNotBlank()) {
                         val parsed = M3uParser.parse(body, sourceUrl = savedSource, requireHttps = true)
                         if (parsed.imported.isNotEmpty()) {
-                            repo.saveChannels(parsed.imported, savedSource)
+                            repo.saveOrUpdatePlaylist(parsed.imported, playlistTag = savedSource)
                         }
                     }
                 }
             }
-            val channels = repo.getChannels()
-            StreamHealthAndAlternateHelper.probeChannelsBounded(channels, maxConcurrency = 5)
-            StreamHealthAndAlternateHelper.saveHealthCache(applicationContext)
+            if (!hasMaster) {
+                val channels = repo.getChannels()
+                StreamHealthAndAlternateHelper.probeChannelsBounded(channels, maxConcurrency = 5)
+                StreamHealthAndAlternateHelper.saveHealthCache(applicationContext)
+            }
             Result.success()
         } catch (_: Exception) {
             Result.retry()

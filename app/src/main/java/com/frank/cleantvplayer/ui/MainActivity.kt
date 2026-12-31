@@ -34,6 +34,7 @@ class MainActivity : FragmentActivity() {
             com.frank.cleantvplayer.data.StreamHealthAndAlternateHelper.loadHealthCache(applicationContext)
             com.frank.cleantvplayer.data.StreamHealthAndAlternateHelper.loadLastGoodCache(applicationContext)
             com.frank.cleantvplayer.data.StreamHealthAndAlternateHelper.scheduleWeeklyRefresh(applicationContext)
+        com.frank.cleantvplayer.data.StreamHealthAndAlternateHelper.enqueueMasterRefreshIfStale(applicationContext)
             PlaybackPositionRepository.getInstance(applicationContext).pruneOldEntries()
         }
 

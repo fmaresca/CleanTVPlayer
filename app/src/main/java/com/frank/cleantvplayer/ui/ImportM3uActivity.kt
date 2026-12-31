@@ -215,11 +215,53 @@ class ImportM3uActivity : AppCompatActivity() {
             .setTitle("Open Playlist Presets")
             .setItems(labels) { _, idx ->
                 val (label, url) = presets[idx]
-                binding.etPlaylistUrl.setText(url)
-                importFromUrl(url, playlistTag = label.lowercase(Locale.US).replace(" ", "-"))
+                if (url.startsWith("asset://")) {
+                    val assetName = url.removePrefix("asset://")
+                    importFromBundledAsset(
+                        assetName = assetName,
+                        playlistTag = com.frank.cleantvplayer.data.StreamHealthAndAlternateHelper.MASTER_US_PRESET_TAG
+                    )
+                } else {
+                    binding.etPlaylistUrl.setText(url)
+                    importFromUrl(url, playlistTag = label.lowercase(Locale.US).replace(" ", "-"))
+                }
             }
             .setNegativeButton("Cancel", null)
             .show()
+    }
+
+    private fun importFromBundledAsset(assetName: String, playlistTag: String) {
+        setLoading(true)
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                val content = assets.open(assetName).bufferedReader(Charsets.UTF_8).use { it.readText() }
+                val result = M3uParser.parse(content, sourceUrl = playlistTag, requireHttps = true)
+                repository.saveOrUpdatePlaylist(result.imported, playlistTag = playlistTag)
+
+                withContext(Dispatchers.Main) {
+                    setLoading(false)
+                    refreshStatus()
+                    showImportSummary(result)
+                }
+
+                // Trigger non-blocking background remote check if stale (>= 24h)
+                com.frank.cleantvplayer.data.StreamHealthAndAlternateHelper.enqueueMasterRefreshIfStale(applicationContext)
+
+                // Non-blocking background health probe in batches of 20
+                result.imported.chunked(20).forEach { batch ->
+                    com.frank.cleantvplayer.data.StreamHealthAndAlternateHelper.probeChannelsBounded(
+                        batch,
+                        maxConcurrency = 5
+                    )
+                    com.frank.cleantvplayer.data.StreamHealthAndAlternateHelper.saveHealthCache(applicationContext)
+                }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) {
+                    setLoading(false)
+                    showErrorDialog("Import Failed", e.localizedMessage ?: "Unable to read bundled asset")
+                }
+            }
+        }
     }
 
     private fun importFromUrl(urlString: String, playlistTag: String? = null) {
