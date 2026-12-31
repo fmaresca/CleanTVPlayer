@@ -1226,6 +1226,11 @@ class DvrSchedulerActivity : AppCompatActivity() {
             com.frank.cleantvplayer.util.AccessibilityShortcutsHelper.setLowVisionModeEnabled(this, !lowVisionOn)
             renderActiveTab()
         }
+        // Custom Channel Groups (Tier 1 #6 — local CRUD + reorder)
+        val groupCount = com.frank.cleantvplayer.data.CustomChannelGroupsStore.loadGroups(this).size
+        addSettingButton("Custom Channel Groups ($groupCount)") {
+            com.frank.cleantvplayer.data.CustomChannelGroupsStore.showManagerDialog(this)
+        }
         // Cloudflare R2 Worker Relay DVR Storage (10 GB Free Tier + Hardware Compression)
         val r2Enabled = com.frank.cleantvplayer.cloud.CloudflareR2RelayConfig.isEnabled(this)
         val r2TokenOk = com.frank.cleantvplayer.cloud.CloudflareR2RelayConfig.hasToken(this)
