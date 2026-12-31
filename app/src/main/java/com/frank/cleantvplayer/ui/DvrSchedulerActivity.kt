@@ -1217,6 +1217,15 @@ class DvrSchedulerActivity : AppCompatActivity() {
         addSettingButton("Live Sports Now & Sports Mode — ${if (sportsOn) "ON" else "OFF"}") {
             com.frank.cleantvplayer.data.LiveSportsHelper.showLiveSportsDialog(this)
         }
+        // TV Remote Shortcuts Help & Extra-Large / Low-Vision Mode (Tier 1 #5)
+        addSettingButton("TV Remote Shortcuts Help") {
+            com.frank.cleantvplayer.util.AccessibilityShortcutsHelper.showRemoteShortcutsDialog(this)
+        }
+        val lowVisionOn = com.frank.cleantvplayer.util.AccessibilityShortcutsHelper.isLowVisionModeEnabled(this)
+        addSettingButton("Extra-Large / Low-Vision Mode — ${if (lowVisionOn) "ON (1.25x)" else "OFF"}") {
+            com.frank.cleantvplayer.util.AccessibilityShortcutsHelper.setLowVisionModeEnabled(this, !lowVisionOn)
+            renderActiveTab()
+        }
         // Cloudflare R2 Worker Relay DVR Storage (10 GB Free Tier + Hardware Compression)
         val r2Enabled = com.frank.cleantvplayer.cloud.CloudflareR2RelayConfig.isEnabled(this)
         val r2TokenOk = com.frank.cleantvplayer.cloud.CloudflareR2RelayConfig.hasToken(this)
